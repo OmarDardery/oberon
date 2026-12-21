@@ -164,6 +164,21 @@ in
       description = "App to show as the screensaver. Default: the built-in clock with orbiting moons.";
     };
 
+    idle.screensaverAfter = mkOption {
+      type = types.ints.unsigned;
+      default = 300;
+      description = ''
+        Seconds of no input before the screensaver shows. 0 turns it off, for
+        example when Noctalia's idle service calls `oberon screensaver` instead.
+      '';
+    };
+
+    idle.screenOffAfter = mkOption {
+      type = types.ints.unsigned;
+      default = 1800;
+      description = "Seconds of no input before the screen turns off (it dims instead during a hold). 0 turns it off.";
+    };
+
     screen.dimCommand = mkOption {
       type = types.nullOr (types.listOf types.str);
       default = null;
@@ -193,6 +208,7 @@ in
         listen = "${cfg.listenAddress}:${toString cfg.port}";
         browserCommand = lib.getExe cfg.browserPackage;
         screensaver = dropNulls { app = cfg.screensaver.app; };
+        idle = { inherit (cfg.idle) screensaverAfter screenOffAfter; };
         screen = dropNulls { inherit (cfg.screen) dimCommand undimCommand; };
         apps = lib.mapAttrs (_: a: dropNulls (removeAttrs a [ "_module" ])) cfg.apps;
       }) cfg.extraConfig

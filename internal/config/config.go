@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // Config is the whole daemon config.
@@ -39,12 +40,18 @@ type Config struct {
 	Title string `json:"title"`
 	// Screensaver configures what `oberon screensaver on` shows.
 	Screensaver Screensaver `json:"screensaver"`
+	// Idle turns on Oberon's own idle timers. Leave them at 0 when another
+	// idle service (Noctalia's) calls `oberon screensaver` and `oberon screen`.
+	Idle Idle `json:"idle"`
 	// Screen configures what `oberon screen off` does while a hold is active.
 	Screen Screen `json:"screen"`
 	// Volume holds the commands the remote's volume buttons run.
 	Volume Volume `json:"volume"`
-	// Apps is keyed by app ID.
+	// Apps is keyed by app ID. After loading, use App, Sorted, AddShortcut
+	// and RemoveShortcut, which lock: shortcuts change it at runtime.
 	Apps map[string]App `json:"apps"`
+
+	mu sync.RWMutex
 }
 
 // Screensaver config.
@@ -52,6 +59,14 @@ type Screensaver struct {
 	// App is an app ID to show as the screensaver. Empty means the home
 	// screen's own screensaver (a clock with drifting moons).
 	App string `json:"app"`
+}
+
+// Idle timers, in seconds. 0 turns a timer off.
+type Idle struct {
+	// ScreensaverAfter shows the screensaver after this much idle time.
+	ScreensaverAfter int `json:"screensaverAfter"`
+	// ScreenOffAfter turns the screen off (or dims it during a hold).
+	ScreenOffAfter int `json:"screenOffAfter"`
 }
 
 // Screen config.
@@ -98,6 +113,8 @@ type App struct {
 	BackKey string `json:"backKey"`
 	// Env adds environment variables.
 	Env map[string]string `json:"env"`
+	// Shortcut marks a website added from the remote, not from the config.
+	Shortcut bool `json:"-"`
 }
 
 // IsWeb reports whether the app is a web app.
@@ -224,6 +241,9 @@ func (c *Config) fill() error {
 		}
 		c.Apps[id] = a
 	}
+	if c.Idle.ScreensaverAfter < 0 || c.Idle.ScreenOffAfter < 0 {
+		errs = append(errs, errors.New("idle timers can't be negative"))
+	}
 	if c.Screensaver.App != "" {
 		if _, ok := c.Apps[c.Screensaver.App]; !ok {
 			errs = append(errs, fmt.Errorf("screensaver.app %q is not in apps", c.Screensaver.App))
@@ -232,8 +252,58 @@ func (c *Config) fill() error {
 	return errors.Join(errs...)
 }
 
+// App returns one app.
+func (c *Config) App(id string) (App, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	a, ok := c.Apps[id]
+	return a, ok
+}
+
+// AddShortcut adds a website shortcut. Its ID must be free.
+func (c *Config) AddShortcut(a App) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, taken := c.Apps[a.ID]; taken {
+		return fmt.Errorf("an app with the ID %q already exists", a.ID)
+	}
+	if !idPattern.MatchString(a.ID) {
+		return fmt.Errorf("bad shortcut ID %q", a.ID)
+	}
+	a.Shortcut = true
+	c.Apps[a.ID] = a
+	return nil
+}
+
+// RemoveShortcut removes a website shortcut. Apps from the config can't be
+// removed this way.
+func (c *Config) RemoveShortcut(id string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	a, ok := c.Apps[id]
+	if !ok {
+		return fmt.Errorf("no app %q", id)
+	}
+	if !a.Shortcut {
+		return fmt.Errorf("%s comes from the config file; remove it there", a.Name)
+	}
+	delete(c.Apps, id)
+	return nil
+}
+
+// ShortcutFragmentPath is where the Umbriel rules for website shortcuts go
+// when FragmentPath is "-".
+func (c *Config) ShortcutFragmentPath() string {
+	return filepath.Join(c.StateDir, "umbriel-shortcuts.toml")
+}
+
+// ShortcutsPath is where website shortcuts added from the remote are saved.
+func (c *Config) ShortcutsPath() string { return filepath.Join(c.StateDir, "shortcuts.json") }
+
 // Sorted returns the apps in tile order.
 func (c *Config) Sorted() []App {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
 	out := make([]App, 0, len(c.Apps))
 	for _, a := range c.Apps {
 		out = append(out, a)

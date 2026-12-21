@@ -3,11 +3,9 @@
 
   inputs = {
     nixpkgs.url = "https://channels.nixos.org/nixos-unstable/nixexprs.tar.xz";
-    # Only used by `checks`, to validate the generated config with Umbriel itself.
-    umbriel = {
-      url = "git+https://github.com/noctalia-dev/umbriel";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
+    # The Umbriel release Oberon is built and tested against. It keeps its own
+    # pinned nixpkgs, so Umbriel is built exactly as its developers release it.
+    umbriel.url = "git+https://github.com/noctalia-dev/umbriel?ref=refs/tags/v1.1.0";
   };
 
   outputs =
@@ -17,18 +15,33 @@
       forEachSystem = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
       version = "0.1.0+${self.shortRev or self.dirtyShortRev or "local"}";
       packageFor = pkgs: pkgs.callPackage ./nix/package.nix { inherit version; };
-      withPackage = module: { pkgs, ... }@args: import module { package = packageFor pkgs; } args;
+      umbrielFor = pkgs: umbriel.packages.${pkgs.stdenv.hostPlatform.system}.default;
+      oberonModule =
+        { pkgs, ... }@args:
+        import ./nix/nixos-module.nix { package = packageFor pkgs; } args;
+      homeModule =
+        { pkgs, ... }@args: import ./nix/home-module.nix { package = packageFor pkgs; } args;
     in
     {
       packages = forEachSystem (pkgs: rec {
         oberon = packageFor pkgs;
+        umbriel = umbrielFor pkgs;
         default = oberon;
       });
 
       overlays.default = final: _: { oberon = packageFor final; };
 
-      nixosModules.default = withPackage ./nix/nixos-module.nix;
-      homeModules.default = withPackage ./nix/home-module.nix;
+      # Oberon with the pinned Umbriel release and its NixOS module. Import
+      # this one; don't import Umbriel's flake module as well.
+      nixosModules.default = {
+        imports = [
+          umbriel.nixosModules.default
+          oberonModule
+        ];
+      };
+      # Oberon alone, for systems that already import Umbriel's module.
+      nixosModules.oberon = oberonModule;
+      homeModules.default = homeModule;
 
       devShells = forEachSystem (pkgs: {
         default = pkgs.mkShell {
@@ -48,32 +61,33 @@
         let
           system = pkgs.stdenv.hostPlatform.system;
           oberon = self.packages.${system}.default;
-          # A NixOS system using the module, evaluated but not built.
+          # A homeserver-style system that imports Oberon the way a user would.
           nixos = nixpkgs.lib.nixosSystem {
             inherit system;
             modules = [
               self.nixosModules.default
+              ./nix/example-host.nix
+            ];
+          };
+          etc = nixos.config.environment.etc;
+          # The same host with HTTPS for the remote (example values only).
+          nixosHttps = nixpkgs.lib.nixosSystem {
+            inherit system;
+            modules = [
+              self.nixosModules.default
+              ./nix/example-host.nix
               {
-                boot.loader.grub.enable = false;
-                fileSystems."/".device = "nodev";
-                system.stateVersion = "26.11";
-                programs.oberon = {
+                programs.oberon.https = {
                   enable = true;
-                  user = "tv";
-                  output = "eDP-1";
-                  listenAddress = "0.0.0.0";
-                  openFirewall = true;
-                  apps = {
-                    mainsail = { name = "Printer"; icon = "printer"; order = 1; url = "http://127.0.0.1/"; };
-                    system = { name = "System"; icon = "cpu"; order = 2; command = [ "foot" "--app-id" "oberon.system" "btop" ]; };
-                    clock = { url = "http://127.0.0.1:8096/"; hidden = true; };
-                  };
-                  screensaver.app = "clock";
+                  domain = "tv.example.com";
+                  credentialsFile = "/run/secrets/cloudflare-dns";
                 };
+                security.acme.acceptTerms = true;
+                security.acme.defaults.email = "admin@example.com";
               }
             ];
           };
-          configFile = nixos.config.systemd.user.services.oberon.environment.OBERON_CONFIG;
+          vhost = nixosHttps.config.services.nginx.virtualHosts."tv.example.com";
         in
         {
           package = oberon;
@@ -117,19 +131,37 @@
               '';
 
           # The module's config.json passes the daemon's own checks, and the
-          # Umbriel fragment it produces passes `umbriel config validate`.
+          # Umbriel config it installs for the Oberon session passes the pinned Umbriel's
+          # `umbriel config validate`.
           module-config =
             pkgs.runCommand "oberon-module-config"
-              { nativeBuildInputs = [ oberon umbriel.packages.${system}.default ]; }
+              { nativeBuildInputs = [ oberon (umbrielFor pkgs) ]; }
               ''
-                export HOME=$TMPDIR XDG_CONFIG_HOME=$TMPDIR/config
-                mkdir -p $XDG_CONFIG_HOME/umbriel
-                oberon check --config ${configFile} | sed -n '/^# Written/,$p' > $XDG_CONFIG_HOME/umbriel/oberon.toml
-                printf '[include.optional]\nfiles = ["oberon.toml"]\n' > $XDG_CONFIG_HOME/umbriel/config.toml
-                umbriel config validate -c $XDG_CONFIG_HOME/umbriel/config.toml
+                export HOME=$TMPDIR
+                oberon check --config ${nixos.config.systemd.user.services.oberon.environment.OBERON_CONFIG} > /dev/null
+                mkdir -p $TMPDIR/xdg/umbriel
+                cp ${etc."oberon/umbriel.toml".source} $TMPDIR/xdg/umbriel/config.toml
+                cp ${etc."oberon/umbriel-apps.toml".source} $TMPDIR/xdg/umbriel/umbriel-apps.toml
+                umbriel config validate -c $TMPDIR/xdg/umbriel/config.toml
+                grep -q "app-mainsail" $TMPDIR/xdg/umbriel/umbriel-apps.toml
+                grep -q "umbriel \$OBERON_UMBRIEL_ARGS" ${pkgs.writeText "umbriel-exec" (toString nixos.config.systemd.user.services.umbriel.serviceConfig.ExecStart)}
                 test "${toString nixos.config.networking.firewall.allowedTCPPorts}" = "8095"
+                test "${nixos.config.services.greetd.settings.initial_session.user}" = "tv"
                 touch $out
               '';
+
+          # HTTPS for the remote: nginx proxies to the daemon with a DNS-challenge cert.
+          https-config = pkgs.runCommand "oberon-https-config" { } ''
+            test "${vhost.locations."/".proxyPass}" = "http://127.0.0.1:8095"
+            test "${nixosHttps.config.programs.oberon.publicURL}" = "https://tv.example.com"
+            test "${nixosHttps.config.security.acme.certs."tv.example.com".dnsProvider}" = "cloudflare"
+            # The whole system still evaluates:
+            echo ${builtins.unsafeDiscardStringContext nixosHttps.config.system.build.toplevel.drvPath}
+            touch $out
+          '';
+
+          # The whole example system builds: Umbriel, greetd, Chromium, Oberon.
+          example-host = nixos.config.system.build.toplevel;
         }
       );
     };

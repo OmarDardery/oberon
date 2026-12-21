@@ -10,19 +10,37 @@ import (
 	"github.com/OmarDardery/oberon/internal/config"
 )
 
-// Fragment renders the Umbriel config fragment for a config. It holds only
+// Fragment renders the Umbriel config fragment for a config: the home
+// workspace and one workspace and window rule per app. It holds only
 // list-type tables ([[workspace]] and [[window_rule]]), because Umbriel
 // appends those across includes, while plain keys in an include would
 // override the user's own settings.
 func Fragment(c *config.Config) (string, error) {
+	return render(c.Output, true, c.Sorted())
+}
+
+// ShortcutFragment renders rules for website shortcuts only. The NixOS
+// module bakes the main fragment in at build time; shortcuts added from the
+// remote land in this one, which Umbriel's config includes optionally.
+func ShortcutFragment(c *config.Config) (string, error) {
+	var short []config.App
+	for _, a := range c.Sorted() {
+		if a.Shortcut {
+			short = append(short, a)
+		}
+	}
+	return render(c.Output, false, short)
+}
+
+func render(output string, withHome bool, apps []config.App) (string, error) {
 	var b strings.Builder
 	b.WriteString("# Written by Oberon. Do not edit: it is rewritten when the app list changes.\n")
 	b.WriteString("# Include it once from config.toml:\n#   [include.optional]\n#   files = [\"oberon.toml\"]\n\n")
 
 	workspace := func(name string) {
 		fmt.Fprintf(&b, "[[workspace]]\nname = %s\n", tomlString(name))
-		if c.Output != "" {
-			fmt.Fprintf(&b, "home_output = %s\n", tomlString(c.Output))
+		if output != "" {
+			fmt.Fprintf(&b, "home_output = %s\n", tomlString(output))
 		}
 		b.WriteString("layout.mode = \"stacking\"\n\n")
 	}
@@ -35,11 +53,13 @@ func Fragment(c *config.Config) (string, error) {
 		return nil
 	}
 
-	workspace(config.HomeWorkspace)
-	if err := rule(config.HomeAppID, config.HomeWorkspace); err != nil {
-		return "", err
+	if withHome {
+		workspace(config.HomeWorkspace)
+		if err := rule(config.HomeAppID, config.HomeWorkspace); err != nil {
+			return "", err
+		}
 	}
-	for _, a := range c.Sorted() {
+	for _, a := range apps {
 		workspace(a.Workspace())
 		if err := rule(a.WaylandAppID(), a.Workspace()); err != nil {
 			return "", fmt.Errorf("app %q: %w", a.ID, err)
@@ -48,26 +68,38 @@ func Fragment(c *config.Config) (string, error) {
 	return b.String(), nil
 }
 
-// WriteFragment writes the fragment if it changed. It returns whether it wrote.
-func WriteFragment(c *config.Config) (bool, error) {
-	if c.FragmentPath == "-" {
-		return false, nil
+// WriteFragments writes what the setup needs: the whole fragment to
+// FragmentPath, or, when that is "-" (the NixOS module built it already),
+// only the shortcut fragment to ShortcutFragmentPath.
+func WriteFragments(c *config.Config) (string, bool, error) {
+	if c.FragmentPath != "-" {
+		text, err := Fragment(c)
+		if err != nil {
+			return c.FragmentPath, false, err
+		}
+		wrote, err := writeIfChanged(c.FragmentPath, text)
+		return c.FragmentPath, wrote, err
 	}
-	text, err := Fragment(c)
+	text, err := ShortcutFragment(c)
 	if err != nil {
-		return false, err
+		return c.ShortcutFragmentPath(), false, err
 	}
-	if old, err := os.ReadFile(c.FragmentPath); err == nil && string(old) == text {
+	wrote, err := writeIfChanged(c.ShortcutFragmentPath(), text)
+	return c.ShortcutFragmentPath(), wrote, err
+}
+
+func writeIfChanged(path, text string) (bool, error) {
+	if old, err := os.ReadFile(path); err == nil && string(old) == text {
 		return false, nil
 	}
-	if err := os.MkdirAll(filepath.Dir(c.FragmentPath), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return false, err
 	}
-	tmp := c.FragmentPath + ".tmp"
+	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, []byte(text), 0o644); err != nil {
 		return false, err
 	}
-	return true, os.Rename(tmp, c.FragmentPath)
+	return true, os.Rename(tmp, path)
 }
 
 var safeAppID = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)

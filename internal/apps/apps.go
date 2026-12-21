@@ -90,7 +90,7 @@ func (m *Manager) Start(id string, args []string, env map[string]string) error {
 		return errors.New("command starts with a flag")
 	}
 	if id != "home" {
-		if a, ok := m.cfg.Apps[id]; ok && a.IsWeb() {
+		if a, ok := m.cfg.App(id); ok && a.IsWeb() {
 			if err := os.MkdirAll(filepath.Join(m.cfg.StateDir, "profiles", id), 0o700); err != nil {
 				return err
 			}
@@ -121,7 +121,7 @@ func (m *Manager) Start(id string, args []string, env map[string]string) error {
 
 // StartApp starts a configured app.
 func (m *Manager) StartApp(id string) error {
-	a, ok := m.cfg.Apps[id]
+	a, ok := m.cfg.App(id)
 	if !ok {
 		return fmt.Errorf("no app %q", id)
 	}
@@ -197,9 +197,9 @@ func (m *Manager) Owner(appID string, pid int) string {
 	if appID == config.HomeAppID {
 		return "home"
 	}
-	for id, a := range m.cfg.Apps {
+	for _, a := range m.cfg.Sorted() {
 		if a.WaylandAppID() == appID {
-			return id
+			return a.ID
 		}
 	}
 	if pid <= 0 {

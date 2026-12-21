@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -305,6 +306,47 @@ func TestMisplacedWindowIsMoved(t *testing.T) {
 		}
 		return false
 	})
+}
+
+func TestShortcuts(t *testing.T) {
+	e := setup(t)
+	tok := e.pair()
+	st, out := e.do("POST", "/api/shortcuts", tok, map[string]string{"name": "YouTube TV", "url": "youtube.com/tv"})
+	if st != 200 || out["id"] != "web-youtube-tv" {
+		t.Fatalf("add: %d %v", st, out)
+	}
+	if st, _ := e.do("POST", "/api/shortcuts", tok, map[string]string{"url": "javascript:alert(1)"}); st != 400 {
+		t.Fatalf("bad URL accepted: %d", st)
+	}
+	_, state := e.do("GET", "/api/state", tok, nil)
+	found := false
+	for _, a := range state["apps"].([]any) {
+		m := a.(map[string]any)
+		if m["id"] == "web-youtube-tv" && m["shortcut"] == true && m["url"] == "https://youtube.com/tv" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("shortcut not in state: %v", state["apps"])
+	}
+	// Saved, and its window rule is in the shortcut fragment (fragmentPath is "-").
+	cfg := e.d.Config()
+	if data, err := os.ReadFile(cfg.ShortcutsPath()); err != nil || !strings.Contains(string(data), "youtube.com/tv") {
+		t.Fatalf("not saved: %v %s", err, data)
+	}
+	if frag, err := os.ReadFile(cfg.ShortcutFragmentPath()); err != nil || !strings.Contains(string(frag), `'^oberon\.web-youtube-tv$'`) {
+		t.Fatalf("no rule: %v %s", err, frag)
+	}
+	// Config apps can't be removed from the remote; shortcuts can.
+	if st, _ := e.do("DELETE", "/api/shortcuts/web", tok, nil); st == 200 {
+		t.Fatal("removed a config app")
+	}
+	if st, _ := e.do("DELETE", "/api/shortcuts/web-youtube-tv", tok, nil); st != 200 {
+		t.Fatalf("remove: %d", st)
+	}
+	if _, ok := cfg.App("web-youtube-tv"); ok {
+		t.Fatal("still there")
+	}
 }
 
 func waitFor(t *testing.T, cond func() bool) {

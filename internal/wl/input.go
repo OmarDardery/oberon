@@ -58,9 +58,11 @@ type Input struct {
 	seat     uint32
 	keyboard uint32
 	pointer  uint32
-	syms     []string       // keysym names, index i is evdev code i+1
-	index    map[string]int // keysym name -> evdev code
-	start    time.Time
+	// idleNotifier is bound on first use.
+	idleNotifier uint32
+	syms         []string       // keysym names, index i is evdev code i+1
+	index        map[string]int // keysym name -> evdev code
+	start        time.Time
 }
 
 // NewInput connects to the compositor and creates the devices. A missing
@@ -397,3 +399,38 @@ func sortedValues(m map[string]string) []string {
 	sort.Strings(out)
 	return out
 }
+
+const ifaceIdleNotifier = "ext_idle_notifier_v1"
+
+// WatchIdle asks the compositor to report when the seat has had no input for
+// timeout, through ext_idle_notifier_v1. onIdle and onResume run on their own
+// goroutines. Umbriel counts keyboard input, virtual keyboards included, as
+// activity, so remote presses end an idle period too. While an app inhibits
+// idle (a playing video), no idle event comes.
+func (in *Input) WatchIdle(timeout time.Duration, onIdle, onResume func()) error {
+	c := in.conn
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	if in.idleNotifier == 0 {
+		id, _, err := c.bind(ifaceIdleNotifier, 1)
+		if err != nil {
+			return err
+		}
+		in.idleNotifier = id
+	}
+	n := c.newID()
+	c.handle(n, func(op uint16, _ []byte) {
+		switch op {
+		case 0: // idled
+			go onIdle()
+		case 1: // resumed
+			go onResume()
+		}
+	})
+	ms := uint32(min(timeout.Milliseconds(), int64(^uint32(0))))
+	// get_idle_notification(id, timeout, seat)
+	return c.send(in.idleNotifier, 1, nil, newIDArg(n), uintArg(ms), objectArg(in.seat))
+}
+
+// HasIdle reports whether the compositor offers ext_idle_notifier_v1.
+func (in *Input) HasIdle() bool { return in.conn.Has(ifaceIdleNotifier) }

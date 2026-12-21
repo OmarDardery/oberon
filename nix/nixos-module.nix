@@ -1,47 +1,203 @@
-# NixOS module: programs.oberon. Oberon runs as a systemd user service inside
-# the Umbriel session of `programs.oberon.user`.
+# NixOS module: programs.oberon.
+#
+# `programs.oberon.enable = true` turns the machine into a TV: it installs the
+# Umbriel release Oberon is tested with, adds an "Oberon" login session, and by
+# default logs the `tv` user straight into it. Oberon brings its own Umbriel
+# config, so a plain Umbriel session and the user's own Umbriel config are
+# left alone.
 { package }:
 { config, lib, pkgs, ... }:
 
 let
+  inherit (lib) mkOption mkDefault mkIf types;
   cfg = config.programs.oberon;
   shared = import ./options.nix { inherit lib pkgs package; };
-  configFile = shared.configFile cfg;
+  umbriel = config.programs.umbriel.package;
+  # The app rules are built here; the daemon only writes rules for website
+  # shortcuts added from the remote, into its state dir.
+  configFile = shared.configFile (cfg // { extraConfig = { fragmentPath = "-"; } // cfg.extraConfig; });
+  appRules = pkgs.runCommand "oberon-umbriel-apps.toml" { } ''
+    ${lib.getExe cfg.package} fragment --config ${configFile} > $out
+  '';
+  session = pkgs.callPackage ./session.nix { inherit umbriel; };
 in
 {
   options.programs.oberon = shared.options // {
-    user = lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
-      default = null;
-      example = "tv";
-      description = "Only start Oberon in this user's session. Null: every user's graphical session.";
+    user = mkOption {
+      type = types.str;
+      default = "tv";
+      description = "The user `autoLogin` logs into the Oberon session.";
     };
 
-    openFirewall = lib.mkOption {
-      type = lib.types.bool;
+    createUser = mkOption {
+      type = types.bool;
+      default = true;
+      description = "Create `user` as a normal user, if your config doesn't already.";
+    };
+
+    autoLogin = mkOption {
+      type = types.bool;
+      default = true;
+      description = ''
+        Log `user` straight into the Oberon session at boot, through greetd.
+        Turn it off to pick "Oberon" in your own display manager instead.
+      '';
+    };
+
+    umbrielConfig = mkOption {
+      type = types.lines;
+      default = "";
+      example = ''
+        [keyboard]
+        layout = "us,ara"
+      '';
+      description = ''
+        Extra Umbriel settings for the Oberon session. Each user can also add
+        ~/.config/oberon/umbriel.toml.
+      '';
+    };
+
+    https = {
+      enable = lib.mkEnableOption ''
+        HTTPS for the remote through nginx, with a Let's Encrypt certificate for
+        a real domain, so phones offer to install the remote as an app.
+        You set `security.acme.acceptTerms` and `security.acme.defaults.email`
+        yourself, and point the domain's DNS record at this machine's LAN address
+      '';
+      domain = mkOption {
+        type = types.str;
+        default = "";
+        example = "tv.example.com";
+        description = "Domain for the remote. Its DNS record can point to a private LAN address.";
+      };
+      dnsProvider = mkOption {
+        type = types.str;
+        default = "cloudflare";
+        description = ''
+          lego DNS provider for the certificate's DNS challenge, so the machine
+          needs no open port to the internet.
+        '';
+      };
+      credentialsFile = mkOption {
+        type = types.nullOr types.path;
+        default = null;
+        example = "/run/secrets/cloudflare-dns";
+        description = ''
+          File with the DNS provider's API credentials, for Cloudflare a line
+          `CF_DNS_API_TOKEN=...` with a token that can edit the zone's DNS.
+        '';
+      };
+    };
+
+    openFirewall = mkOption {
+      type = types.bool;
       default = false;
       description = "Open `port` in the firewall, for a LAN `listenAddress`.";
     };
   };
 
-  config = lib.mkIf cfg.enable {
-    environment.systemPackages = [ cfg.package ];
+  config = mkIf cfg.enable (lib.mkMerge [ {
+    programs.umbriel.enable = true;
 
-    networking.firewall.allowedTCPPorts = lib.mkIf cfg.openFirewall [ cfg.port ];
+    environment.systemPackages = [ cfg.package session ];
+    services.displayManager.sessionPackages = [ session ];
+
+    environment.etc."oberon/umbriel-apps.toml".source = appRules;
+    environment.etc."oberon/umbriel.toml".text = ''
+      # Umbriel config for the Oberon session, written by the Oberon NixOS module.
+      [include.optional]
+      files = [
+        "umbriel-apps.toml",
+        "~/.local/state/oberon/umbriel-shortcuts.toml",
+        "$XDG_STATE_HOME/oberon/umbriel-shortcuts.toml",
+        "~/.config/oberon/umbriel.toml",
+      ]
+
+      ${cfg.umbrielConfig}
+    '';
+
+    # Start Umbriel with Oberon's config in the Oberon session. Outside it
+    # OBERON_UMBRIEL_ARGS is unset and expands to nothing.
+    systemd.user.services.umbriel.serviceConfig.ExecStart = [
+      ""
+      "${umbriel}/bin/umbriel $OBERON_UMBRIEL_ARGS"
+    ];
+
+    users.users.${cfg.user} = mkIf cfg.createUser {
+      isNormalUser = true;
+      description = mkDefault "Oberon TV";
+      extraGroups = [ "video" "audio" "input" ];
+    };
+
+    services.greetd = mkIf cfg.autoLogin {
+      enable = true;
+      settings.initial_session = {
+        user = cfg.user;
+        command = lib.getExe session;
+      };
+    };
+
+    # Volume buttons use wpctl.
+    services.pipewire = {
+      enable = mkDefault true;
+      wireplumber.enable = mkDefault true;
+    };
+    security.rtkit.enable = mkDefault true;
+
+    fonts.packages = [ pkgs.geist-font pkgs.noto-fonts ];
+
+    networking.firewall.allowedTCPPorts = mkIf cfg.openFirewall [ cfg.port ];
 
     systemd.user.services.oberon = {
       description = "Oberon TV home screen and phone remote";
       wantedBy = [ "graphical-session.target" ];
       partOf = [ "graphical-session.target" ];
-      after = [ "graphical-session.target" ];
+      after = [ "graphical-session.target" "umbriel.service" ];
       path = [ cfg.browserPackage ] ++ cfg.extraPackages;
       environment.OBERON_CONFIG = "${configFile}";
-      unitConfig = lib.mkIf (cfg.user != null) { ConditionUser = cfg.user; };
+      # Only in the Oberon session, not in a plain Umbriel session.
+      unitConfig.ConditionEnvironment = "OBERON_SESSION=1";
       serviceConfig = {
         ExecStart = "${lib.getExe cfg.package} daemon --config ${configFile}";
         Restart = "on-failure";
         RestartSec = 2;
       };
     };
-  };
+  }
+
+  (mkIf cfg.https.enable {
+    assertions = [
+      { assertion = cfg.https.domain != ""; message = "programs.oberon.https.domain must be set."; }
+      { assertion = cfg.https.credentialsFile != null; message = "programs.oberon.https.credentialsFile must be set."; }
+    ];
+
+    programs.oberon.publicURL = mkDefault "https://${cfg.https.domain}";
+
+    security.acme.certs.${cfg.https.domain} = {
+      inherit (cfg.https) dnsProvider;
+      environmentFile = cfg.https.credentialsFile;
+      group = config.services.nginx.group;
+    };
+
+    services.nginx = {
+      enable = true;
+      recommendedProxySettings = true;
+      virtualHosts.${cfg.https.domain} = {
+        useACMEHost = cfg.https.domain;
+        forceSSL = true;
+        locations."/" = {
+          proxyPass = "http://127.0.0.1:${toString cfg.port}";
+          proxyWebsockets = true;
+          # Server-Sent Events: no buffering, long reads.
+          extraConfig = ''
+            proxy_buffering off;
+            proxy_read_timeout 1h;
+          '';
+        };
+      };
+    };
+
+    networking.firewall.allowedTCPPorts = mkIf cfg.openFirewall [ 80 443 ];
+  })
+  ]);
 }

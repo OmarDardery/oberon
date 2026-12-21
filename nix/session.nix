@@ -1,0 +1,46 @@
+# The "Oberon" login session: Umbriel started with Oberon's own Umbriel config,
+# with the Oberon daemon running inside it.
+{ lib, writeTextFile, symlinkJoin, writeShellScript, umbriel, systemd }:
+
+let
+  script = writeShellScript "oberon-session" ''
+    # Umbriel's start-umbriel copies this environment into the systemd user
+    # manager. OBERON_SESSION starts oberon.service; OBERON_UMBRIEL_ARGS points
+    # umbriel.service at Oberon's config (see the module's umbriel.service override).
+    export OBERON_SESSION=1
+    export OBERON_UMBRIEL_ARGS="-c /etc/oberon/umbriel.toml"
+    export XDG_SESSION_DESKTOP=oberon
+    ${umbriel}/bin/start-umbriel
+    status=$?
+    ${systemd}/bin/systemctl --user unset-environment OBERON_SESSION OBERON_UMBRIEL_ARGS 2>/dev/null
+    exit $status
+  '';
+in
+symlinkJoin {
+  name = "oberon-session";
+  paths = [
+    (writeTextFile {
+      name = "oberon-session-bin";
+      destination = "/bin/oberon-session";
+      executable = true;
+      text = ''
+        #!/bin/sh
+        exec ${script} "$@"
+      '';
+    })
+    (writeTextFile {
+      name = "oberon-session-desktop";
+      destination = "/share/wayland-sessions/oberon.desktop";
+      text = ''
+        [Desktop Entry]
+        Name=Oberon
+        Comment=TV home screen with a phone remote, on Umbriel
+        Exec=oberon-session
+        Type=Application
+        DesktopNames=Oberon;Umbriel
+      '';
+    })
+  ];
+  passthru.providedSessions = [ "oberon" ];
+  meta.mainProgram = "oberon-session";
+}

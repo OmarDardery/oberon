@@ -35,6 +35,7 @@ const usage = `oberon: a TV home screen and phone remote for Umbriel
 Usage:
   oberon daemon [--config FILE]   run the daemon (normally a systemd user service)
   oberon check [--config FILE]    check the config and print the Umbriel fragment
+  oberon fragment [--config FILE] print only the Umbriel fragment
 
   oberon status                   show what is on screen
   oberon open APP                 open an app fullscreen
@@ -68,6 +69,8 @@ func main() {
 		err = runDaemon(args)
 	case "check":
 		err = runCheck(args)
+	case "fragment":
+		err = runFragment(args)
 	case "version", "--version":
 		fmt.Println("oberon", version)
 	case "help", "-h", "--help":
@@ -115,6 +118,25 @@ func runCheck(args []string) error {
 	return nil
 }
 
+// runFragment prints only the Umbriel fragment. The NixOS module runs it at
+// build time to put the fragment in /etc/xdg/umbriel.
+func runFragment(args []string) error {
+	path, err := configPath(flag.NewFlagSet("fragment", flag.ContinueOnError), args)
+	if err != nil {
+		return err
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		return err
+	}
+	frag, err := umbriel.Fragment(cfg)
+	if err != nil {
+		return err
+	}
+	fmt.Print(frag)
+	return nil
+}
+
 func runDaemon(args []string) error {
 	path, err := configPath(flag.NewFlagSet("daemon", flag.ContinueOnError), args)
 	if err != nil {
@@ -125,10 +147,13 @@ func runDaemon(args []string) error {
 	if err != nil {
 		return err
 	}
-	if wrote, err := umbriel.WriteFragment(cfg); err != nil {
-		log.Error("write Umbriel fragment", "path", cfg.FragmentPath, "err", err)
+	if err := daemon.LoadShortcuts(cfg); err != nil {
+		log.Error("load website shortcuts", "err", err)
+	}
+	if path, wrote, err := umbriel.WriteFragments(cfg); err != nil {
+		log.Error("write Umbriel fragment", "path", path, "err", err)
 	} else if wrote {
-		log.Info("wrote Umbriel fragment; Umbriel reloads it if config.toml includes it", "path", cfg.FragmentPath)
+		log.Info("wrote Umbriel fragment; Umbriel reloads it if its config includes it", "path", path)
 	}
 	umb, err := umbriel.NewClient()
 	if err != nil {
@@ -198,8 +223,9 @@ func keepInput(ctx context.Context, d *daemon.Daemon, log *slog.Logger) {
 			}
 			continue
 		}
-		log.Info("virtual keyboard connected", "pointer", in.HasPointer())
+		log.Info("virtual keyboard connected", "pointer", in.HasPointer(), "idle", in.HasIdle())
 		d.SetInput(in)
+		watchIdle(ctx, d, in, log)
 		select {
 		case <-ctx.Done():
 			in.Close()
@@ -208,6 +234,42 @@ func keepInput(ctx context.Context, d *daemon.Daemon, log *slog.Logger) {
 			log.Warn("virtual input lost", "err", err)
 			d.SetInput(nil)
 			in.Close()
+		}
+	}
+}
+
+// watchIdle starts Oberon's own idle timers, if the config turns them on.
+func watchIdle(ctx context.Context, d *daemon.Daemon, in *wl.Input, log *slog.Logger) {
+	idle := d.Config().Idle
+	if idle.ScreensaverAfter == 0 && idle.ScreenOffAfter == 0 {
+		return
+	}
+	if !in.HasIdle() {
+		log.Warn("the compositor has no ext_idle_notifier_v1; idle timers are off")
+		return
+	}
+	bg := func(fn func(context.Context) error, what string) func() {
+		return func() {
+			c, cancel := context.WithTimeout(ctx, 20*time.Second)
+			defer cancel()
+			if err := fn(c); err != nil {
+				log.Warn(what, "err", err)
+			}
+		}
+	}
+	if idle.ScreensaverAfter > 0 {
+		err := in.WatchIdle(time.Duration(idle.ScreensaverAfter)*time.Second,
+			bg(func(c context.Context) error { return d.Screensaver(c, true) }, "screensaver on"),
+			bg(func(c context.Context) error { return d.Screensaver(c, false) }, "screensaver off"))
+		if err != nil {
+			log.Warn("idle timer", "err", err)
+		}
+	}
+	if idle.ScreenOffAfter > 0 {
+		err := in.WatchIdle(time.Duration(idle.ScreenOffAfter)*time.Second,
+			bg(d.ScreenOff, "screen off"), bg(d.ScreenWake, "screen wake"))
+		if err != nil {
+			log.Warn("idle timer", "err", err)
 		}
 	}
 }

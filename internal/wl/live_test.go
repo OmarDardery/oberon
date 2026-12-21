@@ -39,5 +39,26 @@ func TestLive(t *testing.T) {
 	if err := in.conn.Roundtrip(); err != nil {
 		t.Fatal(err)
 	}
+	if !in.HasIdle() {
+		t.Fatal("compositor offers no ext_idle_notifier_v1")
+	}
+	idled, resumed := make(chan bool, 1), make(chan bool, 1)
+	if err := in.WatchIdle(500*time.Millisecond, func() { idled <- true }, func() { resumed <- true }); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-idled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no idle event")
+	}
+	// A virtual key press counts as activity.
+	if err := in.Tap(0, "up"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-resumed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no resume event after a virtual key press")
+	}
 	time.Sleep(300 * time.Millisecond)
 }

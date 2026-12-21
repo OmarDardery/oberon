@@ -111,6 +111,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/events", s.need(Remote, s.events))
 	s.mux.HandleFunc("GET /api/ws", s.need(Remote, s.ws))
 	s.mux.HandleFunc("POST /api/apps/{id}/{action}", s.need(Remote, s.appAction))
+	s.mux.HandleFunc("POST /api/shortcuts", s.need(Remote, s.addShortcut))
+	s.mux.HandleFunc("DELETE /api/shortcuts/{id}", s.need(Remote, s.removeShortcut))
 	s.mux.HandleFunc("POST /api/home", s.need(Remote, s.simple(s.d.Home)))
 	s.mux.HandleFunc("POST /api/overview", s.need(Remote, s.simple(s.d.Overview)))
 	s.mux.HandleFunc("POST /api/key", s.need(Remote, s.key))
@@ -254,6 +256,27 @@ func (s *Server) appAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, err)
+}
+
+func (s *Server) addShortcut(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name string `json:"name"`
+		URL  string `json:"url"`
+		Icon string `json:"icon"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	id, err := s.d.AddShortcut(body.Name, body.URL, body.Icon)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, map[string]string{"id": id})
+}
+
+func (s *Server) removeShortcut(w http.ResponseWriter, r *http.Request) {
+	respond(w, s.d.RemoveShortcut(r.Context(), r.PathValue("id")))
 }
 
 func (s *Server) simple(fn func(context.Context) error) func(http.ResponseWriter, *http.Request) {

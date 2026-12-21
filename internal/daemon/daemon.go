@@ -217,7 +217,8 @@ func (d *Daemon) misplacedLocked() []umbriel.Window {
 		}
 		want := config.HomeWorkspace
 		if owner != "home" {
-			want = d.cfg.Apps[owner].Workspace()
+			a, _ := d.cfg.App(owner)
+			want = a.Workspace()
 		}
 		if names[w.Workspace] == want {
 			continue
@@ -239,7 +240,8 @@ func (d *Daemon) place(w umbriel.Window) {
 	owner := d.apps.Owner(w.AppID, w.PID)
 	want := config.HomeWorkspace
 	if owner != "home" {
-		want = d.cfg.Apps[owner].Workspace()
+		a, _ := d.cfg.App(owner)
+		want = a.Workspace()
 	}
 	d.log.Info("moving window to its workspace", "window", w.ID, "app_id", w.AppID, "workspace", want)
 	if err := d.umb.Action(ctx, "window-focus", map[string]any{"window": w.ID}); err != nil {
@@ -331,7 +333,7 @@ func (d *Daemon) viewLocked() string {
 			return "home"
 		}
 		if id, ok := strings.CutPrefix(ws.Name, "app-"); ok {
-			if _, known := d.cfg.Apps[id]; known {
+			if _, known := d.cfg.App(id); known {
 				return id
 			}
 		}
@@ -353,7 +355,7 @@ func (d *Daemon) windowFor(id string) (umbriel.Window, bool) {
 
 // Open shows an app fullscreen, starting it if needed.
 func (d *Daemon) Open(ctx context.Context, id string) error {
-	a, ok := d.cfg.Apps[id]
+	a, ok := d.cfg.App(id)
 	if !ok {
 		return fmt.Errorf("no app %q", id)
 	}
@@ -398,7 +400,7 @@ func (d *Daemon) Home(ctx context.Context) error {
 
 // Restart restarts an app.
 func (d *Daemon) Restart(ctx context.Context, id string) error {
-	if _, ok := d.cfg.Apps[id]; !ok {
+	if _, ok := d.cfg.App(id); !ok {
 		return fmt.Errorf("no app %q", id)
 	}
 	showing := d.View() == id
@@ -411,7 +413,7 @@ func (d *Daemon) Restart(ctx context.Context, id string) error {
 
 // Stop stops an app and goes home if it was showing.
 func (d *Daemon) Stop(ctx context.Context, id string) error {
-	if _, ok := d.cfg.Apps[id]; !ok {
+	if _, ok := d.cfg.App(id); !ok {
 		return fmt.Errorf("no app %q", id)
 	}
 	showing := d.View() == id
@@ -455,7 +457,7 @@ func (d *Daemon) Key(ctx context.Context, key string) error {
 		return in.Tap(0, "enter")
 	case "back":
 		combo := config.Combo{Key: "escape"}
-		if a, ok := d.cfg.Apps[d.View()]; ok {
+		if a, ok := d.cfg.App(d.View()); ok {
 			combo, _ = config.ParseCombo(a.Back())
 		}
 		return in.Tap(modMask(combo.Mods), combo.Key)
@@ -642,7 +644,7 @@ func (d *Daemon) Screensaver(ctx context.Context, on bool) error {
 			d.mu.Unlock()
 			return nil
 		}
-		if a, ok := d.cfg.Apps[view]; ok && a.KeepOnIdle {
+		if a, ok := d.cfg.App(view); ok && a.KeepOnIdle {
 			d.mu.Unlock()
 			return nil
 		}
@@ -765,14 +767,16 @@ func (d *Daemon) changed() {
 
 // AppState is one app in the state.
 type AppState struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Icon    string `json:"icon"`
-	Color   string `json:"color,omitempty"`
-	Web     bool   `json:"web"`
-	Hidden  bool   `json:"hidden,omitempty"`
-	Running bool   `json:"running"`
-	Showing bool   `json:"showing"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Icon     string `json:"icon"`
+	Color    string `json:"color,omitempty"`
+	Web      bool   `json:"web"`
+	Hidden   bool   `json:"hidden,omitempty"`
+	Shortcut bool   `json:"shortcut,omitempty"`
+	URL      string `json:"url,omitempty"`
+	Running  bool   `json:"running"`
+	Showing  bool   `json:"showing"`
 }
 
 // State is what /api/state returns.
@@ -841,7 +845,7 @@ func (d *Daemon) Snapshot(withCode bool) State {
 	for _, a := range d.cfg.Sorted() {
 		s.Apps = append(s.Apps, AppState{
 			ID: a.ID, Name: a.Name, Icon: a.Icon, Color: a.Color, Web: a.IsWeb(),
-			Hidden: a.Hidden, Running: d.apps.Running(a.ID), Showing: view == a.ID,
+			Hidden: a.Hidden, Shortcut: a.Shortcut, URL: shortcutURL(a), Running: d.apps.Running(a.ID), Showing: view == a.ID,
 		})
 	}
 	return s
@@ -851,3 +855,12 @@ func mkdirAll(p string) error { return os.MkdirAll(p, 0o700) }
 
 // InjectEvent feeds an Umbriel event to the daemon, for tests.
 func InjectEvent(d *Daemon, ev umbriel.Event) { d.onEvent(ev) }
+
+// shortcutURL shows a shortcut's address so the remote can show it; other
+// apps' addresses stay out of the state.
+func shortcutURL(a config.App) string {
+	if a.Shortcut {
+		return a.URL
+	}
+	return ""
+}
