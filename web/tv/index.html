@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oberon</title>
+<link rel="stylesheet" href="tv.css">
+<script type="module" src="tv.js"></script>
+</head>
+<body>
+<main id="home">
+  <header class="top">
+    <h1 id="title">Oberon</h1>
+    <div class="top-right">
+      <span id="status" class="pill" hidden></span>
+      <time id="clock" class="clock">--:--</time>
+    </div>
+  </header>
+
+  <section class="row" aria-label="Apps">
+    <h2>Apps</h2>
+    <div id="tiles" class="tiles" role="listbox"></div>
+  </section>
+
+  <section class="focus-info" aria-live="polite">
+    <div id="focus-name" class="focus-name"></div>
+    <div id="focus-detail" class="focus-detail"></div>
+  </section>
+
+  <footer class="bottom">
+    <span><kbd>◀</kbd><kbd>▶</kbd> move</span>
+    <span><kbd>OK</kbd> open</span>
+    <span id="remote-hint"></span>
+  </footer>
+</main>
+
+<div id="pairing" class="overlay" hidden>
+  <div class="card">
+    <p class="eyebrow">Pair a phone</p>
+    <div id="code" class="code"></div>
+    <p class="muted">Type this code into the Oberon remote on your phone.</p>
+    <div class="bar"><div id="code-left"></div></div>
+  </div>
+</div>
+
+<div id="saver" class="saver" hidden>
+  <div id="saver-body" class="saver-body">
+    <svg class="sky" viewBox="-60 -60 120 120" aria-hidden="true">
+      <circle class="planet" r="14"/>
+      <ellipse class="ring" rx="26" ry="5" transform="rotate(-18)"/>
+      <g class="orbit o1"><circle class="moon" cx="40" cy="0" r="3"/></g>
+      <g class="orbit o2"><circle class="moon m2" cx="54" cy="0" r="2.2"/></g>
+    </svg>
+    <time id="saver-clock" class="saver-clock"></time>
+    <div id="saver-date" class="saver-date"></div>
+  </div>
+</div>
+</body>
+</html>

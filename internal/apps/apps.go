@@ -53,22 +53,25 @@ func Command(cfg *config.Config, a config.App) []string {
 
 // BrowserCommand builds a kiosk browser command with its own profile.
 //
-// Chromium: --class sets the Wayland app_id on current Chromium. Firefox:
-// --name sets it. Oberon does not depend on either: when a window shows up
-// with another app_id, it is matched by process ID and moved (see Owner).
+// Chromium sets the Wayland app_id from --class, but only without --app:
+// with --app it reports "chrome-<url>-Default" (checked with Chromium 159 on
+// a wlroots compositor), so web apps run as `--kiosk <url>`. Firefox uses
+// --name. Oberon does not depend on either: a window with another app_id is
+// matched by process ID and moved (see Owner).
 func BrowserCommand(cfg *config.Config, appID, url, profile string) []string {
 	if cfg.Browser == "firefox" {
 		return []string{cfg.BrowserCommand, "--kiosk", "--no-remote", "--new-instance",
-			"--profile", profile, "--name", appID, "--class", appID, url}
+			"--profile", profile, "--name", appID, url}
 	}
 	return []string{cfg.BrowserCommand,
-		"--app=" + url, "--kiosk", "--class=" + appID,
+		"--kiosk", "--class=" + appID,
 		"--user-data-dir=" + profile,
 		"--ozone-platform=wayland",
 		"--no-first-run", "--no-default-browser-check",
 		"--disable-session-crashed-bubble", "--noerrdialogs",
 		"--password-store=basic", "--autoplay-policy=no-user-gesture-required",
 		"--disable-features=Translate",
+		url,
 	}
 }
 

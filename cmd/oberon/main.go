@@ -152,6 +152,7 @@ func runDaemon(args []string) error {
 	}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Listen(ctx, cfg.Listen, remote.SocketPath()) }()
+	d.SetRemoteURLs(remoteURLs(cfg))
 	go d.Run(ctx, homeURL)
 	select {
 	case <-ctx.Done():
@@ -358,4 +359,32 @@ func printStatus(raw []byte) error {
 		fmt.Printf("  %-16s %-8s %s\n", a.ID, state, a.Name)
 	}
 	return nil
+}
+
+// remoteURLs lists addresses a phone can use, for the home screen.
+func remoteURLs(cfg *config.Config) []string {
+	if cfg.PublicURL != "" {
+		return []string{cfg.PublicURL}
+	}
+	host, port, err := net.SplitHostPort(cfg.Listen)
+	if err != nil {
+		return nil
+	}
+	ip := net.ParseIP(host)
+	if ip != nil && ip.IsLoopback() {
+		return nil // reached through a reverse proxy; set publicURL
+	}
+	if ip != nil && !ip.IsUnspecified() {
+		return []string{"http://" + net.JoinHostPort(host, port)}
+	}
+	var out []string
+	addrs, _ := net.InterfaceAddrs()
+	for _, a := range addrs {
+		n, ok := a.(*net.IPNet)
+		if !ok || n.IP.IsLoopback() || n.IP.To4() == nil || !n.IP.IsPrivate() {
+			continue
+		}
+		out = append(out, "http://"+net.JoinHostPort(n.IP.String(), port))
+	}
+	return out
 }

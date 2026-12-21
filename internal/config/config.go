@@ -21,6 +21,10 @@ type Config struct {
 	// Listen is the HTTP address for the phone remote, for example
 	// "127.0.0.1:8095" or "0.0.0.0:8095".
 	Listen string `json:"listen"`
+	// PublicURL is the remote's address shown on the home screen, for
+	// example "https://tv.home.arpa". Defaults to the LAN addresses Oberon
+	// listens on.
+	PublicURL string `json:"publicURL"`
 	// Browser runs web apps and the home screen: "chromium" or "firefox".
 	Browser string `json:"browser"`
 	// BrowserCommand overrides the browser binary. Defaults to Browser.

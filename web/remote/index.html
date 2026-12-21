@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0B1D30">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Oberon remote</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+
+<!-- Pairing -->
+<section id="pair" class="screen" hidden>
+  <div class="pair-box">
+    <img src="icon.svg" alt="" class="logo">
+    <h1>Oberon remote</h1>
+    <p class="muted">Show a code on the TV, then type it here.</p>
+    <button id="pair-show" class="btn wide">Show code on TV</button>
+    <input id="pair-code" class="code-input" inputmode="numeric" autocomplete="one-time-code"
+           maxlength="6" placeholder="000000" aria-label="Pairing code">
+    <button id="pair-go" class="btn wide primary">Pair</button>
+    <p id="pair-msg" class="msg" role="status"></p>
+  </div>
+</section>
+
+<!-- Main -->
+<section id="main" class="screen" hidden>
+  <header class="bar">
+    <div>
+      <div id="tv-title" class="title">Oberon</div>
+      <div id="now" class="now">Home</div>
+    </div>
+    <div class="bar-actions">
+      <span id="conn" class="conn" title="Connection"></span>
+      <button id="power" class="icon-btn" aria-label="Screen on or off">⏻</button>
+    </div>
+  </header>
+
+  <!-- Remote tab -->
+  <div id="tab-remote" class="tab">
+    <div class="dpad" role="group" aria-label="Arrows">
+      <button class="dp up" data-key="up" aria-label="Up">▲</button>
+      <button class="dp left" data-key="left" aria-label="Left">◀</button>
+      <button class="dp ok" data-key="select" aria-label="OK">OK</button>
+      <button class="dp right" data-key="right" aria-label="Right">▶</button>
+      <button class="dp down" data-key="down" aria-label="Down">▼</button>
+    </div>
+    <div class="grid3">
+      <button class="btn" data-key="back" data-hold="home">↩ Back</button>
+      <button class="btn" data-key="home">⌂ Home</button>
+      <button class="btn" id="overview">▦ Apps view</button>
+      <button class="btn" data-key="voldown" aria-label="Volume down">🔉 −</button>
+      <button class="btn" data-key="mute" aria-label="Mute">🔇</button>
+      <button class="btn" data-key="volup" aria-label="Volume up">🔊 +</button>
+      <button class="btn" data-key="previous" aria-label="Previous">⏮</button>
+      <button class="btn" data-key="playpause" aria-label="Play or pause">⏯</button>
+      <button class="btn" data-key="next" aria-label="Next">⏭</button>
+    </div>
+    <p class="hint">Hold Back for a second to go home.</p>
+  </div>
+
+  <!-- Touchpad tab -->
+  <div id="tab-pad" class="tab" hidden>
+    <div id="pad" class="pad" aria-label="Touchpad">
+      <span class="pad-hint">Drag to move · tap to click<br>two-finger tap: right click · two-finger drag: scroll<br>hold, then drag: select</span>
+    </div>
+    <div class="pad-buttons">
+      <button class="btn" id="lclick">Left click</button>
+      <button class="btn" id="rclick">Right click</button>
+    </div>
+    <label class="speed">Speed <input id="speed" type="range" min="0.5" max="4" step="0.25" value="1.75"></label>
+  </div>
+
+  <!-- Apps tab -->
+  <div id="tab-apps" class="tab" hidden>
+    <ul id="apps" class="apps"></ul>
+    <button id="unpair" class="btn wide danger">Unpair this phone</button>
+  </div>
+
+  <!-- Keyboard sheet -->
+  <div id="kb" class="sheet" hidden>
+    <div class="sheet-head">
+      <span>Keyboard</span>
+      <label class="toggle"><input type="checkbox" id="kb-live" checked> Type as I go</label>
+      <button class="icon-btn" id="kb-close" aria-label="Close keyboard">✕</button>
+    </div>
+    <textarea id="kb-input" rows="2" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"
+              aria-label="Text to type on the TV"></textarea>
+    <div class="kb-keys">
+      <button class="btn" data-key="tab">Tab</button>
+      <button class="btn" data-key="left">←</button>
+      <button class="btn" data-key="right">→</button>
+      <button class="btn" data-key="backspace">⌫</button>
+      <button class="btn" data-key="enter">Enter</button>
+      <button class="btn primary" id="kb-send" hidden>Send</button>
+    </div>
+  </div>
+
+  <nav class="tabs">
+    <button data-tab="remote" class="on">Remote</button>
+    <button data-tab="pad">Touchpad</button>
+    <button id="kb-open">Keyboard</button>
+    <button data-tab="apps">Apps</button>
+  </nav>
+</section>
+
+<div id="toast" class="toast" hidden></div>
+</body>
+</html>

@@ -1,0 +1,10 @@
+{
+  "name": "Oberon remote",
+  "short_name": "Oberon",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0B1D30",
+  "theme_color": "#0B1D30",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

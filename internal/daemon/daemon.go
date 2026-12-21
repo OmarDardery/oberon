@@ -64,6 +64,7 @@ type Daemon struct {
 	pairing     pairing
 	homeURL     string
 	homeToken   string
+	remoteURLs  []string
 
 	subMu sync.Mutex
 	subs  map[chan struct{}]struct{}
@@ -97,6 +98,14 @@ func (d *Daemon) Config() *config.Config { return d.cfg }
 // HomeToken is the token the home screen page uses. It is handed to the
 // browser in the URL fragment and never served over HTTP.
 func (d *Daemon) HomeToken() string { return d.homeToken }
+
+// SetRemoteURLs sets the addresses the home screen shows for the phone remote.
+func (d *Daemon) SetRemoteURLs(urls []string) {
+	d.mu.Lock()
+	d.remoteURLs = urls
+	d.mu.Unlock()
+	d.changed()
+}
 
 // SetInput sets the virtual input devices.
 func (d *Daemon) SetInput(in Input) {
@@ -759,6 +768,7 @@ type State struct {
 	Pointer     bool              `json:"pointer"`
 	Theme       *umbriel.Theme    `json:"theme"`
 	Connected   bool              `json:"connected"`
+	RemoteURLs  []string          `json:"remoteURLs,omitempty"`
 }
 
 // PairingState is shown on the home screen. Code is only sent to the home
@@ -803,6 +813,9 @@ func (d *Daemon) Snapshot(withCode bool) State {
 			p.Code = d.pairing.code
 		}
 		s.Pairing = p
+	}
+	if withCode {
+		s.RemoteURLs = d.remoteURLs
 	}
 	for _, a := range d.cfg.Sorted() {
 		s.Apps = append(s.Apps, AppState{

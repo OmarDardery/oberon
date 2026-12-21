@@ -20,7 +20,7 @@ func TestParseStatPPID(t *testing.T) {
 func TestBrowserCommand(t *testing.T) {
 	cfg := &config.Config{Browser: "chromium", BrowserCommand: "chromium", StateDir: "/s"}
 	args := BrowserCommand(cfg, "oberon.x", "http://x/", "/s/p")
-	want := map[string]bool{"--app=http://x/": true, "--class=oberon.x": true, "--user-data-dir=/s/p": true, "--kiosk": true}
+	want := map[string]bool{"http://x/": true, "--class=oberon.x": true, "--user-data-dir=/s/p": true, "--kiosk": true}
 	for _, a := range args {
 		delete(want, a)
 	}
