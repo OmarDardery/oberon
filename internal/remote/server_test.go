@@ -203,6 +203,20 @@ func TestPairingCodeHiddenFromPhone(t *testing.T) {
 	}
 }
 
+func TestCrossSitePairingRefused(t *testing.T) {
+	e := setup(t)
+	req, _ := http.NewRequest("POST", e.srv.URL+"/api/pair/start", strings.NewReader("{}"))
+	req.Header.Set("Origin", "https://evil.example")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 403 {
+		t.Fatalf("cross-site pair start: %d", resp.StatusCode)
+	}
+}
+
 func TestPairingLockout(t *testing.T) {
 	e := setup(t)
 	e.startPairing()

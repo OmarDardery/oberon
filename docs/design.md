@@ -1,6 +1,6 @@
 # Oberon design
 
-Status: design only, nothing is built yet. Written 21 Dec 2026.
+Status: built (first version, 21 Dec 2026). This was the plan; "Settled while building" below says where the code differs.
 
 Oberon turns an [Umbriel](https://github.com/noctalia-dev/umbriel) session into a TV-style screen: a home screen with an app row, apps that open fullscreen and keep running in the background, a phone remote over the LAN, and hooks for a screensaver and screen sleep. It is named after Umbriel's neighbour among the moons of Uranus.
 
@@ -265,13 +265,29 @@ What should make it acceptable later:
 5. **Idle.** Hooks, holds, Noctalia idle config.
 6. **Upstream-ready.** Home Manager module, nested/virtual-output CI test, user docs, touchpad mode, theme following, public repo, then show it to the developers.
 
+## Settled while building
+
+Checked against Umbriel's source (commit 1d5ea17, 21 Dec 2026) and real programs:
+
+- **Virtual input:** Umbriel creates `zwp_virtual_keyboard_manager_v1` and `zwlr_virtual_pointer_manager_v1` (`src/server/server.cpp`), so the touchpad and typing need no `/dev/uinput`. Oberon speaks the Wayland wire protocol itself. Tested on headless sway with `wev`: text including "é", Ctrl+V, Enter, pointer motion, clicks and finger scrolling all arrive. Create and keymap go in one write, because a compositor that sees the keyboard first may announce it without a keymap.
+- **Text:** no clipboard fallback is needed. The keymap holds one key per character (like `wtype`) and is re-uploaded when a new character appears.
+- **Browser app_id:** Chromium 159 sets the Wayland app_id from `--class`, but not with `--app` (then it reports `chrome-<url>-Default`), so web apps run as `--kiosk <url>`. Firefox 162 sets it from `--name`. Both checked on sway. The PID fallback stays for other apps.
+- **Scratchpads:** not used. Fullscreen is cleared when a window enters a scratchpad and a shown scratchpad draws over fullscreen windows, so a workspace per app stays simpler.
+- **Moving a stray window:** `window-move-to-workspace-silent` only acts on the focused window, so Oberon focuses it first.
+- **Window JSON:** `workspace` is the workspace ID, not its name; Oberon maps it through the `workspaces` snapshot.
+- **Config fragment:** validated with `umbriel config validate` in the flake checks.
+- **Home screen:** a web page in the same kiosk browser on the `home` workspace, instead of a Noctalia plugin first. Arrow keys from the remote arrive as real key presses, so it navigates like any page. The Noctalia plugin is left for later.
+- **App processes:** the daemon starts and supervises them itself instead of one systemd unit per app, so it works the same with or without Nix.
+- **Remote:** a web app served by the daemon, not a native app. It needs no app store or signing, works on Android and iPhone, and updates with the daemon. Input goes over a WebSocket.
+- **Not run yet:** a full session in Umbriel itself. Its renderer needs a DRM device, which the build machine doesn't have.
+
 ## Open questions
 
 1. **License file.** Add MIT now (needs your name for the copyright line)?
-2. **Browser.** Firefox or Chromium for web apps, decided by which sets the Wayland app_id. The PID fallback works either way.
-3. **Scratchpads.** This design uses a workspace per app. Switch to scratchpads if phase 1 shows they handle fullscreen well?
+2. **Browser.** Settled: both work; Chromium is the default.
+3. **Scratchpads.** Settled: a workspace per app.
 4. **Language.** Go for now. Revisit if the developers want it in their organisation.
-5. **Pointer.** Is a phone touchpad needed early, or only after the rest works?
+5. **Pointer.** Settled: the touchpad is in the first version.
 
 ## Sources
 

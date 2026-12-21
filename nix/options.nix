@@ -1,0 +1,200 @@
+# Options shared by the NixOS and Home Manager modules.
+{ lib, pkgs, package }:
+
+let
+  inherit (lib) mkOption mkEnableOption types;
+
+  app = types.submodule (
+    { name, ... }:
+    {
+      options = {
+        name = mkOption {
+          type = types.str;
+          default = name;
+          description = "Name on the tile.";
+        };
+        icon = mkOption {
+          type = types.str;
+          default = "";
+          example = "printer";
+          description = ''
+            Built-in icon: printer, cube, cpu, server, globe, terminal, code, play, film,
+            music, tv, chart, shield, camera, gamepad, home, settings, clock, calendar,
+            cloud, folder, mail, book, wifi, moon. Anything else shows its first letter.
+          '';
+        };
+        color = mkOption {
+          type = types.nullOr types.str;
+          default = null;
+          example = "#285DCB";
+          description = "Tile accent colour.";
+        };
+        order = mkOption {
+          type = types.int;
+          default = 0;
+          description = "Tiles sort by this, lowest first.";
+        };
+        url = mkOption {
+          type = types.nullOr types.str;
+          default = null;
+          example = "http://127.0.0.1:80/";
+          description = "Makes this a web app, run in its own kiosk browser profile.";
+        };
+        command = mkOption {
+          type = types.nullOr (types.listOf types.str);
+          default = null;
+          example = [ "foot" "--app-id" "oberon.system" "btop" ];
+          description = ''
+            Makes this a native app. Its window should use the app_id `oberon.<id>`
+            (or `appId`); if it doesn't, Oberon finds it by process ID.
+          '';
+        };
+        appId = mkOption {
+          type = types.nullOr types.str;
+          default = null;
+          description = "Wayland app_id the window reports, if not `oberon.<id>`.";
+        };
+        startOnBoot = mkOption {
+          type = types.nullOr types.bool;
+          default = null;
+          description = "Start with the daemon so it opens instantly. Default: true for web apps.";
+        };
+        hidden = mkOption {
+          type = types.bool;
+          default = false;
+          description = "Keep it off the home screen, for a screensaver app.";
+        };
+        keepOnIdle = mkOption {
+          type = types.bool;
+          default = false;
+          description = "Stay on screen instead of the screensaver.";
+        };
+        backKey = mkOption {
+          type = types.nullOr types.str;
+          default = null;
+          example = "alt+left";
+          description = "Key combo the remote's Back button sends in this app. Default: escape.";
+        };
+        env = mkOption {
+          type = types.attrsOf types.str;
+          default = { };
+          description = "Extra environment variables.";
+        };
+      };
+    }
+  );
+
+  dropNulls = lib.filterAttrsRecursive (_: v: v != null);
+in
+{
+  options = {
+    enable = mkEnableOption "Oberon, a TV-style home screen and phone remote for Umbriel";
+
+    package = mkOption {
+      type = types.package;
+      default = package;
+      description = "The Oberon package.";
+    };
+
+    browserPackage = mkOption {
+      type = types.package;
+      default = pkgs.chromium;
+      defaultText = lib.literalExpression "pkgs.chromium";
+      description = "Browser for web apps and the home screen. Match it with `browser`.";
+    };
+
+    browser = mkOption {
+      type = types.enum [ "chromium" "firefox" ];
+      default = "chromium";
+      description = "Which browser's flags to use.";
+    };
+
+    extraPackages = mkOption {
+      type = types.listOf types.package;
+      default = [ pkgs.wireplumber ];
+      defaultText = lib.literalExpression "[ pkgs.wireplumber ]";
+      description = "Put on the daemon's PATH, for app commands and the volume buttons (wpctl).";
+    };
+
+    title = mkOption {
+      type = types.str;
+      default = "Oberon";
+      description = "Shown on the home screen and the remote.";
+    };
+
+    output = mkOption {
+      type = types.str;
+      default = "";
+      example = "eDP-1";
+      description = "Umbriel output the TV workspaces live on. Empty: the focused one.";
+    };
+
+    listenAddress = mkOption {
+      type = types.str;
+      default = "127.0.0.1";
+      example = "0.0.0.0";
+      description = ''
+        Address for the remote. Keep 127.0.0.1 behind an HTTPS reverse proxy,
+        or use 0.0.0.0 to reach it on the LAN over plain HTTP.
+      '';
+    };
+
+    port = mkOption {
+      type = types.port;
+      default = 8095;
+      description = "Port for the remote.";
+    };
+
+    publicURL = mkOption {
+      type = types.nullOr types.str;
+      default = null;
+      example = "https://tv.home.arpa";
+      description = "Remote address shown on the TV. Default: the LAN addresses it listens on.";
+    };
+
+    apps = mkOption {
+      type = types.attrsOf app;
+      default = { };
+      description = "Apps on the home screen, keyed by ID (lowercase letters, digits, dashes).";
+    };
+
+    screensaver.app = mkOption {
+      type = types.nullOr types.str;
+      default = null;
+      description = "App to show as the screensaver. Default: the built-in clock with orbiting moons.";
+    };
+
+    screen.dimCommand = mkOption {
+      type = types.nullOr (types.listOf types.str);
+      default = null;
+      description = "Runs instead of screen off while a hold is active. Default: Noctalia brightness 30%.";
+    };
+
+    screen.undimCommand = mkOption {
+      type = types.nullOr (types.listOf types.str);
+      default = null;
+      description = "Runs when the screen wakes after a dim.";
+    };
+
+    extraConfig = mkOption {
+      type = types.attrs;
+      default = { };
+      description = "Merged into config.json as is.";
+    };
+  };
+
+  # config.json for the daemon, from the options above.
+  configFile =
+    cfg:
+    (pkgs.formats.json { }).generate "oberon-config.json" (
+      lib.recursiveUpdate (dropNulls {
+        inherit (cfg) title browser publicURL;
+        output = cfg.output;
+        listen = "${cfg.listenAddress}:${toString cfg.port}";
+        browserCommand = lib.getExe cfg.browserPackage;
+        screensaver = dropNulls { app = cfg.screensaver.app; };
+        screen = dropNulls { inherit (cfg.screen) dimCommand undimCommand; };
+        apps = lib.mapAttrs (_: a: dropNulls (removeAttrs a [ "_module" ])) cfg.apps;
+      }) cfg.extraConfig
+    );
+}

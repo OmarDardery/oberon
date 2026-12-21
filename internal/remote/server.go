@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -339,7 +340,25 @@ func (s *Server) screensaver(w http.ResponseWriter, r *http.Request) {
 	respond(w, s.d.Screensaver(r.Context(), body.On))
 }
 
+// sameOrigin rejects browser requests sent from another site. Requests
+// without an Origin header (curl, the CLI) pass.
+func sameOrigin(w http.ResponseWriter, r *http.Request) bool {
+	o := r.Header.Get("Origin")
+	if o == "" {
+		return true
+	}
+	u, err := url.Parse(o)
+	if err != nil || u.Host != r.Host {
+		writeErr(w, http.StatusForbidden, errors.New("cross-site request refused"))
+		return false
+	}
+	return true
+}
+
 func (s *Server) pairStart(w http.ResponseWriter, r *http.Request) {
+	if !sameOrigin(w, r) {
+		return
+	}
 	code, err := s.tokens.StartPairing()
 	if err != nil {
 		writeErr(w, http.StatusTooManyRequests, err)
@@ -354,6 +373,9 @@ func (s *Server) pairStart(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) pair(w http.ResponseWriter, r *http.Request) {
+	if !sameOrigin(w, r) {
+		return
+	}
 	var body struct {
 		Code   string `json:"code"`
 		Device string `json:"device"`

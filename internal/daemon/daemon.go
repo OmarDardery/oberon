@@ -133,6 +133,7 @@ func (d *Daemon) Run(ctx context.Context, homeURL string) error {
 
 	go d.follow(ctx)
 	go d.superviseHome(ctx)
+	go d.showHomeAtStart(ctx)
 	for _, a := range d.cfg.Sorted() {
 		if a.Starts() {
 			if err := d.apps.StartApp(a.ID); err != nil {
@@ -248,6 +249,26 @@ func (d *Daemon) place(w umbriel.Window) {
 	if err := d.umb.Action(ctx, "window-move-to-workspace-silent", map[string]any{"workspace": want, "create": true}); err != nil {
 		d.log.Warn("move window", "err", err)
 	}
+}
+
+// showHomeAtStart switches to the home screen once its window exists, so the
+// TV starts on it.
+func (d *Daemon) showHomeAtStart(ctx context.Context) {
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, ok := d.windowFor("home"); ok {
+			if err := d.Home(ctx); err != nil {
+				d.log.Warn("show home screen", "err", err)
+			}
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+	d.log.Warn("the home screen window did not appear within 60 s")
 }
 
 // superviseHome keeps the home screen browser running.
