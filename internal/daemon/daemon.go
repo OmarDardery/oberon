@@ -5,6 +5,7 @@ package daemon
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -63,8 +64,15 @@ type Daemon struct {
 	dimmed      bool
 	pairing     pairing
 	homeURL     string
-	homeToken   string
 	remoteURLs  []string
+	owners      map[ownerKey]string // window -> owning app, "" for none
+
+	// The home screen page gets a one-time boot token on its command line
+	// (readable in /proc by local users) and swaps it for a session token
+	// that never appears there.
+	tokMu     sync.Mutex
+	homeBoot  string
+	homeToken string
 
 	subMu sync.Mutex
 	subs  map[chan struct{}]struct{}
@@ -73,7 +81,40 @@ type Daemon struct {
 type pairing struct {
 	code    string
 	expires time.Time
+	// returnTo is the view to go back to when the code goes away, if
+	// showing the code switched the TV to the home screen.
+	returnTo string
 }
+
+type ownerKey struct {
+	id, appID string
+	pid       int
+}
+
+// Errors the HTTP side maps to status codes.
+var (
+	// ErrNotFound: no such app.
+	ErrNotFound = errors.New("not found")
+	// ErrInvalid: a bad key, combo or value.
+	ErrInvalid = errors.New("invalid request")
+	// ErrNotAllowed: not allowed from a paired phone.
+	ErrNotAllowed = errors.New("not allowed")
+)
+
+// kindError carries a message and a kind for errors.Is.
+type kindError struct {
+	kind error
+	msg  string
+}
+
+func (e *kindError) Error() string        { return e.msg }
+func (e *kindError) Is(target error) bool { return target == e.kind }
+
+func errorf(kind error, format string, args ...any) error {
+	return &kindError{kind: kind, msg: fmt.Sprintf(format, args...)}
+}
+
+func noApp(id string) error { return errorf(ErrNotFound, "no app %q", id) }
 
 // New creates a daemon. Call Run to start it.
 func New(cfg *config.Config, log *slog.Logger, umb Compositor) *Daemon {
@@ -82,22 +123,52 @@ func New(cfg *config.Config, log *slog.Logger, umb Compositor) *Daemon {
 		log:    log,
 		umb:    umb,
 		placed: map[string]int{},
+		owners: map[ownerKey]string{},
 		holds:  map[string]time.Time{},
 		subs:   map[chan struct{}]struct{}{},
 	}
 	d.apps = apps.New(cfg, log, d.changed)
+	return d
+}
+
+func randomToken() string {
 	tok := make([]byte, 24)
 	_, _ = rand.Read(tok)
-	d.homeToken = hex.EncodeToString(tok)
-	return d
+	return hex.EncodeToString(tok)
 }
 
 // Config returns the config.
 func (d *Daemon) Config() *config.Config { return d.cfg }
 
-// HomeToken is the token the home screen page uses. It is handed to the
-// browser in the URL fragment and never served over HTTP.
-func (d *Daemon) HomeToken() string { return d.homeToken }
+// HomeToken is the home screen page's session token, or "" before the page
+// has swapped its boot token for one.
+func (d *Daemon) HomeToken() string {
+	d.tokMu.Lock()
+	defer d.tokMu.Unlock()
+	return d.homeToken
+}
+
+// NewHomeBoot makes a one-time boot token for a new home screen browser. It
+// goes in the page's URL fragment, so it is on the browser's command line.
+func (d *Daemon) NewHomeBoot() string {
+	d.tokMu.Lock()
+	defer d.tokMu.Unlock()
+	d.homeBoot = randomToken()
+	return d.homeBoot
+}
+
+// ExchangeHomeBoot swaps a boot token for a new session token. The boot
+// token works once; the previous session token stops working.
+func (d *Daemon) ExchangeHomeBoot(boot string) (string, bool) {
+	d.tokMu.Lock()
+	defer d.tokMu.Unlock()
+	if boot == "" || d.homeBoot == "" || subtle.ConstantTimeCompare([]byte(boot), []byte(d.homeBoot)) != 1 {
+		return "", false
+	}
+	d.homeBoot = ""
+	d.homeToken = randomToken()
+	return d.homeToken, true
+}
 
 // SetRemoteURLs sets the addresses the home screen shows for the phone remote.
 func (d *Daemon) SetRemoteURLs(urls []string) {
@@ -187,6 +258,9 @@ func (d *Daemon) onEvent(ev umbriel.Event) {
 			d.theme = &t
 		}
 	}
+	if ev.Family == "windows" {
+		d.pruneOwnersLocked()
+	}
 	var toPlace []umbriel.Window
 	if ev.Family == "windows" || ev.Family == "workspaces" {
 		toPlace = d.misplacedLocked()
@@ -211,7 +285,7 @@ func (d *Daemon) misplacedLocked() []umbriel.Window {
 		if w.Scratchpad != "" || w.Workspace == "" {
 			continue
 		}
-		owner := d.apps.Owner(w.AppID, w.PID)
+		owner := d.ownerLocked(w)
 		if owner == "" {
 			continue
 		}
@@ -232,12 +306,48 @@ func (d *Daemon) misplacedLocked() []umbriel.Window {
 	return out
 }
 
+// ownerLocked returns the app that owns a window, cached per window: finding
+// it can walk /proc, and windows events come many times a second.
+func (d *Daemon) ownerLocked(w umbriel.Window) string {
+	k := ownerKey{w.ID, w.AppID, w.PID}
+	if o, ok := d.owners[k]; ok {
+		return o
+	}
+	o := d.apps.Owner(w.AppID, w.PID)
+	// A window whose owner isn't known yet may belong to an app that is
+	// still starting, so only remember hits.
+	if o != "" {
+		d.owners[k] = o
+	}
+	return o
+}
+
+// pruneOwnersLocked forgets windows that are gone.
+func (d *Daemon) pruneOwnersLocked() {
+	live := make(map[string]bool, len(d.windows))
+	for _, w := range d.windows {
+		live[w.ID] = true
+	}
+	for k := range d.owners {
+		if !live[k.id] {
+			delete(d.owners, k)
+		}
+	}
+	for id := range d.placed {
+		if !live[id] {
+			delete(d.placed, id)
+		}
+	}
+}
+
 // place moves one window to its app's workspace. Umbriel's move actions act
 // on the focused window, so focus it first.
 func (d *Daemon) place(w umbriel.Window) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	owner := d.apps.Owner(w.AppID, w.PID)
+	d.mu.Lock()
+	owner := d.ownerLocked(w)
+	d.mu.Unlock()
 	want := config.HomeWorkspace
 	if owner != "home" {
 		a, _ := d.cfg.App(owner)
@@ -280,7 +390,7 @@ func (d *Daemon) superviseHome(ctx context.Context) {
 		d.mu.Lock()
 		url := d.homeURL
 		d.mu.Unlock()
-		args := apps.BrowserCommand(d.cfg, config.HomeAppID, url+"#token="+d.homeToken,
+		args := apps.BrowserCommand(d.cfg, config.HomeAppID, url+"#boot="+d.NewHomeBoot(),
 			d.cfg.StateDir+"/profiles/home")
 		started := time.Now()
 		if err := d.startHome(args); err != nil {
@@ -346,7 +456,7 @@ func (d *Daemon) windowFor(id string) (umbriel.Window, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for _, w := range d.windows {
-		if d.apps.Owner(w.AppID, w.PID) == id && w.Scratchpad == "" {
+		if w.Scratchpad == "" && d.ownerLocked(w) == id {
 			return w, true
 		}
 	}
@@ -357,7 +467,7 @@ func (d *Daemon) windowFor(id string) (umbriel.Window, bool) {
 func (d *Daemon) Open(ctx context.Context, id string) error {
 	a, ok := d.cfg.App(id)
 	if !ok {
-		return fmt.Errorf("no app %q", id)
+		return noApp(id)
 	}
 	if err := d.apps.StartApp(id); err != nil {
 		return err
@@ -401,7 +511,7 @@ func (d *Daemon) Home(ctx context.Context) error {
 // Restart restarts an app.
 func (d *Daemon) Restart(ctx context.Context, id string) error {
 	if _, ok := d.cfg.App(id); !ok {
-		return fmt.Errorf("no app %q", id)
+		return noApp(id)
 	}
 	showing := d.View() == id
 	_ = d.apps.Stop(id)
@@ -414,7 +524,7 @@ func (d *Daemon) Restart(ctx context.Context, id string) error {
 // Stop stops an app and goes home if it was showing.
 func (d *Daemon) Stop(ctx context.Context, id string) error {
 	if _, ok := d.cfg.App(id); !ok {
-		return fmt.Errorf("no app %q", id)
+		return noApp(id)
 	}
 	showing := d.View() == id
 	if err := d.apps.Stop(id); err != nil {
@@ -463,7 +573,7 @@ func (d *Daemon) Key(ctx context.Context, key string) error {
 		return in.Tap(modMask(combo.Mods), combo.Key)
 	}
 	if _, ok := wl.NamedKeys[key]; !ok {
-		return fmt.Errorf("unknown key %q", key)
+		return errorf(ErrInvalid, "unknown key %q", key)
 	}
 	return in.Tap(0, key)
 }
@@ -472,8 +582,43 @@ func (d *Daemon) Key(ctx context.Context, key string) error {
 func (d *Daemon) Combo(ctx context.Context, combo string) error {
 	c, err := config.ParseCombo(combo)
 	if err != nil {
-		return err
+		return errorf(ErrInvalid, "%v", err)
 	}
+	return d.tap(ctx, c)
+}
+
+// RemoteCombo is Combo for a paired phone. Unless the config sets
+// remote.compositorKeys, it refuses combos with Super, or with Ctrl and Alt
+// together: those reach Umbriel's own shortcuts, which can start a terminal.
+func (d *Daemon) RemoteCombo(ctx context.Context, combo string) error {
+	c, err := config.ParseCombo(combo)
+	if err != nil {
+		return errorf(ErrInvalid, "%v", err)
+	}
+	if !d.cfg.Remote.CompositorKeys && CompositorCombo(c) {
+		return errorf(ErrNotAllowed, "%s is a compositor shortcut; the remote can't send it (set remote.compositorKeys to allow)", combo)
+	}
+	return d.tap(ctx, c)
+}
+
+// CompositorCombo reports whether a combo uses Super, or Ctrl and Alt
+// together, the modifiers compositor shortcuts use.
+func CompositorCombo(c config.Combo) bool {
+	var ctrl, alt bool
+	for _, m := range c.Mods {
+		switch m {
+		case "super":
+			return true
+		case "ctrl":
+			ctrl = true
+		case "alt":
+			alt = true
+		}
+	}
+	return ctrl && alt
+}
+
+func (d *Daemon) tap(ctx context.Context, c config.Combo) error {
 	d.activity(ctx)
 	in, err := d.in()
 	if err != nil {
@@ -502,7 +647,7 @@ func modMask(mods []string) uint32 {
 // Text types text into the focused window.
 func (d *Daemon) Text(ctx context.Context, text string) error {
 	if len(text) > 4096 {
-		return errors.New("text is longer than 4096 bytes")
+		return errorf(ErrInvalid, "text is longer than 4096 bytes")
 	}
 	d.activity(ctx)
 	in, err := d.in()
@@ -552,7 +697,7 @@ func (d *Daemon) PointerEvent(ctx context.Context, p Pointer) error {
 	case "scrollend":
 		return in.ScrollStop()
 	}
-	return fmt.Errorf("unknown pointer event %q", p.Type)
+	return errorf(ErrInvalid, "unknown pointer event %q", p.Type)
 }
 
 // activity wakes the screen and ends the screensaver on remote input.
@@ -682,29 +827,68 @@ func (d *Daemon) endScreensaverFor(id string) {
 	d.mu.Unlock()
 }
 
-// StartPairing shows a 6-digit code on the home screen for 2 minutes.
-func (d *Daemon) StartPairing(ctx context.Context, code string) {
+// StartPairing shows a 6-digit code on the home screen until expires. If
+// that takes the TV away from an app, the app comes back when the code goes.
+func (d *Daemon) StartPairing(ctx context.Context, code string, expires time.Time) {
 	d.mu.Lock()
-	d.pairing = pairing{code: code, expires: time.Now().Add(2 * time.Minute)}
+	same := d.pairing.code == code && d.pairing.code != ""
+	returnTo := d.pairing.returnTo
+	if !same {
+		returnTo = ""
+		if v := d.viewLocked(); v != "home" {
+			returnTo = v
+		}
+	}
+	d.pairing = pairing{code: code, expires: expires, returnTo: returnTo}
 	d.mu.Unlock()
 	d.activity(ctx)
-	_ = d.Home(ctx)
+	if !same {
+		_ = d.Home(ctx)
+	}
 	d.changed()
 }
 
 // StopPairing hides the code.
 func (d *Daemon) StopPairing() {
 	d.mu.Lock()
+	p := d.pairing
 	d.pairing = pairing{}
+	view := d.viewLocked()
 	d.mu.Unlock()
 	d.changed()
+	d.returnFromPairing(p, view)
 }
+
+// returnFromPairing shows the app the code interrupted, if the TV is still on
+// the home screen.
+func (d *Daemon) returnFromPairing(p pairing, view string) {
+	if p.returnTo == "" || view != "home" {
+		return
+	}
+	a, ok := d.cfg.App(p.returnTo)
+	if !ok {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := d.umb.SwitchWorkspace(ctx, a.Workspace()); err != nil {
+			d.log.Warn("return after pairing", "err", err)
+		}
+	}()
+}
+
+// commandTimeout bounds the volume and dim commands, which run inside an
+// HTTP request.
+var commandTimeout = 5 * time.Second
 
 func (d *Daemon) run(argv []string) error {
 	if len(argv) == 0 {
 		return nil
 	}
-	cmd := exec.Command(argv[0], argv[1:]...)
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%s: %w: %s", argv[0], err, strings.TrimSpace(string(out)))
@@ -730,14 +914,18 @@ func (d *Daemon) expireLoop(ctx context.Context) {
 				changed = true
 			}
 		}
+		var expired pairing
 		if d.pairing.code != "" && !d.pairing.expires.After(now) {
+			expired = d.pairing
 			d.pairing = pairing{}
 			changed = true
 		}
+		view := d.viewLocked()
 		d.mu.Unlock()
 		if changed {
 			d.changed()
 		}
+		d.returnFromPairing(expired, view)
 	}
 }
 

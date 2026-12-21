@@ -1,5 +1,5 @@
 // Oberon home screen. The daemon starts a kiosk browser on this page with
-// its token in the URL fragment. Remote keys arrive as real key presses
+// a one-time boot token in the URL fragment. Remote keys arrive as real key presses
 // through Umbriel's virtual keyboard, so navigation is ordinary keydown
 // handling: arrows move, Enter opens, the Menu key opens options, Escape
 // (the remote's Back) closes whatever is open.
@@ -7,15 +7,26 @@ import { iconSVG, esc } from '../icons.js';
 
 const $ = (id) => document.getElementById(id);
 
-const token = (() => {
-  const m = location.hash.match(/token=([0-9a-f]+)/);
-  if (m) {
-    sessionStorage.setItem('oberon-home-token', m[1]);
-    history.replaceState(null, '', location.pathname);
-    return m[1];
-  }
-  return sessionStorage.getItem('oberon-home-token') || '';
-})();
+// The daemon passes a one-time boot token in the URL fragment, which sits on
+// the browser's command line where other local users can read it. Swap it
+// at once for a session token that never appears there; a reload reuses the
+// session token from sessionStorage.
+let token = sessionStorage.getItem('oberon-home-token') || '';
+
+async function signIn() {
+  const m = location.hash.match(/boot=([0-9a-f]+)/);
+  if (!m) return;
+  history.replaceState(null, '', location.pathname);
+  const res = await fetch('/api/home/session', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ boot: m[1] }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  token = data.token;
+  sessionStorage.setItem('oberon-home-token', token);
+}
 
 let state = null;
 let focusKey = null; // data-key of the focused element
@@ -347,8 +358,12 @@ function drift() {
   body.style.top = `${25 + Math.random() * 50}%`;
 }
 
-if (!token) setStatus('No token: open this page from the Oberon daemon');
-else connect();
+signIn()
+  .catch((e) => setStatus(`Sign-in failed: ${e.message}`))
+  .then(() => {
+    if (!token) setStatus('No token: open this page from the Oberon daemon');
+    else connect();
+  });
 tick();
 drift();
 setInterval(tick, 1000);

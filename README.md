@@ -76,6 +76,10 @@ Don't also import Umbriel's own NixOS module; Oberon's includes it. If you alrea
 | `browser`, `browserPackage` | Chromium | `"firefox"` works too |
 | `umbrielConfig` | `""` | Extra Umbriel settings for the session, such as a keyboard layout |
 | `https.*` | off | HTTPS for the remote; see below |
+| `allowedHosts` | `[]` | Extra host names the remote may be opened by, such as `"tv.home.arpa"`; see Security |
+| `remote.compositorKeys` | `false` | Let paired phones send Super and Ctrl+Alt combos; see Security |
+| `apps.<id>.backKey` | `alt+left` for websites, `escape` for programs | What the remote's Back button sends |
+| `screen.dimCommand` | none | Runs instead of screen off during a hold, for example `[ "brightnessctl" "set" "30%" ]` |
 | `user`, `createUser`, `autoLogin` | `tv`, `true`, `true` | The TV user and automatic login |
 
 Icons: printer, cube, cpu, server, globe, terminal, code, play, film, music, tv, chart, shield, camera, gamepad, home, settings, clock, calendar, cloud, folder, mail, book, wifi, moon. Anything else shows its first letter.
@@ -108,7 +112,8 @@ oberon screen wake|off        screen power (off only dims while a hold is active
 oberon hold printing 600      keep the screen on for 10 minutes
 oberon screensaver on|off     for an external idle service
 oberon pair                   show a pairing code and print it
-oberon devices / unpair --all paired phones
+oberon devices                paired phones
+oberon unpair NAME|--all      forget one phone, or every one
 oberon check --config FILE    validate a config
 ```
 
@@ -127,15 +132,33 @@ The name comes from Umbriel's neighbour among the moons of Uranus.
 - **Placement.** Chromium (`--kiosk --class`) and Firefox (`--kiosk --name`) both set the window name the rules match; this was checked with real browsers. A window that doesn't is matched by process ID and moved.
 - **Remote input.** The daemon is a small Wayland client with a virtual keyboard and a virtual pointer, which Umbriel provides. Its keymap is built on the fly with one key per character, so any language types without a layout. Idle timers use the same connection (`ext_idle_notifier_v1`), and remote presses count as activity.
 - **The phone** gets state over Server-Sent Events and sends input over a WebSocket. The home screen and remote are plain HTML, CSS and JS embedded in the Go binary. No JS build step and no Go dependencies.
-- **Security.** The API listens on 127.0.0.1 unless you choose otherwise. Every call needs a paired token, and tokens are stored hashed. Five wrong codes lock pairing for 10 minutes. Holds and idle hooks only work on the local socket. Virtual input cannot approve Umbriel's permission prompts, by Umbriel's own design.
+- **Security.** See below.
+
+## Security
+
+**What a paired phone can do.** Pairing a phone gives it the TV's keyboard and pointer: it can type into whatever is on screen and click anywhere, as the `tv` user. Pair only phones you trust, and forget lost ones in the remote's settings or with `oberon unpair NAME`. Two limits apply by default:
+
+- A phone can't send key combos with Super, or with Ctrl and Alt together, because those reach Umbriel's own shortcuts (open a terminal, close a window, quit). Turn on `remote.compositorKeys` to allow them. If your Umbriel shortcuts in the Oberon session use Alt alone, a phone can still reach those.
+- Holds, idle hooks and the screensaver switch only work on the local socket (`oberon` on the machine itself).
+
+**On the network.**
+
+- The API listens on 127.0.0.1 unless you choose otherwise. Over plain HTTP on the LAN, a phone's token crosses Wi-Fi unencrypted; on a shared network, use `https`.
+- Every API call needs a paired token, except asking for a pairing code, entering one, and the health check. Tokens are random, stored hashed, and never expire until you forget the phone.
+- Five wrong codes from one device lock that device out for 10 minutes; other phones can still pair. Thirty wrong codes an hour from all devices together lock pairing for everyone for 10 minutes. Guesses while no code is showing don't count. One device can ask for a new code (which shows the home screen on the TV) at most every 30 seconds, and the app it interrupted comes back when the code goes.
+- Requests must name this machine: an IP address, `localhost`, its host name (also with `.local` and `.lan`), the `publicURL` host or one in `allowedHosts`. This stops a web page from reaching the remote by pointing its own name at the TV (DNS rebinding).
+- With `https`, nginx doesn't log `/api/` requests, because the event stream and the input socket carry the token in the address.
+- The pages send a strict Content-Security-Policy.
+
+**On the machine.** The home screen browser gets a one-time token on its command line, which other local users could read, and swaps it at once for a session token that only works from this machine. The local socket is owner-only. Virtual input cannot approve Umbriel's permission prompts, by Umbriel's own design.
 
 ## What is tested
 
-- `go test ./...`: config, the Umbriel client against a fake socket, the Wayland wire protocol against a fake compositor, pairing and lockout, the HTTP and WebSocket API, website shortcuts and window placement.
+- `go test ./...`: config, the Umbriel client against a fake socket, the Wayland wire protocol against a fake compositor (including long mixed-script text and a compositor that stops answering), pairing limits, host checks, what a phone may send, the HTTP and WebSocket API, website shortcuts, window placement, and the daemon's screensaver, holds, views and app opening.
 - `nix flake check`:
   - `virtual-input`: a headless wlroots compositor (sway) with `wev` receives "Hi é", Ctrl+V, Enter, pointer motion, a click and a scroll from Oberon, and its idle notifications fire and end on a key press;
-  - `module-config`: the module's config passes `oberon check`, and the session's Umbriel config passes the pinned Umbriel's `umbriel config validate`;
-  - `https-config`: the HTTPS option sets up nginx and the certificate;
+  - `module-config`: the module's config passes `oberon check`, the session's Umbriel config passes the pinned Umbriel's `umbriel config validate`, and the daemon's PATH finds system packages;
+  - `https-config`: the HTTPS option sets up nginx and the certificate, keeps tokens out of the log, and refuses a DNS token in the Nix store;
   - `example-host`: a whole NixOS system with Oberon builds.
 - Not tested yet: a full run inside a real Umbriel session on a screen, because Umbriel needs a GPU and CI has none.
 

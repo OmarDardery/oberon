@@ -88,6 +88,25 @@
             ];
           };
           vhost = nixosHttps.config.services.nginx.virtualHosts."tv.example.com";
+          # The same host with the DNS token given as a Nix path: evaluation
+          # must fail, by type or by assertion.
+          storeSecretRefused =
+            !(builtins.tryEval (nixpkgs.lib.nixosSystem {
+              inherit system;
+              modules = [
+                self.nixosModules.default
+                ./nix/example-host.nix
+                {
+                  programs.oberon.https = {
+                    enable = true;
+                    domain = "tv.example.com";
+                    credentialsFile = "${pkgs.writeText "cf.env" "CF_DNS_API_TOKEN=x"}";
+                  };
+                  security.acme.acceptTerms = true;
+                  security.acme.defaults.email = "admin@example.com";
+                }
+              ];
+            }).config.system.build.toplevel.drvPath).success;
         in
         {
           package = oberon;
@@ -147,6 +166,16 @@
                 grep -q "umbriel \$OBERON_UMBRIEL_ARGS" ${pkgs.writeText "umbriel-exec" (toString nixos.config.systemd.user.services.umbriel.serviceConfig.ExecStart)}
                 test "${toString nixos.config.networking.firewall.allowedTCPPorts}" = "8095"
                 test "${nixos.config.services.greetd.settings.initial_session.user}" = "tv"
+                # App commands find system packages (review H1): the unit's PATH
+                # has the system profile, and the example's foot is in it.
+                case "${nixos.config.systemd.user.services.oberon.environment.PATH}" in
+                  *:/run/current-system/sw/bin*) ;;
+                  *) echo "oberon.service PATH lacks the system profile"; exit 1 ;;
+                esac
+                test -x ${nixos.config.system.path}/bin/foot
+                test "${toString nixos.config.systemd.user.services.oberon.unitConfig.StartLimitIntervalSec}" = "0"
+                # One shortcut include, so Umbriel doesn't warn about a duplicate (review L5).
+                test "$(grep -c umbriel-shortcuts.toml ${etc."oberon/umbriel.toml".source})" = 1
                 touch $out
               '';
 
@@ -155,6 +184,10 @@
             test "${vhost.locations."/".proxyPass}" = "http://127.0.0.1:8095"
             test "${nixosHttps.config.programs.oberon.publicURL}" = "https://tv.example.com"
             test "${nixosHttps.config.security.acme.certs."tv.example.com".dnsProvider}" = "cloudflare"
+            # Tokens in /api/ query strings stay out of nginx's log (review M2).
+            case "${vhost.locations."/api/".extraConfig}" in *"access_log off"*) ;; *) exit 1 ;; esac
+            # A store path for the DNS token is refused (review H4).
+            test "${builtins.toJSON storeSecretRefused}" = "true"
             # The whole system still evaluates:
             echo ${builtins.unsafeDiscardStringContext nixosHttps.config.system.build.toplevel.drvPath}
             touch $out

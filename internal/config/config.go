@@ -47,6 +47,14 @@ type Config struct {
 	Screen Screen `json:"screen"`
 	// Volume holds the commands the remote's volume buttons run.
 	Volume Volume `json:"volume"`
+	// Remote limits what a paired phone may do.
+	Remote Remote `json:"remote"`
+	// AllowedHosts are extra host names the remote may be reached by, for
+	// example "tv.home.arpa". IP addresses, localhost, this machine's host
+	// name (also with .local and .lan) and the PublicURL host are always
+	// allowed. Requests for any other host are refused, which stops DNS
+	// rebinding from web pages.
+	AllowedHosts []string `json:"allowedHosts"`
 	// Apps is keyed by app ID. After loading, use App, Sorted, AddShortcut
 	// and RemoveShortcut, which lock: shortcuts change it at runtime.
 	Apps map[string]App `json:"apps"`
@@ -75,6 +83,15 @@ type Screen struct {
 	DimCommand []string `json:"dimCommand"`
 	// UndimCommand runs when the screen wakes after a dim.
 	UndimCommand []string `json:"undimCommand"`
+}
+
+// Remote limits for paired phones.
+type Remote struct {
+	// CompositorKeys lets a paired phone send key combos with Super, or
+	// with Ctrl and Alt together. Those reach Umbriel's own shortcuts
+	// (spawn a terminal, close windows, quit), so they are refused by
+	// default. The local socket can always send them.
+	CompositorKeys bool `json:"compositorKeys"`
 }
 
 // Volume commands. Each is optional.
@@ -109,7 +126,8 @@ type App struct {
 	// KeepOnIdle keeps this app on screen when the screensaver would start.
 	KeepOnIdle bool `json:"keepOnIdle"`
 	// BackKey is the key combo the remote's Back button sends in this app,
-	// for example "alt+left". Default "escape".
+	// for example "alt+left". Default "alt+left" for web apps (a page back
+	// in the browser) and "escape" for native apps.
 	BackKey string `json:"backKey"`
 	// Env adds environment variables.
 	Env map[string]string `json:"env"`
@@ -142,6 +160,9 @@ func (a App) Workspace() string { return "app-" + a.ID }
 // Back is the back key combo.
 func (a App) Back() string {
 	if a.BackKey == "" {
+		if a.IsWeb() {
+			return "alt+left"
+		}
 		return "escape"
 	}
 	return a.BackKey
@@ -203,9 +224,6 @@ func (c *Config) fill() error {
 	if c.StateDir == "" {
 		c.StateDir = filepath.Join(xdgDir("XDG_STATE_HOME", ".local/state"), "oberon")
 	}
-	if c.Screen.DimCommand == nil {
-		c.Screen.DimCommand = []string{"noctalia", "msg", "brightness-set", "current", "30%"}
-	}
 	if c.Volume.Up == nil {
 		c.Volume.Up = []string{"wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", "5%+"}
 	}
@@ -243,6 +261,11 @@ func (c *Config) fill() error {
 	}
 	if c.Idle.ScreensaverAfter < 0 || c.Idle.ScreenOffAfter < 0 {
 		errs = append(errs, errors.New("idle timers can't be negative"))
+	}
+	for _, h := range c.AllowedHosts {
+		if h == "" || strings.ContainsAny(h, "/:@ ") {
+			errs = append(errs, fmt.Errorf("allowedHosts: %q is not a host name", h))
+		}
 	}
 	if c.Screensaver.App != "" {
 		if _, ok := c.Apps[c.Screensaver.App]; !ok {

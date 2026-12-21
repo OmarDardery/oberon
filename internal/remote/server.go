@@ -4,6 +4,7 @@ package remote
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,7 +14,9 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/OmarDardery/oberon/internal/daemon"
@@ -39,20 +42,98 @@ type Server struct {
 	tokens *Tokens
 	log    *slog.Logger
 	mux    *http.ServeMux
+	hosts  map[string]bool // allowed host names besides IP literals
 }
 
 // New builds the handler.
 func New(d *daemon.Daemon, tokens *Tokens, log *slog.Logger) *Server {
-	s := &Server{d: d, tokens: tokens, log: log, mux: http.NewServeMux()}
+	s := &Server{d: d, tokens: tokens, log: log, mux: http.NewServeMux(), hosts: allowedHosts(d)}
 	s.routes()
 	return s
+}
+
+// allowedHosts lists the host names the remote answers to: localhost, this
+// machine's name (also .local and .lan), the publicURL host and the config's
+// allowedHosts. IP literals are always allowed.
+func allowedHosts(d *daemon.Daemon) map[string]bool {
+	cfg := d.Config()
+	hosts := map[string]bool{"localhost": true}
+	if name, err := os.Hostname(); err == nil && name != "" {
+		name = strings.ToLower(name)
+		hosts[name] = true
+		short, _, _ := strings.Cut(name, ".")
+		hosts[short+".local"] = true
+		hosts[short+".lan"] = true
+	}
+	if cfg.PublicURL != "" {
+		if u, err := url.Parse(cfg.PublicURL); err == nil && u.Hostname() != "" {
+			hosts[strings.ToLower(u.Hostname())] = true
+		}
+	}
+	for _, h := range cfg.AllowedHosts {
+		hosts[strings.ToLower(h)] = true
+	}
+	return hosts
+}
+
+// hostAllowed checks the Host header. A web page that rebinds its own name
+// to this machine's address still sends its own name, so it is refused. An
+// IP literal can't be rebound, so any is fine.
+func (s *Server) hostAllowed(host string) bool {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.TrimSuffix(strings.Trim(strings.ToLower(host), "[]"), ".")
+	if net.ParseIP(host) != nil {
+		return true
+	}
+	return s.hosts[host]
 }
 
 // ServeHTTP implements http.Handler.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
+	if _, local := r.Context().Value(levelKey{}).(Level); !local && !s.hostAllowed(r.Host) {
+		writeErr(w, http.StatusMisdirectedRequest, fmt.Errorf("unknown host %q: add it to Oberon's allowedHosts", r.Host))
+		return
+	}
+	if !strings.HasPrefix(r.URL.Path, "/api/") {
+		w.Header().Set("Content-Security-Policy", csp(r.Host))
+		w.Header().Set("X-Frame-Options", "DENY")
+	}
 	s.mux.ServeHTTP(w, r)
+}
+
+// csp keeps the pages to their own scripts and their own server.
+func csp(host string) string {
+	return "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+		"img-src 'self' data:; font-src 'self'; connect-src 'self' ws://" + host + " wss://" + host + "; " +
+		"object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+}
+
+// clientAddr is the caller's address, for pairing limits. Behind a reverse
+// proxy on this machine it is the proxy's X-Real-IP.
+func clientAddr(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		if real := strings.TrimSpace(r.Header.Get("X-Real-IP")); real != "" {
+			return real
+		}
+	}
+	return host
+}
+
+func fromLoopback(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback() && r.Header.Get("X-Real-IP") == "" && r.Header.Get("X-Forwarded-For") == ""
 }
 
 // LocalHandler wraps the server for the Unix socket: every caller is Local.
@@ -76,7 +157,8 @@ func (s *Server) level(r *http.Request) Level {
 	if tok == "" {
 		return None
 	}
-	if tok == s.d.HomeToken() {
+	// The home screen runs on this machine; its token is only good there.
+	if ht := s.d.HomeToken(); ht != "" && fromLoopback(r) && subtle.ConstantTimeCompare([]byte(tok), []byte(ht)) == 1 {
 		return Home
 	}
 	if s.tokens.Valid(tok) {
@@ -124,7 +206,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/pair/start", s.pairStart)
 	s.mux.HandleFunc("POST /api/pair", s.pair)
 	s.mux.HandleFunc("DELETE /api/pair", s.need(Remote, s.unpair))
-	s.mux.HandleFunc("GET /api/devices", s.need(Local, s.devices))
+	s.mux.HandleFunc("GET /api/devices", s.need(Remote, s.devices))
+	s.mux.HandleFunc("DELETE /api/devices/{id}", s.need(Remote, s.forgetDevice))
+	s.mux.HandleFunc("POST /api/home/session", s.homeSession)
 	s.mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"ok": true})
 	})
@@ -194,13 +278,42 @@ type wsMessage struct {
 	ID   string  `json:"id,omitempty"`
 }
 
+// wsPingEvery keeps the input socket alive: browsers don't ping, and the
+// server drops a socket it hears nothing on for two minutes.
+var wsPingEvery = 30 * time.Second
+
 func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
+	lvl := s.level(r)
 	conn, err := upgrade(w, r)
 	if err != nil {
 		return
 	}
 	defer conn.Close()
-	ctx := r.Context()
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	go func() {
+		t := time.NewTicker(wsPingEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if conn.Ping() != nil {
+					conn.Close()
+					return
+				}
+			}
+		}
+	}()
+	reply := func(v any) {
+		b, _ := json.Marshal(v)
+		_ = conn.WriteText(b)
+	}
+	// Opening an app takes up to 15 s; it runs beside the input, at most
+	// one at a time per app, and answers on the socket.
+	var openMu sync.Mutex
+	opening := map[string]bool{}
 	for {
 		b, err := conn.Read()
 		if err != nil {
@@ -210,33 +323,57 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 		if json.Unmarshal(b, &m) != nil {
 			continue
 		}
-		if err := s.handleInput(ctx, m); err != nil {
-			reply, _ := json.Marshal(map[string]string{"error": err.Error()})
-			_ = conn.WriteText(reply)
+		if m.T == "open" {
+			openMu.Lock()
+			busy := opening[m.ID]
+			opening[m.ID] = true
+			openMu.Unlock()
+			if busy {
+				continue
+			}
+			go func(id string) {
+				defer func() {
+					openMu.Lock()
+					delete(opening, id)
+					openMu.Unlock()
+				}()
+				c, cancel := context.WithTimeout(ctx, 20*time.Second)
+				defer cancel()
+				if err := s.d.Open(c, id); err != nil {
+					s.log.Warn("open", "app", id, "err", err)
+					reply(map[string]string{"error": err.Error(), "id": id})
+					return
+				}
+				reply(map[string]string{"ok": "open", "id": id})
+			}(m.ID)
+			continue
+		}
+		if err := s.handleInput(ctx, lvl, m); err != nil {
+			reply(map[string]string{"error": err.Error()})
 		}
 	}
 }
 
-func (s *Server) handleInput(ctx context.Context, m wsMessage) error {
+func (s *Server) handleInput(ctx context.Context, lvl Level, m wsMessage) error {
 	switch m.T {
 	case "key":
 		return s.d.Key(ctx, m.Key)
 	case "combo":
-		return s.d.Combo(ctx, m.Key)
+		return s.combo(ctx, lvl, m.Key)
 	case "text":
 		return s.d.Text(ctx, m.Text)
-	case "open":
-		go func() {
-			c, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-			if err := s.d.Open(c, m.ID); err != nil {
-				s.log.Warn("open", "app", m.ID, "err", err)
-			}
-		}()
-		return nil
 	default:
 		return s.d.PointerEvent(ctx, daemon.Pointer{Type: m.T, DX: m.DX, DY: m.DY})
 	}
+}
+
+// combo sends a key combo. Only the local socket may send compositor
+// shortcuts unless the config allows them.
+func (s *Server) combo(ctx context.Context, lvl Level, combo string) error {
+	if lvl >= Local {
+		return s.d.Combo(ctx, combo)
+	}
+	return s.d.RemoteCombo(ctx, combo)
 }
 
 func (s *Server) appAction(w http.ResponseWriter, r *http.Request) {
@@ -292,7 +429,7 @@ func (s *Server) key(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if body.Combo != "" {
-		respond(w, s.d.Combo(r.Context(), body.Combo))
+		respond(w, s.combo(r.Context(), s.level(r), body.Combo))
 		return
 	}
 	respond(w, s.d.Key(r.Context(), body.Key))
@@ -382,14 +519,21 @@ func (s *Server) pairStart(w http.ResponseWriter, r *http.Request) {
 	if !sameOrigin(w, r) {
 		return
 	}
-	code, err := s.tokens.StartPairing()
+	local := s.level(r) == Local
+	addr := ""
+	if !local {
+		addr = clientAddr(r)
+	}
+	code, expires, fresh, err := s.tokens.StartPairing(addr)
 	if err != nil {
 		writeErr(w, http.StatusTooManyRequests, err)
 		return
 	}
-	s.d.StartPairing(r.Context(), code)
-	out := map[string]any{"ok": true, "expiresIn": int(CodeLifetime.Seconds())}
-	if s.level(r) == Local {
+	if fresh {
+		s.d.StartPairing(r.Context(), code, expires)
+	}
+	out := map[string]any{"ok": true, "expiresIn": int(time.Until(expires).Seconds())}
+	if local {
 		out["code"] = code
 	}
 	writeJSON(w, out)
@@ -406,16 +550,21 @@ func (s *Server) pair(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &body) {
 		return
 	}
-	token, err := s.tokens.Pair(strings.TrimSpace(body.Code), body.Device)
+	token, err := s.tokens.Pair(strings.TrimSpace(body.Code), body.Device, clientAddr(r))
 	if err != nil {
 		if !s.tokens.PairingActive() {
 			s.d.StopPairing()
 		}
-		writeErr(w, http.StatusForbidden, err)
+		code := http.StatusForbidden
+		var locked ErrLocked
+		if errors.As(err, &locked) {
+			code = http.StatusTooManyRequests
+		}
+		writeErr(w, code, err)
 		return
 	}
 	s.d.StopPairing()
-	s.log.Info("paired a device", "device", body.Device)
+	s.log.Info("paired a device", "device", CleanName(body.Device))
 	writeJSON(w, map[string]string{"token": token})
 }
 
@@ -443,16 +592,58 @@ func (s *Server) unpair(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]int{"revoked": n})
 }
 
+// devices lists paired phones. "this" marks the caller's own.
 func (s *Server) devices(w http.ResponseWriter, r *http.Request) {
 	type dev struct {
+		ID      string    `json:"id"`
 		Name    string    `json:"name"`
 		Created time.Time `json:"created"`
+		This    bool      `json:"this,omitempty"`
 	}
-	var out []dev
+	mine := ""
+	if tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "); tok != "" && s.level(r) == Remote {
+		mine = s.tokens.IDFor(tok)
+	}
+	out := []dev{}
 	for _, e := range s.tokens.List() {
-		out = append(out, dev{e.Name, e.Created})
+		out = append(out, dev{e.ID(), e.Name, e.Created, e.ID() == mine})
 	}
 	writeJSON(w, out)
+}
+
+// forgetDevice unpairs one phone by its ID from the device list.
+func (s *Server) forgetDevice(w http.ResponseWriter, r *http.Request) {
+	n, err := s.tokens.RevokeID(r.PathValue("id"))
+	if err != nil {
+		respond(w, err)
+		return
+	}
+	if n == 0 {
+		writeErr(w, http.StatusNotFound, errors.New("no such device"))
+		return
+	}
+	writeJSON(w, map[string]int{"revoked": n})
+}
+
+// homeSession swaps the home screen's one-time boot token for its session
+// token. Only the browser on this machine can do this.
+func (s *Server) homeSession(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Boot string `json:"boot"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if !fromLoopback(r) {
+		writeErr(w, http.StatusForbidden, errors.New("only the home screen on this machine can do this"))
+		return
+	}
+	tok, ok := s.d.ExchangeHomeBoot(body.Boot)
+	if !ok {
+		writeErr(w, http.StatusForbidden, errors.New("this boot token was already used; restart the home screen"))
+		return
+	}
+	writeJSON(w, map[string]string{"token": tok})
 }
 
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
@@ -466,7 +657,18 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 
 func respond(w http.ResponseWriter, err error) {
 	if err != nil {
-		writeErr(w, http.StatusBadGateway, err)
+		code := http.StatusBadGateway
+		switch {
+		case errors.Is(err, daemon.ErrNotFound):
+			code = http.StatusNotFound
+		case errors.Is(err, daemon.ErrInvalid):
+			code = http.StatusBadRequest
+		case errors.Is(err, daemon.ErrNotAllowed):
+			code = http.StatusForbidden
+		case errors.Is(err, context.DeadlineExceeded):
+			code = http.StatusGatewayTimeout
+		}
+		writeErr(w, code, err)
 		return
 	}
 	writeJSON(w, map[string]bool{"ok": true})

@@ -79,12 +79,17 @@ in
         '';
       };
       credentialsFile = mkOption {
-        type = types.nullOr types.path;
+        # A string, not a path: a path value would be copied into the
+        # world-readable Nix store, token and all.
+        type = types.nullOr types.str;
         default = null;
         example = "/run/secrets/cloudflare-dns";
         description = ''
-          File with the DNS provider's API credentials, for Cloudflare a line
-          `CF_DNS_API_TOKEN=...` with a token that can edit the zone's DNS.
+          Runtime path (for example from sops-nix or agenix, under /run/secrets)
+          of a file with the DNS provider's API credentials, for Cloudflare a
+          line `CF_DNS_API_TOKEN=...` with a token that can edit the zone's DNS.
+          Give it as a string. Never point it into the Nix store, which every
+          user can read.
         '';
       };
     };
@@ -108,7 +113,6 @@ in
       [include.optional]
       files = [
         "umbriel-apps.toml",
-        "~/.local/state/oberon/umbriel-shortcuts.toml",
         "$XDG_STATE_HOME/oberon/umbriel-shortcuts.toml",
         "~/.config/oberon/umbriel.toml",
       ]
@@ -154,9 +158,22 @@ in
       partOf = [ "graphical-session.target" ];
       after = [ "graphical-session.target" "umbriel.service" ];
       path = [ cfg.browserPackage ] ++ cfg.extraPackages;
+      # NixOS sets a user service's PATH to `path` and a few core tools
+      # only. Add the system's and the user's profiles, so an app command
+      # like `foot` finds whatever is installed, as in a terminal.
+      environment.PATH = lib.mkForce (lib.concatStringsSep ":" [
+        (lib.makeBinPath ([ cfg.browserPackage ] ++ cfg.extraPackages))
+        "/run/wrappers/bin"
+        "%h/.nix-profile/bin"
+        "/etc/profiles/per-user/%u/bin"
+        "/run/current-system/sw/bin"
+      ]);
       environment.OBERON_CONFIG = "${configFile}";
       # Only in the Oberon session, not in a plain Umbriel session.
       unitConfig.ConditionEnvironment = "OBERON_SESSION=1";
+      # It exits at once if it starts before Umbriel has set up the session
+      # environment; keep restarting instead of hitting the start limit.
+      unitConfig.StartLimitIntervalSec = 0;
       serviceConfig = {
         ExecStart = "${lib.getExe cfg.package} daemon --config ${configFile}";
         Restart = "on-failure";
@@ -169,6 +186,14 @@ in
     assertions = [
       { assertion = cfg.https.domain != ""; message = "programs.oberon.https.domain must be set."; }
       { assertion = cfg.https.credentialsFile != null; message = "programs.oberon.https.credentialsFile must be set."; }
+      {
+        assertion = cfg.https.credentialsFile == null || !lib.hasPrefix builtins.storeDir cfg.https.credentialsFile;
+        message = ''
+          programs.oberon.https.credentialsFile points into the Nix store, where
+          every user can read the DNS token. Use a runtime path such as
+          "/run/secrets/cloudflare-dns" (sops-nix or agenix), as a string.
+        '';
+      }
     ];
 
     programs.oberon.publicURL = mkDefault "https://${cfg.https.domain}";
@@ -192,6 +217,18 @@ in
           extraConfig = ''
             proxy_buffering off;
             proxy_read_timeout 1h;
+          '';
+        };
+        # The event stream and the input socket carry the phone's token in
+        # the query string (browsers can't set headers there), so keep these
+        # requests out of the access log.
+        locations."/api/" = {
+          proxyPass = "http://127.0.0.1:${toString cfg.port}";
+          proxyWebsockets = true;
+          extraConfig = ''
+            proxy_buffering off;
+            proxy_read_timeout 1h;
+            access_log off;
           '';
         };
       };

@@ -2,6 +2,7 @@ package wl
 
 import (
 	"encoding/binary"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -9,6 +10,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -94,6 +97,7 @@ type fakeCompositor struct {
 	reqs  chan request
 	fds   chan int
 	globs []string
+	mute  atomic.Bool // stop answering sync, like a stuck compositor
 }
 
 type request struct {
@@ -166,7 +170,7 @@ func (f *fakeCompositor) serve() {
 			for i, g := range f.globs {
 				f.event(reg, 0, uintArg(uint32(i+1)), stringArg(g), uintArg(2))
 			}
-		case obj == 1 && r.opcode == 0: // sync
+		case obj == 1 && r.opcode == 0 && !f.mute.Load(): // sync
 			cb := binary.LittleEndian.Uint32(body)
 			f.event(cb, 0, uintArg(0))
 		}
@@ -240,5 +244,166 @@ func TestInputHandshakeAndKeys(t *testing.T) {
 		syscall.Close(fd)
 	default:
 		t.Fatal("typing a new character did not upload a keymap")
+	}
+}
+
+// drainFake reads the fake's requests and keymap fds in the background and
+// returns the key codes the keyboard pressed and how many keymaps came.
+func drainFake(fc *fakeCompositor, keyboard uint32) (codes func() []uint32, keymaps func() int) {
+	var mu sync.Mutex
+	var got []uint32
+	n := 0
+	go func() {
+		for r := range fc.reqs {
+			if r.obj == keyboard && r.opcode == 1 && len(r.args) >= 12 {
+				state := binary.LittleEndian.Uint32(r.args[8:])
+				if state == 1 {
+					mu.Lock()
+					got = append(got, binary.LittleEndian.Uint32(r.args[4:]))
+					mu.Unlock()
+				}
+			}
+		}
+	}()
+	go func() {
+		for fd := range fc.fds {
+			syscall.Close(fd)
+			mu.Lock()
+			n++
+			mu.Unlock()
+		}
+	}()
+	return func() []uint32 {
+			mu.Lock()
+			defer mu.Unlock()
+			return append([]uint32(nil), got...)
+		}, func() int {
+			mu.Lock()
+			defer mu.Unlock()
+			return n
+		}
+}
+
+// TestTypeManyNewCharacters types more new characters than one keymap holds:
+// every key must get a real keycode (review M9).
+func TestTypeManyNewCharacters(t *testing.T) {
+	fc, client := newFake(t, ifaceSeat, ifaceKeyboardManager)
+	c, err := newConn(client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := &Input{conn: c, index: map[string]int{}, start: time.Now()}
+	if err := in.setup(); err != nil {
+		t.Fatal(err)
+	}
+	codes, keymaps := drainFake(fc, in.keyboard)
+	var text []rune
+	for r := rune(0x4E00); r < 0x4E00+300; r++ {
+		text = append(text, r)
+	}
+	text = append(text, []rune("مرحبا 😀 héllo")...)
+	if err := in.Type(string(text)); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Roundtrip(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for len(codes()) < len(text) && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	got := codes()
+	if len(got) != len(text) {
+		t.Fatalf("%d key presses for %d characters", len(got), len(text))
+	}
+	for i, code := range got {
+		if code == 0 || code > maxCode {
+			t.Fatalf("character %d (%q) got keycode %d", i, text[i], code)
+		}
+	}
+	if keymaps() < 3 {
+		t.Fatalf("expected the text to need several keymaps, got %d", keymaps())
+	}
+}
+
+func TestEnsureRefusesTooMany(t *testing.T) {
+	in := &Input{index: map[string]int{}}
+	for i := 0; i < 200; i++ {
+		in.addSym(RuneSym(rune(0x21 + i)))
+	}
+	in.fixed = len(in.syms)
+	var syms []string
+	for r := rune(0x4E00); r < 0x4E00+100; r++ {
+		syms = append(syms, RuneSym(r))
+	}
+	if err := in.ensure(syms...); err == nil {
+		t.Fatal("ensure accepted more keysyms than fit")
+	}
+	parts := in.chunks(syms, maxCode-in.fixed)
+	for _, p := range parts {
+		if len(p) > maxCode-in.fixed {
+			t.Fatalf("chunk of %d, room %d", len(p), maxCode-in.fixed)
+		}
+	}
+}
+
+// TestGlobalsWhileAnnounced reads globals while the compositor announces new
+// ones; -race catches an unlocked map (review M10).
+func TestGlobalsWhileAnnounced(t *testing.T) {
+	fc, client := newFake(t, ifaceSeat)
+	go func() {
+		for range fc.reqs {
+		}
+	}()
+	c, err := newConn(client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 200; i++ {
+			fc.event(c.registry, 0, uintArg(uint32(100+i)), stringArg(fmt.Sprintf("wl_output_%d", i)), uintArg(4))
+		}
+	}()
+	for i := 0; i < 2000; i++ {
+		c.Has("wl_output_7")
+	}
+	<-done
+	if err := c.Roundtrip(); err != nil {
+		t.Fatal(err)
+	}
+	if !c.Has("wl_output_199") {
+		t.Fatal("new global not recorded")
+	}
+}
+
+// TestRoundtripTimeout: a compositor that stops answering ends the
+// connection instead of blocking input forever (review L1).
+func TestRoundtripTimeout(t *testing.T) {
+	old := RoundtripTimeout
+	RoundtripTimeout = 200 * time.Millisecond
+	defer func() { RoundtripTimeout = old }()
+	fc, client := newFake(t, ifaceSeat)
+	go func() {
+		for range fc.reqs {
+		}
+	}()
+	c, err := newConn(client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fc.mute.Store(true)
+	start := time.Now()
+	if err := c.Roundtrip(); err == nil {
+		t.Fatal("roundtrip to a stuck compositor succeeded")
+	}
+	if time.Since(start) > 2*time.Second {
+		t.Fatal("roundtrip did not time out")
+	}
+	select {
+	case <-c.Err():
+	case <-time.After(time.Second):
+		t.Fatal("the connection was not reported lost")
 	}
 }

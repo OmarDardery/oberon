@@ -63,6 +63,7 @@ type Input struct {
 	idleNotifier uint32
 	syms         []string       // keysym names, index i is evdev code i+1
 	index        map[string]int // keysym name -> evdev code
+	fixed        int            // syms[:fixed] are always in the keymap
 	start        time.Time
 }
 
@@ -105,6 +106,7 @@ func (in *Input) setup() error {
 	for r := rune(0x21); r < 0x7f; r++ {
 		in.addSym(RuneSym(r))
 	}
+	in.fixed = len(in.syms)
 	// create_virtual_keyboard(seat, id), sent in the same write as the
 	// keymap: a compositor that sees the keyboard before its keymap may tell
 	// clients about a keyboard with no keymap.
@@ -211,32 +213,64 @@ func (in *Input) uploadKeymap(before ...message) error {
 }
 
 // ensure makes sure keysyms are in the keymap, uploading a new one if needed.
+// When they don't fit beside the characters added earlier, those are dropped;
+// more new keysyms than fit at all is an error (Type sends them in chunks).
 func (in *Input) ensure(syms ...string) error {
-	changed := false
+	var missing []string
+	seen := map[string]bool{}
 	for _, s := range syms {
-		if _, ok := in.index[s]; ok {
+		if _, ok := in.index[s]; ok || seen[s] {
 			continue
 		}
-		if len(in.syms) >= maxCode {
-			// Start over with the fixed part. Characters typed long ago are
-			// dropped; the ones needed now are added below.
-			fixed := len(modifierKeys) + len(NamedKeys) + (0x7f - 0x21)
-			for _, old := range in.syms[fixed:] {
-				delete(in.index, old)
-			}
-			in.syms = in.syms[:fixed]
-		}
-		in.addSym(s)
-		changed = true
+		seen[s] = true
+		missing = append(missing, s)
 	}
-	if !changed {
+	if len(missing) == 0 {
 		return nil
+	}
+	if in.fixed+len(missing) > maxCode {
+		return fmt.Errorf("wl: %d new characters at once; at most %d fit", len(missing), maxCode-in.fixed)
+	}
+	if len(in.syms)+len(missing) > maxCode {
+		// Start over with the fixed part. Characters typed long ago are
+		// dropped; the ones needed now are added below.
+		for _, old := range in.syms[in.fixed:] {
+			delete(in.index, old)
+		}
+		in.syms = in.syms[:in.fixed]
+	}
+	for _, s := range missing {
+		in.addSym(s)
 	}
 	if err := in.uploadKeymap(); err != nil {
 		return err
 	}
 	// Let clients take the new keymap before keys that need it arrive.
 	return in.conn.Roundtrip()
+}
+
+// chunks splits keysyms so that each part needs at most room keysyms that
+// aren't in the fixed part of the keymap.
+func (in *Input) chunks(syms []string, room int) [][]string {
+	var out [][]string
+	var cur []string
+	extra := map[string]bool{}
+	for _, s := range syms {
+		code, ok := in.index[s]
+		fixed := ok && code <= in.fixed
+		if !fixed && !extra[s] {
+			if len(extra) == room {
+				out = append(out, cur)
+				cur, extra = nil, map[string]bool{}
+			}
+			extra[s] = true
+		}
+		cur = append(cur, s)
+	}
+	if len(cur) > 0 {
+		out = append(out, cur)
+	}
+	return out
 }
 
 func (in *Input) key(code int, pressed bool) error {
@@ -269,7 +303,10 @@ func (in *Input) Tap(mods uint32, key string) error {
 	if err := in.ensure(sym); err != nil {
 		return err
 	}
-	code := in.index[sym]
+	code, ok := in.index[sym]
+	if !ok {
+		return fmt.Errorf("wl: no keycode for %s", sym)
+	}
 	if mods != 0 {
 		if err := in.modifiers(mods); err != nil {
 			return err
@@ -292,13 +329,20 @@ func (in *Input) Type(text string) error {
 			syms = append(syms, s)
 		}
 	}
-	if err := in.ensure(syms...); err != nil {
-		return err
-	}
-	for _, s := range syms {
-		code := in.index[s]
-		if err := errors.Join(in.key(code, true), in.key(code, false)); err != nil {
+	// Upload one keymap per chunk of new characters that fits, so a long
+	// mixed-script text never reaches a key with no keycode.
+	for _, part := range in.chunks(syms, maxCode-in.fixed) {
+		if err := in.ensure(part...); err != nil {
 			return err
+		}
+		for _, s := range part {
+			code, ok := in.index[s]
+			if !ok {
+				return fmt.Errorf("wl: no keycode for %s", s)
+			}
+			if err := errors.Join(in.key(code, true), in.key(code, false)); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

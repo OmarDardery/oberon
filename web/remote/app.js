@@ -203,21 +203,37 @@ function render() {
   $('now').textContent = now;
   $('power').style.color = state.screenOn ? 'var(--cream)' : 'var(--muted)';
 
+  // State arrives many times a second while windows move. Rebuild the list
+  // only when the apps change, and update each row in place otherwise, so a
+  // button isn't replaced under the finger.
   const list = $('apps');
-  list.innerHTML = state.apps
-    .filter((a) => !a.hidden)
-    .map(
-      (a) => `<li class="app" data-id="${esc(a.id)}">
+  const shown = state.apps.filter((a) => !a.hidden);
+  const ids = shown.map((a) => `${a.id}:${a.name}:${a.icon}`).join(',');
+  if (list.dataset.ids !== ids) {
+    list.dataset.ids = ids;
+    list.innerHTML = shown
+      .map(
+        (a) => `<li class="app" data-id="${esc(a.id)}">
         <div class="ic">${iconSVG(a.icon, a.name)}</div>
-        <div><div class="nm">${esc(a.name)}</div>
-          <div class="st ${a.showing ? 'showing' : ''}">${a.showing ? 'On screen' : a.running ? 'Running' : 'Stopped'}${a.shortcut ? ' · website' : ''}</div></div>
+        <div><div class="nm">${esc(a.name)}</div><div class="st"></div></div>
         <div class="acts">
           <button class="btn" data-act="open">Open</button>
-          ${a.running ? '<button class="btn" data-act="restart" aria-label="Restart">↻</button><button class="btn" data-act="stop" aria-label="Stop">■</button>' : ''}
+          <button class="btn" data-act="restart" aria-label="Restart" hidden>↻</button>
+          <button class="btn" data-act="stop" aria-label="Stop" hidden>■</button>
           ${a.shortcut ? '<button class="btn danger" data-act="remove" aria-label="Remove website">✕</button>' : ''}
         </div></li>`,
-    )
-    .join('');
+      )
+      .join('');
+  }
+  for (const a of shown) {
+    const li = list.querySelector(`.app[data-id="${CSS.escape(a.id)}"]`);
+    if (!li) continue;
+    const st = li.querySelector('.st');
+    st.textContent = (a.showing ? 'On screen' : a.running ? 'Running' : 'Stopped') + (a.shortcut ? ' · website' : '');
+    st.classList.toggle('showing', a.showing);
+    li.querySelector('[data-act="restart"]').hidden = !a.running;
+    li.querySelector('[data-act="stop"]').hidden = !a.running;
+  }
   if (!state.pointer) $('pad').querySelector('.pad-hint').textContent = 'Umbriel offers no virtual pointer, so the touchpad is off.';
 }
 
@@ -541,7 +557,36 @@ $('haptics').onchange = () => {
 $('settings-open').onclick = () => {
   $('about').textContent = `Connected to ${location.host}${window.isSecureContext ? ' over HTTPS' : ''}.`;
   $('settings').hidden = false;
+  loadDevices();
 };
+
+// Paired phones, with a button to forget any of them.
+async function loadDevices() {
+  const ul = $('devices');
+  try {
+    const devs = await api('/api/devices');
+    ul.innerHTML = devs
+      .map(
+        (d) => `<li data-id="${esc(d.id)}"><span>${esc(d.name)}${d.this ? ' <span class="muted small">(this phone)</span>' : ''}</span>
+          ${d.this ? '' : '<button class="btn danger" data-forget>Forget</button>'}</li>`,
+      )
+      .join('');
+  } catch (e) {
+    ul.textContent = e.message;
+  }
+}
+$('devices').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-forget]');
+  if (!b) return;
+  const li = b.closest('li');
+  if (!confirm(`Forget ${li.querySelector('span').textContent}? It will need a new code to control the TV.`)) return;
+  try {
+    await api(`/api/devices/${encodeURIComponent(li.dataset.id)}`, undefined, 'DELETE');
+    loadDevices();
+  } catch (err) {
+    toast(err.message);
+  }
+});
 $('settings-close').onclick = () => ($('settings').hidden = true);
 
 // ---------- Install as an app ----------

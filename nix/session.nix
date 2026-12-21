@@ -10,6 +10,9 @@ let
     export OBERON_SESSION=1
     export OBERON_UMBRIEL_ARGS="-c /etc/oberon/umbriel.toml"
     export XDG_SESSION_DESKTOP=oberon
+    # Umbriel's config includes $XDG_STATE_HOME/oberon/umbriel-shortcuts.toml,
+    # where the daemon writes website shortcut rules; give it the same default.
+    export XDG_STATE_HOME="''${XDG_STATE_HOME:-$HOME/.local/state}"
     ${umbriel}/bin/start-umbriel
     status=$?
     ${systemd}/bin/systemctl --user unset-environment OBERON_SESSION OBERON_UMBRIEL_ARGS 2>/dev/null

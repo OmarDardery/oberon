@@ -1,7 +1,10 @@
 # The smallest TV host: what a homeserver adds besides its own hardware config.
 # Used by `nix flake check` to prove the module evaluates and builds.
+{ pkgs, ... }:
 {
   boot.loader.grub.enable = false;
+  # The "System" tile's command: installed system-wide, found through PATH.
+  environment.systemPackages = [ pkgs.foot pkgs.btop ];
   fileSystems."/" = {
     device = "/dev/disk/by-label/nixos";
     fsType = "ext4";

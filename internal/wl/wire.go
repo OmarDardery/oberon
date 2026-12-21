@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"sync"
 	"syscall"
+	"time"
 )
 
 const displayID = 1
@@ -31,7 +32,9 @@ type Conn struct {
 
 	registry uint32
 
-	// Registry globals, filled during Connect.
+	// Registry globals. The read loop adds to them whenever the compositor
+	// announces one (a new output, for example), so they need a lock.
+	gmu     sync.RWMutex
 	globals map[string]global
 
 	// Handlers for events, by object ID. Only touched by the reader.
@@ -88,7 +91,6 @@ func newConn(uc *net.UnixConn) (*Conn, error) {
 	go c.readLoop()
 
 	registry := c.newID()
-	var gmu sync.Mutex
 	c.handle(registry, func(op uint16, args []byte) {
 		if op != 0 { // global_remove
 			return
@@ -98,9 +100,9 @@ func newConn(uc *net.UnixConn) (*Conn, error) {
 		iface := r.string()
 		ver := r.uint()
 		if r.err == nil {
-			gmu.Lock()
+			c.gmu.Lock()
 			c.globals[iface] = global{name: name, version: ver}
-			gmu.Unlock()
+			c.gmu.Unlock()
 		}
 	})
 	if err := c.send(displayID, 1, nil, newIDArg(registry)); err != nil {
@@ -111,8 +113,6 @@ func newConn(uc *net.UnixConn) (*Conn, error) {
 		uc.Close()
 		return nil, err
 	}
-	gmu.Lock()
-	defer gmu.Unlock()
 	c.registry = registry
 	return c, nil
 }
@@ -122,6 +122,8 @@ func (c *Conn) Close() error { return c.c.Close() }
 
 // Has reports whether the compositor advertises an interface.
 func (c *Conn) Has(iface string) bool {
+	c.gmu.RLock()
+	defer c.gmu.RUnlock()
 	_, ok := c.globals[iface]
 	return ok
 }
@@ -145,7 +147,9 @@ func (c *Conn) handle(id uint32, fn func(uint16, []byte)) {
 
 // bind binds a global and returns the new object ID.
 func (c *Conn) bind(iface string, maxVersion uint32) (uint32, uint32, error) {
+	c.gmu.RLock()
 	g, ok := c.globals[iface]
+	c.gmu.RUnlock()
 	if !ok {
 		return 0, 0, fmt.Errorf("wl: compositor does not offer %s", iface)
 	}
@@ -155,6 +159,10 @@ func (c *Conn) bind(iface string, maxVersion uint32) (uint32, uint32, error) {
 	err := c.send(c.registry, 0, nil, uintArg(g.name), stringArg(iface), uintArg(v), newIDArg(id))
 	return id, v, err
 }
+
+// RoundtripTimeout is how long Roundtrip waits for a stuck compositor before
+// it gives the connection up as lost.
+var RoundtripTimeout = 3 * time.Second
 
 // Roundtrip waits until the compositor has handled every request sent so far.
 func (c *Conn) Roundtrip() error {
@@ -168,11 +176,18 @@ func (c *Conn) Roundtrip() error {
 	if err := c.send(displayID, 0, nil, newIDArg(cb)); err != nil {
 		return err
 	}
+	t := time.NewTimer(RoundtripTimeout)
+	defer t.Stop()
 	select {
 	case <-done:
 		return nil
 	case err := <-c.errc:
 		c.errc <- err
+		return err
+	case <-t.C:
+		err := fmt.Errorf("wl: the compositor did not answer within %s", RoundtripTimeout)
+		c.fail(err)
+		c.c.Close()
 		return err
 	}
 }

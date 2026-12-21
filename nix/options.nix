@@ -73,7 +73,10 @@ let
           type = types.nullOr types.str;
           default = null;
           example = "alt+left";
-          description = "Key combo the remote's Back button sends in this app. Default: escape.";
+          description = ''
+            Key combo the remote's Back button sends in this app.
+            Default: alt+left (a page back) for web apps, escape for native apps.
+          '';
         };
         env = mkOption {
           type = types.attrsOf types.str;
@@ -152,6 +155,29 @@ in
       description = "Remote address shown on the TV. Default: the LAN addresses it listens on.";
     };
 
+    allowedHosts = mkOption {
+      type = types.listOf types.str;
+      default = [ ];
+      example = [ "tv.home.arpa" ];
+      description = ''
+        Host names the remote may be opened by, besides IP addresses, localhost,
+        this machine's host name (also with .local and .lan) and the `publicURL`
+        host. Others are refused, so a web page can't reach the remote by
+        pointing its own name at this machine (DNS rebinding).
+      '';
+    };
+
+    remote.compositorKeys = mkOption {
+      type = types.bool;
+      default = false;
+      description = ''
+        Let paired phones send key combos with Super, or with Ctrl and Alt
+        together. Those reach Umbriel's own shortcuts, such as opening a
+        terminal, so they are off by default. The `oberon combo` command can
+        always send them.
+      '';
+    };
+
     apps = mkOption {
       type = types.attrsOf app;
       default = { };
@@ -182,7 +208,8 @@ in
     screen.dimCommand = mkOption {
       type = types.nullOr (types.listOf types.str);
       default = null;
-      description = "Runs instead of screen off while a hold is active. Default: Noctalia brightness 30%.";
+      example = [ "brightnessctl" "set" "30%" ];
+      description = "Runs instead of screen off while a hold is active. Default: none, the screen stays as it is.";
     };
 
     screen.undimCommand = mkOption {
@@ -203,7 +230,8 @@ in
     cfg:
     (pkgs.formats.json { }).generate "oberon-config.json" (
       lib.recursiveUpdate (dropNulls {
-        inherit (cfg) title browser publicURL;
+        inherit (cfg) title browser publicURL allowedHosts;
+        remote = { inherit (cfg.remote) compositorKeys; };
         output = cfg.output;
         listen = "${cfg.listenAddress}:${toString cfg.port}";
         browserCommand = lib.getExe cfg.browserPackage;

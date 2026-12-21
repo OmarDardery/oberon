@@ -41,7 +41,7 @@ buildGoModule {
   meta = {
     description = "TV-style home screen and phone remote for the Umbriel Wayland compositor";
     homepage = "https://github.com/OmarDardery/oberon";
-    license = lib.licenses.mit;
+    # No licence has been chosen yet; see the README.
     platforms = lib.platforms.linux;
     mainProgram = "oberon";
   };

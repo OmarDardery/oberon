@@ -156,6 +156,10 @@ func (ws *wsConn) readFrame() (fin bool, op byte, payload []byte, err error) {
 	return
 }
 
+// Ping sends a ping frame; the browser answers with a pong, which renews the
+// read deadline in Read.
+func (ws *wsConn) Ping() error { return ws.write(0x9, nil) }
+
 // WriteText sends a text frame.
 func (ws *wsConn) WriteText(b []byte) error { return ws.write(0x1, b) }
 

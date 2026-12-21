@@ -51,7 +51,7 @@ Usage:
   oberon screensaver on|off       idle hooks for Noctalia's idle service
   oberon pair                     show a pairing code on the TV and print it
   oberon devices                  list paired phones
-  oberon unpair --all             forget every paired phone
+  oberon unpair NAME|ID|--all     forget a paired phone, or every one
   oberon version
 
 The config file defaults to $OBERON_CONFIG, then $XDG_CONFIG_HOME/oberon/config.json.
@@ -155,6 +155,8 @@ func runDaemon(args []string) error {
 	} else if wrote {
 		log.Info("wrote Umbriel fragment; Umbriel reloads it if its config includes it", "path", path)
 	}
+	// Without WAYLAND_DISPLAY this fails at once; the systemd unit restarts
+	// it with no start limit until Umbriel has set up the environment.
 	umb, err := umbriel.NewClient()
 	if err != nil {
 		return err
@@ -175,17 +177,30 @@ func runDaemon(args []string) error {
 	if err != nil {
 		return err
 	}
-	errc := make(chan error, 1)
-	go func() { errc <- srv.Listen(ctx, cfg.Listen, remote.SocketPath()) }()
-	d.SetRemoteURLs(remoteURLs(cfg))
-	go d.Run(ctx, homeURL)
-	select {
-	case <-ctx.Done():
-		<-errc
-		return nil
-	case err := <-errc:
+	sock, err := remote.SocketPath()
+	if err != nil {
 		return err
 	}
+	errc := make(chan error, 1)
+	go func() { errc <- srv.Listen(ctx, cfg.Listen, sock) }()
+	d.SetRemoteURLs(remoteURLs(cfg))
+	ran := make(chan struct{})
+	go func() {
+		defer close(ran)
+		_ = d.Run(ctx, homeURL)
+	}()
+	select {
+	case <-ctx.Done():
+		err = <-errc
+	case err = <-errc:
+		stop()
+	}
+	// Give the apps their grace period to stop.
+	select {
+	case <-ran:
+	case <-time.After(10 * time.Second):
+	}
+	return err
 }
 
 // homeURL is where the home screen browser loads its page: always the
@@ -341,8 +356,11 @@ func runClient(cmd string, args []string) error {
 	case "devices":
 		r = req{"GET", "/api/devices", nil}
 	case "unpair":
-		if len(args) == 0 || args[0] != "--all" {
-			return errors.New("usage: oberon unpair --all")
+		if len(args) == 0 {
+			return errors.New("usage: oberon unpair NAME|ID|--all")
+		}
+		if args[0] != "--all" {
+			return unpairOne(strings.Join(args, " "))
 		}
 		r = req{"DELETE", "/api/pair?all=1", nil}
 	default:
@@ -350,34 +368,9 @@ func runClient(cmd string, args []string) error {
 		return fmt.Errorf("unknown command %q", cmd)
 	}
 
-	client := &http.Client{
-		Timeout: 30 * time.Second,
-		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, "unix", remote.SocketPath())
-		}},
-	}
-	var body io.Reader
-	if r.body != nil {
-		b, _ := json.Marshal(r.body)
-		body = strings.NewReader(string(b))
-	}
-	hr, _ := http.NewRequest(r.method, "http://oberon"+r.path, body)
-	hr.Header.Set("Content-Type", "application/json")
-	resp, err := client.Do(hr)
+	out, err := call(r.method, r.path, r.body)
 	if err != nil {
-		return fmt.Errorf("is the daemon running? %w", err)
-	}
-	defer resp.Body.Close()
-	out, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode >= 300 {
-		var e struct {
-			Error string `json:"error"`
-		}
-		if json.Unmarshal(out, &e) == nil && e.Error != "" {
-			return errors.New(e.Error)
-		}
-		return fmt.Errorf("%s: %s", resp.Status, out)
+		return err
 	}
 	switch cmd {
 	case "status":
@@ -390,6 +383,74 @@ func runClient(cmd string, args []string) error {
 		fmt.Printf("Pairing code: %s (also on the TV, valid for 2 minutes)\n", p.Code)
 	case "devices", "unpair":
 		os.Stdout.Write(out)
+	}
+	return nil
+}
+
+// call sends one request to the daemon's local socket.
+func call(method, path string, reqBody any) ([]byte, error) {
+	sock, err := remote.SocketPath()
+	if err != nil {
+		return nil, err
+	}
+	client := &http.Client{
+		Timeout: 30 * time.Second,
+		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", sock)
+		}},
+	}
+	var body io.Reader
+	if reqBody != nil {
+		b, _ := json.Marshal(reqBody)
+		body = strings.NewReader(string(b))
+	}
+	hr, _ := http.NewRequest(method, "http://oberon"+path, body)
+	hr.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(hr)
+	if err != nil {
+		return nil, fmt.Errorf("is the daemon running? %w", err)
+	}
+	defer resp.Body.Close()
+	out, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 300 {
+		var e struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(out, &e) == nil && e.Error != "" {
+			return nil, errors.New(e.Error)
+		}
+		return nil, fmt.Errorf("%s: %s", resp.Status, out)
+	}
+	return out, nil
+}
+
+// unpairOne forgets the phones whose name or ID matches.
+func unpairOne(which string) error {
+	out, err := call("GET", "/api/devices", nil)
+	if err != nil {
+		return err
+	}
+	var devs []struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(out, &devs); err != nil {
+		return err
+	}
+	n := 0
+	for _, d := range devs {
+		if d.ID != which && d.Name != which {
+			continue
+		}
+		if _, err := call("DELETE", "/api/devices/"+d.ID, nil); err != nil {
+			return err
+		}
+		fmt.Printf("forgot %s (%s)\n", d.Name, d.ID)
+		n++
+	}
+	if n == 0 {
+		return fmt.Errorf("no paired phone named %q; see oberon devices", which)
 	}
 	return nil
 }

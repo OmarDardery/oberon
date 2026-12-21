@@ -14,7 +14,7 @@ func TestDefaults(t *testing.T) {
 		t.Errorf("defaults: %+v", c)
 	}
 	a := c.Apps["a"]
-	if !a.Starts() || a.WaylandAppID() != "oberon.a" || a.Workspace() != "app-a" || a.Back() != "escape" {
+	if !a.Starts() || a.WaylandAppID() != "oberon.a" || a.Workspace() != "app-a" || a.Back() != "alt+left" || c.Apps["b"].Back() != "escape" {
 		t.Errorf("app defaults: %+v", a)
 	}
 	if c.Apps["b"].Starts() {

@@ -21,7 +21,7 @@ The first user is a NixOS homeserver whose laptop screen becomes a TV-style stat
 
 - No changes to Umbriel, and no network code inside the compositor.
 - No status cards for particular services (printers, DNS, and so on). Users add those as their own Noctalia widgets or apps.
-- No endpoint that runs arbitrary commands, reads files or changes config.
+- No endpoint that runs arbitrary commands, reads files or changes config. A paired phone does have the TV's keyboard and pointer, so it can type into any app on screen; compositor shortcuts (Super, Ctrl+Alt) are refused from phones by default so it can't open a terminal through Umbriel. See the README's Security section.
 - No own idle timer: an idle service (Noctalia's by default) calls Oberon.
 - No audio or video streaming.
 
@@ -199,7 +199,7 @@ A full installable web app (service worker, offline shell) needs HTTPS. Over pla
 
 - Binds `127.0.0.1` by default. LAN exposure is an explicit option.
 - Every `/api` call except `/api/pair` needs `Authorization: Bearer <token>`. Tokens are 32 random bytes, stored hashed in `$XDG_STATE_HOME/oberon/tokens.json`, revocable from the CLI.
-- Pairing shows a 6-digit code on screen for 2 minutes. Five wrong tries lock pairing for 10 minutes.
+- Pairing shows a 6-digit code on screen for 2 minutes. Five wrong tries lock out that device for 10 minutes, and 30 wrong tries an hour from all devices lock pairing for everyone. Guesses while no code shows don't count.
 - `hold` and `screensaver` work only on the local socket.
 - The remote can open listed apps and press keys, nothing else.
 - On plain HTTP, someone on the same network can read a token in transit. The docs say so and show how to put Oberon behind an HTTPS proxy.
