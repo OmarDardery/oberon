@@ -1,0 +1,303 @@
+// Package config reads Oberon's JSON config. The Nix modules write this file;
+// it can also be written by hand.
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+// Config is the whole daemon config.
+type Config struct {
+	// Output is the connector the TV screen is on, for example "eDP-1".
+	// Empty means whichever output Umbriel puts the workspaces on.
+	Output string `json:"output"`
+	// Listen is the HTTP address for the phone remote, for example
+	// "127.0.0.1:8095" or "0.0.0.0:8095".
+	Listen string `json:"listen"`
+	// Browser runs web apps and the home screen: "chromium" or "firefox".
+	Browser string `json:"browser"`
+	// BrowserCommand overrides the browser binary. Defaults to Browser.
+	BrowserCommand string `json:"browserCommand"`
+	// FragmentPath is where the Umbriel config fragment is written.
+	// Defaults to $XDG_CONFIG_HOME/umbriel/oberon.toml. "-" turns it off.
+	FragmentPath string `json:"fragmentPath"`
+	// StateDir holds paired tokens and browser profiles.
+	// Defaults to $XDG_STATE_HOME/oberon.
+	StateDir string `json:"stateDir"`
+	// Title is shown on the home screen and the remote.
+	Title string `json:"title"`
+	// Screensaver configures what `oberon screensaver on` shows.
+	Screensaver Screensaver `json:"screensaver"`
+	// Screen configures what `oberon screen off` does while a hold is active.
+	Screen Screen `json:"screen"`
+	// Volume holds the commands the remote's volume buttons run.
+	Volume Volume `json:"volume"`
+	// Apps is keyed by app ID.
+	Apps map[string]App `json:"apps"`
+}
+
+// Screensaver config.
+type Screensaver struct {
+	// App is an app ID to show as the screensaver. Empty means the home
+	// screen's own screensaver (a clock with drifting moons).
+	App string `json:"app"`
+}
+
+// Screen config.
+type Screen struct {
+	// DimCommand runs instead of turning the screen off while a hold is active.
+	DimCommand []string `json:"dimCommand"`
+	// UndimCommand runs when the screen wakes after a dim.
+	UndimCommand []string `json:"undimCommand"`
+}
+
+// Volume commands. Each is optional.
+type Volume struct {
+	Up   []string `json:"up"`
+	Down []string `json:"down"`
+	Mute []string `json:"mute"`
+}
+
+// App is one entry on the home screen.
+type App struct {
+	ID string `json:"-"`
+	// Name shown on the tile.
+	Name string `json:"name"`
+	// Icon is a built-in icon name (see web/tv/icons.js) or a single character.
+	Icon string `json:"icon"`
+	// Color is an optional tile accent colour, "#RRGGBB".
+	Color string `json:"color"`
+	// Order sorts tiles, lowest first. Ties sort by name.
+	Order int `json:"order"`
+	// URL makes this a web app, run in its own browser profile in kiosk mode.
+	URL string `json:"url"`
+	// Command makes this a native app. The window should use AppID as its
+	// Wayland app_id; if it doesn't, Oberon matches it by process ID.
+	Command []string `json:"command"`
+	// AppID overrides the expected Wayland app_id. Default "oberon.<id>".
+	AppID string `json:"appId"`
+	// StartOnBoot starts the app with the daemon so it opens instantly.
+	StartOnBoot *bool `json:"startOnBoot"`
+	// Hidden keeps it off the home screen (for a screensaver app).
+	Hidden bool `json:"hidden"`
+	// KeepOnIdle keeps this app on screen when the screensaver would start.
+	KeepOnIdle bool `json:"keepOnIdle"`
+	// BackKey is the key combo the remote's Back button sends in this app,
+	// for example "alt+left". Default "escape".
+	BackKey string `json:"backKey"`
+	// Env adds environment variables.
+	Env map[string]string `json:"env"`
+}
+
+// IsWeb reports whether the app is a web app.
+func (a App) IsWeb() bool { return a.URL != "" }
+
+// WaylandAppID is the app_id Oberon expects the app's window to report.
+func (a App) WaylandAppID() string {
+	if a.AppID != "" {
+		return a.AppID
+	}
+	return "oberon." + a.ID
+}
+
+// Starts reports whether the app starts with the daemon.
+func (a App) Starts() bool {
+	if a.StartOnBoot != nil {
+		return *a.StartOnBoot
+	}
+	return a.IsWeb()
+}
+
+// Workspace is the Umbriel workspace name the app lives on.
+func (a App) Workspace() string { return "app-" + a.ID }
+
+// Back is the back key combo.
+func (a App) Back() string {
+	if a.BackKey == "" {
+		return "escape"
+	}
+	return a.BackKey
+}
+
+var (
+	idPattern    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+	appIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+)
+
+// HomeWorkspace is the workspace the home screen lives on.
+const HomeWorkspace = "home"
+
+// HomeAppID is the Wayland app_id of the home screen window.
+const HomeAppID = "oberon.home"
+
+// Load reads and checks a config file.
+func Load(path string) (*Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return Parse(data)
+}
+
+// Parse decodes and checks a config.
+func Parse(data []byte) (*Config, error) {
+	var c Config
+	dec := json.NewDecoder(strings.NewReader(string(data)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&c); err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
+	if err := c.fill(); err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+func (c *Config) fill() error {
+	if c.Listen == "" {
+		c.Listen = "127.0.0.1:8095"
+	}
+	if c.Browser == "" {
+		c.Browser = "chromium"
+	}
+	if c.Browser != "chromium" && c.Browser != "firefox" {
+		return fmt.Errorf("config: browser must be \"chromium\" or \"firefox\", not %q", c.Browser)
+	}
+	if c.BrowserCommand == "" {
+		c.BrowserCommand = c.Browser
+	}
+	if c.Title == "" {
+		c.Title = "Oberon"
+	}
+	if c.FragmentPath == "" {
+		c.FragmentPath = filepath.Join(xdgDir("XDG_CONFIG_HOME", ".config"), "umbriel", "oberon.toml")
+	}
+	if c.StateDir == "" {
+		c.StateDir = filepath.Join(xdgDir("XDG_STATE_HOME", ".local/state"), "oberon")
+	}
+	if c.Screen.DimCommand == nil {
+		c.Screen.DimCommand = []string{"noctalia", "msg", "brightness-set", "current", "30%"}
+	}
+	if c.Volume.Up == nil {
+		c.Volume.Up = []string{"wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", "5%+"}
+	}
+	if c.Volume.Down == nil {
+		c.Volume.Down = []string{"wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "5%-"}
+	}
+	if c.Volume.Mute == nil {
+		c.Volume.Mute = []string{"wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"}
+	}
+	if c.Apps == nil {
+		c.Apps = map[string]App{}
+	}
+	var errs []error
+	for id, a := range c.Apps {
+		a.ID = id
+		if !idPattern.MatchString(id) {
+			errs = append(errs, fmt.Errorf("app %q: ID must be lowercase letters, digits and dashes, up to 32", id))
+		}
+		if id == "home" {
+			errs = append(errs, errors.New(`app "home": the ID "home" is reserved`))
+		}
+		if (a.URL == "") == (len(a.Command) == 0) {
+			errs = append(errs, fmt.Errorf("app %q: set exactly one of url and command", id))
+		}
+		if a.Name == "" {
+			a.Name = id
+		}
+		if a.AppID != "" && !appIDPattern.MatchString(a.AppID) {
+			errs = append(errs, fmt.Errorf("app %q: appId may only hold letters, digits, dots, dashes and underscores", id))
+		}
+		if _, err := ParseCombo(a.Back()); err != nil {
+			errs = append(errs, fmt.Errorf("app %q: backKey: %w", id, err))
+		}
+		c.Apps[id] = a
+	}
+	if c.Screensaver.App != "" {
+		if _, ok := c.Apps[c.Screensaver.App]; !ok {
+			errs = append(errs, fmt.Errorf("screensaver.app %q is not in apps", c.Screensaver.App))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// Sorted returns the apps in tile order.
+func (c *Config) Sorted() []App {
+	out := make([]App, 0, len(c.Apps))
+	for _, a := range c.Apps {
+		out = append(out, a)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Order != out[j].Order {
+			return out[i].Order < out[j].Order
+		}
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
+// Visible returns the apps shown on the home screen, in order.
+func (c *Config) Visible() []App {
+	var out []App
+	for _, a := range c.Sorted() {
+		if !a.Hidden {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func xdgDir(env, fallback string) string {
+	if v := os.Getenv(env); v != "" {
+		return v
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, fallback)
+}
+
+// Combo is a key with modifiers, for example "ctrl+v".
+type Combo struct {
+	Mods []string // "ctrl", "alt", "shift", "super"
+	Key  string   // a name from KeyNames
+}
+
+// KeyNames are the named keys a combo can end in, besides single characters.
+var KeyNames = map[string]bool{
+	"up": true, "down": true, "left": true, "right": true,
+	"enter": true, "escape": true, "backspace": true, "tab": true, "space": true,
+	"delete": true, "home": true, "end": true, "pageup": true, "pagedown": true,
+	"f5": true, "f11": true,
+	"playpause": true, "next": true, "previous": true,
+}
+
+// ParseCombo parses "alt+left", "escape" or "ctrl+v".
+func ParseCombo(s string) (Combo, error) {
+	parts := strings.Split(strings.ToLower(strings.TrimSpace(s)), "+")
+	var c Combo
+	for i, p := range parts {
+		if i == len(parts)-1 {
+			if !KeyNames[p] && len([]rune(p)) != 1 {
+				return c, fmt.Errorf("unknown key %q", p)
+			}
+			c.Key = p
+			break
+		}
+		switch p {
+		case "ctrl", "alt", "shift", "super":
+			c.Mods = append(c.Mods, p)
+		default:
+			return c, fmt.Errorf("unknown modifier %q", p)
+		}
+	}
+	return c, nil
+}

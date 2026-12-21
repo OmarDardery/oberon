@@ -1,0 +1,361 @@
+// Command oberon is a TV-style home screen and phone remote for the Umbriel
+// Wayland compositor. One binary holds the daemon and its command line.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/OmarDardery/oberon/internal/config"
+	"github.com/OmarDardery/oberon/internal/daemon"
+	"github.com/OmarDardery/oberon/internal/remote"
+	"github.com/OmarDardery/oberon/internal/umbriel"
+	"github.com/OmarDardery/oberon/internal/wl"
+)
+
+// version is set by the Nix build.
+var version = "dev"
+
+const usage = `oberon: a TV home screen and phone remote for Umbriel
+
+Usage:
+  oberon daemon [--config FILE]   run the daemon (normally a systemd user service)
+  oberon check [--config FILE]    check the config and print the Umbriel fragment
+
+  oberon status                   show what is on screen
+  oberon open APP                 open an app fullscreen
+  oberon home                     go to the home screen
+  oberon restart APP | stop APP   restart or stop an app
+  oberon overview                 toggle Umbriel's workspace overview
+  oberon key KEY                  press a remote key (up, down, left, right,
+                                  select, back, home, playpause, volup, ...)
+  oberon combo COMBO              press a key combo, for example ctrl+v
+  oberon text TEXT...             type text into the focused app
+  oberon screen wake|off          screen power (off dims while a hold is active)
+  oberon hold REASON SECONDS      keep the screen on (0 seconds releases)
+  oberon screensaver on|off       idle hooks for Noctalia's idle service
+  oberon pair                     show a pairing code on the TV and print it
+  oberon devices                  list paired phones
+  oberon unpair --all             forget every paired phone
+  oberon version
+
+The config file defaults to $OBERON_CONFIG, then $XDG_CONFIG_HOME/oberon/config.json.
+`
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	var err error
+	cmd, args := os.Args[1], os.Args[2:]
+	switch cmd {
+	case "daemon":
+		err = runDaemon(args)
+	case "check":
+		err = runCheck(args)
+	case "version", "--version":
+		fmt.Println("oberon", version)
+	case "help", "-h", "--help":
+		fmt.Print(usage)
+	default:
+		err = runClient(cmd, args)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "oberon:", err)
+		os.Exit(1)
+	}
+}
+
+func configPath(fs *flag.FlagSet, args []string) (string, error) {
+	def := os.Getenv("OBERON_CONFIG")
+	if def == "" {
+		base := os.Getenv("XDG_CONFIG_HOME")
+		if base == "" {
+			home, _ := os.UserHomeDir()
+			base = filepath.Join(home, ".config")
+		}
+		def = filepath.Join(base, "oberon", "config.json")
+	}
+	p := fs.String("config", def, "config file")
+	if err := fs.Parse(args); err != nil {
+		return "", err
+	}
+	return *p, nil
+}
+
+func runCheck(args []string) error {
+	path, err := configPath(flag.NewFlagSet("check", flag.ContinueOnError), args)
+	if err != nil {
+		return err
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		return err
+	}
+	frag, err := umbriel.Fragment(cfg)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("# %s is valid: %d apps, listening on %s\n# Fragment for %s:\n\n%s", path, len(cfg.Apps), cfg.Listen, cfg.FragmentPath, frag)
+	return nil
+}
+
+func runDaemon(args []string) error {
+	path, err := configPath(flag.NewFlagSet("daemon", flag.ContinueOnError), args)
+	if err != nil {
+		return err
+	}
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	cfg, err := config.Load(path)
+	if err != nil {
+		return err
+	}
+	if wrote, err := umbriel.WriteFragment(cfg); err != nil {
+		log.Error("write Umbriel fragment", "path", cfg.FragmentPath, "err", err)
+	} else if wrote {
+		log.Info("wrote Umbriel fragment; Umbriel reloads it if config.toml includes it", "path", cfg.FragmentPath)
+	}
+	umb, err := umbriel.NewClient()
+	if err != nil {
+		return err
+	}
+	tokens, err := remote.LoadTokens(filepath.Join(cfg.StateDir, "tokens.json"))
+	if err != nil {
+		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	d := daemon.New(cfg, log, umb)
+	go keepInput(ctx, d, log)
+
+	srv := remote.New(d, tokens, log)
+	homeURL, err := homeURL(cfg.Listen)
+	if err != nil {
+		return err
+	}
+	errc := make(chan error, 1)
+	go func() { errc <- srv.Listen(ctx, cfg.Listen, remote.SocketPath()) }()
+	go d.Run(ctx, homeURL)
+	select {
+	case <-ctx.Done():
+		<-errc
+		return nil
+	case err := <-errc:
+		return err
+	}
+}
+
+// homeURL is where the home screen browser loads its page: always the
+// loopback side of the listen address.
+func homeURL(listen string) (string, error) {
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		return "", fmt.Errorf("listen %q: %w", listen, err)
+	}
+	ip := net.ParseIP(host)
+	if host == "" || ip == nil || ip.IsUnspecified() {
+		host = "127.0.0.1"
+		if ip != nil && ip.To4() == nil {
+			host = "::1"
+		}
+	}
+	return "http://" + net.JoinHostPort(host, port) + "/tv/", nil
+}
+
+// keepInput connects the virtual keyboard and pointer, and reconnects if the
+// compositor drops them.
+func keepInput(ctx context.Context, d *daemon.Daemon, log *slog.Logger) {
+	for ctx.Err() == nil {
+		p, err := wl.SocketPath()
+		var in *wl.Input
+		if err == nil {
+			in, err = wl.NewInput(p)
+		}
+		if err != nil {
+			log.Warn("virtual input unavailable, retrying", "err", err)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(5 * time.Second):
+			}
+			continue
+		}
+		log.Info("virtual keyboard connected", "pointer", in.HasPointer())
+		d.SetInput(in)
+		select {
+		case <-ctx.Done():
+			in.Close()
+			return
+		case err := <-in.Err():
+			log.Warn("virtual input lost", "err", err)
+			d.SetInput(nil)
+			in.Close()
+		}
+	}
+}
+
+// runClient sends one request to the daemon's local socket.
+func runClient(cmd string, args []string) error {
+	type req struct {
+		method, path string
+		body         any
+	}
+	need := func(n int, what string) error {
+		if len(args) < n {
+			return fmt.Errorf("usage: oberon %s %s", cmd, what)
+		}
+		return nil
+	}
+	var r req
+	switch cmd {
+	case "status":
+		r = req{"GET", "/api/state", nil}
+	case "open", "restart", "stop":
+		if err := need(1, "APP"); err != nil {
+			return err
+		}
+		r = req{"POST", "/api/apps/" + args[0] + "/" + cmd, struct{}{}}
+	case "home":
+		r = req{"POST", "/api/home", struct{}{}}
+	case "overview":
+		r = req{"POST", "/api/overview", struct{}{}}
+	case "key":
+		if err := need(1, "KEY"); err != nil {
+			return err
+		}
+		r = req{"POST", "/api/key", map[string]string{"key": args[0]}}
+	case "combo":
+		if err := need(1, "COMBO"); err != nil {
+			return err
+		}
+		r = req{"POST", "/api/key", map[string]string{"combo": args[0]}}
+	case "text":
+		if err := need(1, "TEXT"); err != nil {
+			return err
+		}
+		r = req{"POST", "/api/text", map[string]string{"text": strings.Join(args, " ")}}
+	case "screen":
+		if err := need(1, "wake|off"); err != nil {
+			return err
+		}
+		r = req{"POST", "/api/screen", map[string]string{"action": args[0]}}
+	case "hold":
+		if err := need(2, "REASON SECONDS"); err != nil {
+			return err
+		}
+		ttl, err := strconv.Atoi(args[1])
+		if err != nil {
+			return fmt.Errorf("seconds: %w", err)
+		}
+		r = req{"POST", "/api/screen/hold", map[string]any{"reason": args[0], "ttl": ttl}}
+	case "screensaver":
+		if err := need(1, "on|off"); err != nil {
+			return err
+		}
+		if args[0] != "on" && args[0] != "off" {
+			return errors.New("usage: oberon screensaver on|off")
+		}
+		r = req{"POST", "/api/screensaver", map[string]bool{"on": args[0] == "on"}}
+	case "pair":
+		r = req{"POST", "/api/pair/start", struct{}{}}
+	case "devices":
+		r = req{"GET", "/api/devices", nil}
+	case "unpair":
+		if len(args) == 0 || args[0] != "--all" {
+			return errors.New("usage: oberon unpair --all")
+		}
+		r = req{"DELETE", "/api/pair?all=1", nil}
+	default:
+		fmt.Fprint(os.Stderr, usage)
+		return fmt.Errorf("unknown command %q", cmd)
+	}
+
+	client := &http.Client{
+		Timeout: 30 * time.Second,
+		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", remote.SocketPath())
+		}},
+	}
+	var body io.Reader
+	if r.body != nil {
+		b, _ := json.Marshal(r.body)
+		body = strings.NewReader(string(b))
+	}
+	hr, _ := http.NewRequest(r.method, "http://oberon"+r.path, body)
+	hr.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(hr)
+	if err != nil {
+		return fmt.Errorf("is the daemon running? %w", err)
+	}
+	defer resp.Body.Close()
+	out, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 300 {
+		var e struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(out, &e) == nil && e.Error != "" {
+			return errors.New(e.Error)
+		}
+		return fmt.Errorf("%s: %s", resp.Status, out)
+	}
+	switch cmd {
+	case "status":
+		return printStatus(out)
+	case "pair":
+		var p struct {
+			Code string `json:"code"`
+		}
+		_ = json.Unmarshal(out, &p)
+		fmt.Printf("Pairing code: %s (also on the TV, valid for 2 minutes)\n", p.Code)
+	case "devices", "unpair":
+		os.Stdout.Write(out)
+	}
+	return nil
+}
+
+func printStatus(raw []byte) error {
+	var s daemon.State
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return err
+	}
+	view := s.View
+	if view == "" {
+		view = "(something else)"
+	}
+	fmt.Printf("showing:     %s\n", view)
+	fmt.Printf("screen:      on=%v dimmed=%v screensaver=%v\n", s.ScreenOn, s.Dimmed, s.Screensaver)
+	fmt.Printf("input:       keyboard=%v pointer=%v umbriel=%v\n", s.Keyboard, s.Pointer, s.Connected)
+	for r, until := range s.Holds {
+		fmt.Printf("hold:        %s until %s\n", r, until)
+	}
+	fmt.Println("apps:")
+	for _, a := range s.Apps {
+		state := "stopped"
+		if a.Running {
+			state = "running"
+		}
+		if a.Showing {
+			state = "showing"
+		}
+		fmt.Printf("  %-16s %-8s %s\n", a.ID, state, a.Name)
+	}
+	return nil
+}
