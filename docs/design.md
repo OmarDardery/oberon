@@ -279,6 +279,11 @@ Checked against Umbriel's source (commit 1d5ea17, 21 Dec 2026) and real programs
 - **Home screen:** a web page in the same kiosk browser on the `home` workspace, instead of a Noctalia plugin first. Arrow keys from the remote arrive as real key presses, so it navigates like any page. The Noctalia plugin is left for later.
 - **App processes:** the daemon starts and supervises them itself instead of one systemd unit per app, so it works the same with or without Nix.
 - **Remote:** a web app served by the daemon, not a native app. It needs no app store or signing, works on Android and iPhone, and updates with the daemon. Input goes over a WebSocket.
+- **Shipping Umbriel:** the flake pins Umbriel's latest release (v1.1.0) and its `nixosModules.default` imports Umbriel's own module, so `programs.oberon.enable = true` is the whole setup.
+- **Login session:** an "Oberon" Wayland session runs `start-umbriel` with `OBERON_SESSION=1` and `OBERON_UMBRIEL_ARGS="-c /etc/oberon/umbriel.toml"`. `start-umbriel` copies its environment into the systemd user manager, a drop-in on `umbriel.service` passes those args, and `oberon.service` has `ConditionEnvironment=OBERON_SESSION=1`. A plain Umbriel session and the user's own Umbriel config are untouched.
+- **Idle:** Umbriel offers `ext_idle_notifier_v1` and counts keyboard input, virtual keyboards included, as activity (`src/input/keyboard.cpp`), so Oberon runs its own idle timers instead of needing Noctalia. Tested on sway.
+- **Website shortcuts:** added from the remote, saved in the state dir, with their window rules in `~/.local/state/oberon/umbriel-shortcuts.toml`, which the session config includes optionally (Umbriel reloads it when it changes).
+- **HTTPS:** an nginx proxy with a Let's Encrypt certificate from a DNS challenge, so phones install the remote as an app without opening a port to the internet.
 - **Not run yet:** a full session in Umbriel itself. Its renderer needs a DRM device, which the build machine doesn't have.
 
 ## Open questions
