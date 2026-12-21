@@ -40,6 +40,7 @@ var NamedKeys = map[string]string{
 	"space": "space", "delete": "Delete", "home": "Home", "end": "End",
 	"pageup": "Prior", "pagedown": "Next", "f5": "F5", "f11": "F11",
 	"playpause": "XF86AudioPlay", "next": "XF86AudioNext", "previous": "XF86AudioPrev",
+	"menu": "Menu",
 }
 
 var modifierKeys = []struct{ sym, mod string }{

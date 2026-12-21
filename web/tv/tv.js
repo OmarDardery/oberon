@@ -1,6 +1,8 @@
 // Oberon home screen. The daemon starts a kiosk browser on this page with
-// its token in the URL fragment. Remote arrow keys arrive as real key presses
-// through Umbriel's virtual keyboard, so navigation is ordinary keydown handling.
+// its token in the URL fragment. Remote keys arrive as real key presses
+// through Umbriel's virtual keyboard, so navigation is ordinary keydown
+// handling: arrows move, Enter opens, the Menu key opens options, Escape
+// (the remote's Back) closes whatever is open.
 import { iconSVG, esc } from '../icons.js';
 
 const $ = (id) => document.getElementById(id);
@@ -16,29 +18,46 @@ const token = (() => {
 })();
 
 let state = null;
-let focusId = null;
+let focusKey = null; // data-key of the focused element
 let opening = null;
+let menu = null; // { items: [{label, run}], index }
 
-async function api(path, body) {
+// ---------- API ----------
+
+async function api(path, body, method) {
   const res = await fetch(path, {
-    method: body === undefined ? 'GET' : 'POST',
+    method: method || (body === undefined ? 'GET' : 'POST'),
     headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
-  return res.json();
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+async function act(label, fn) {
+  try {
+    await fn();
+  } catch (err) {
+    toast(`${label}: ${err.message}`);
+  }
+}
+
+function toast(text) {
+  const t = $('toast');
+  t.textContent = text;
+  t.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => (t.hidden = true), 5000);
 }
 
 function connect() {
   const es = new EventSource('/api/events?token=' + encodeURIComponent(token));
   es.addEventListener('state', (e) => {
     state = JSON.parse(e.data);
-    setStatus('');
     render();
   });
-  es.onerror = () => {
-    setStatus('Reconnecting…');
-  };
+  es.onerror = () => setStatus('Reconnecting…');
 }
 
 function setStatus(text) {
@@ -47,102 +66,137 @@ function setStatus(text) {
   el.textContent = text;
 }
 
-function visibleApps() {
-  return (state?.apps || []).filter((a) => !a.hidden);
+// ---------- Render ----------
+
+const apps = () => (state?.apps || []).filter((a) => !a.hidden);
+const appById = (id) => (state?.apps || []).find((a) => a.id === id);
+
+function tileHTML(a, row) {
+  return `<div class="tile nav" role="button" tabindex="-1" data-row="${row}" data-key="${row}:${esc(a.id)}" data-id="${esc(a.id)}"${a.color ? ` style="--accent:${esc(a.color)}"` : ''}>
+    ${iconSVG(a.icon, a.name)}<div class="name">${esc(a.name)}</div><span class="dot" hidden></span></div>`;
+}
+
+function syncRow(el, list, row) {
+  const ids = list.map((a) => a.id).join(',');
+  if (el.dataset.ids !== ids) {
+    el.dataset.ids = ids;
+    el.innerHTML = list.map((a) => tileHTML(a, row)).join('');
+  }
+  for (const a of list) {
+    const t = el.querySelector(`[data-id="${CSS.escape(a.id)}"]`);
+    t.querySelector('.dot').hidden = !a.running;
+    t.classList.toggle('opening', opening === a.id);
+    t.classList.toggle('showing', !!a.showing);
+  }
 }
 
 function render() {
   if (!state) return;
   $('title').textContent = state.title || 'Oberon';
   document.title = state.title || 'Oberon';
-  const apps = visibleApps();
-  const tiles = $('tiles');
 
-  if (!apps.length) {
-    tiles.innerHTML = '<p class="empty">No apps yet. Add some to <code>programs.oberon.apps</code> in your NixOS config, or to <code>~/.config/oberon/config.json</code>.</p>';
+  const all = apps();
+  const tiles = $('tiles');
+  if (!all.length) {
+    tiles.dataset.ids = '';
+    tiles.innerHTML =
+      '<p class="empty">No apps yet. Add some to <code>programs.oberon.apps</code> in your NixOS config, or add a website from the phone remote’s Apps tab.</p>';
   } else {
-    const ids = apps.map((a) => a.id).join(',');
-    if (tiles.dataset.ids !== ids) {
-      tiles.dataset.ids = ids;
-      tiles.innerHTML = apps
-        .map(
-          (a) => `<div class="tile" role="option" tabindex="-1" data-id="${esc(a.id)}"${a.color ? ` style="--accent:${esc(a.color)}"` : ''}>
-            ${iconSVG(a.icon, a.name)}<div class="name">${esc(a.name)}</div><span class="dot" hidden></span></div>`,
-        )
-        .join('');
-    }
-    for (const a of apps) {
-      const el = tiles.querySelector(`[data-id="${CSS.escape(a.id)}"]`);
-      el.querySelector('.dot').hidden = !a.running;
-      el.classList.toggle('opening', opening === a.id);
-    }
-    if (!focusId || !apps.some((a) => a.id === focusId)) focusId = apps[0].id;
+    syncRow(tiles, all, 'apps');
+  }
+  const running = all.filter((a) => a.running);
+  $('row-running').hidden = running.length === 0;
+  syncRow($('running'), running, 'running');
+
+  // Keep focus on something that still exists.
+  if (!focusKey || !document.querySelector(`[data-key="${CSS.escape(focusKey)}"]`)) {
+    const first = document.querySelector('#tiles .tile') || document.querySelector('.act');
+    focusKey = first ? first.dataset.key || keyOf(first) : null;
   }
   paintFocus();
 
-  // Pairing overlay.
   const p = state.pairing;
   $('pairing').hidden = !(p && p.code);
   if (p && p.code) {
     $('code').textContent = p.code;
+    $('pair-url').textContent = state.remoteURLs?.[0] || 'the Oberon remote';
     const left = Math.max(0, new Date(p.expires) - Date.now());
     $('code-left').style.width = `${(left / 120000) * 100}%`;
   }
 
-  // Screensaver.
   $('saver').hidden = !state.screensaver;
-
-  const hint = $('remote-hint');
-  hint.textContent = state.remoteURLs?.length ? `Remote: ${state.remoteURLs[0]}` : '';
+  $('remote-hint').textContent = state.remoteURLs?.length ? `Remote: ${state.remoteURLs[0]}` : '';
 
   if (!state.connected) setStatus('Waiting for Umbriel');
   else if (!state.keyboard) setStatus('Remote keys unavailable');
+  else setStatus('');
+}
+
+function keyOf(el) {
+  if (!el.dataset.key) el.dataset.key = 'act:' + el.dataset.act;
+  return el.dataset.key;
+}
+
+function navEls() {
+  return [...document.querySelectorAll('.nav')].filter((el) => el.offsetParent !== null);
 }
 
 function paintFocus() {
-  const apps = visibleApps();
-  for (const el of document.querySelectorAll('.tile')) {
-    const on = el.dataset.id === focusId;
+  for (const el of navEls()) {
+    const on = keyOf(el) === focusKey;
     el.classList.toggle('focused', on);
-    el.setAttribute('aria-selected', on);
-    if (on) el.scrollIntoView({ block: 'nearest', inline: 'center' });
+    if (on && el.classList.contains('tile')) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
-  const a = apps.find((x) => x.id === focusId);
-  $('focus-name').textContent = a ? a.name : '';
-  $('focus-detail').textContent = a
-    ? opening === a.id
-      ? 'Opening…'
-      : a.running
-        ? 'Running · press OK to show it'
-        : 'Not started · press OK to open it'
-    : '';
+  const el = document.querySelector(`[data-key="${CSS.escape(focusKey || '')}"]`);
+  const a = el?.dataset.id ? appById(el.dataset.id) : null;
+  if (a) {
+    $('focus-name').textContent = a.name;
+    $('focus-detail').textContent =
+      opening === a.id
+        ? 'Opening…'
+        : (a.showing ? 'On screen' : a.running ? 'Running' : 'Not started') +
+          ' · OK to open · ☰ for options' +
+          (a.shortcut ? ` · ${a.url}` : '');
+  } else if (el) {
+    $('focus-name').textContent = el.textContent;
+    $('focus-detail').textContent = 'OK to choose';
+  } else {
+    $('focus-name').textContent = '';
+    $('focus-detail').textContent = '';
+  }
 }
 
-// Spatial navigation: pick the nearest tile in the pressed direction.
+// Spatial navigation: the nearest element in the pressed direction.
 function move(dir) {
-  const tiles = [...document.querySelectorAll('.tile')];
-  const cur = tiles.find((t) => t.dataset.id === focusId);
-  if (!cur) return;
+  const els = navEls();
+  const cur = els.find((e) => keyOf(e) === focusKey);
+  if (!cur) {
+    if (els[0]) focusKey = keyOf(els[0]);
+    paintFocus();
+    return;
+  }
   const c = center(cur);
   let best = null;
   let bestScore = Infinity;
-  for (const t of tiles) {
-    if (t === cur) continue;
-    const p = center(t);
+  for (const el of els) {
+    if (el === cur) continue;
+    const p = center(el);
     const dx = p.x - c.x;
     const dy = p.y - c.y;
-    const ok = { left: dx < -1, right: dx > 1, up: dy < -1, down: dy > 1 }[dir];
+    const horizontal = dir === 'left' || dir === 'right';
+    const ok = { left: dx < -4, right: dx > 4, up: dy < -4, down: dy > 4 }[dir];
     if (!ok) continue;
-    const along = dir === 'left' || dir === 'right' ? Math.abs(dx) : Math.abs(dy);
-    const across = dir === 'left' || dir === 'right' ? Math.abs(dy) : Math.abs(dx);
-    const score = along + across * 3;
+    const along = horizontal ? Math.abs(dx) : Math.abs(dy);
+    const across = horizontal ? Math.abs(dy) : Math.abs(dx);
+    // Moving sideways stays in the row; moving up or down picks the nearest column.
+    const score = horizontal ? along + across * 6 : along * 2 + across;
     if (score < bestScore) {
       bestScore = score;
-      best = t;
+      best = el;
     }
   }
   if (best) {
-    focusId = best.dataset.id;
+    focusKey = keyOf(best);
     paintFocus();
   }
 }
@@ -152,36 +206,118 @@ function center(el) {
   return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
 }
 
+// ---------- Actions ----------
+
 async function open(id) {
   opening = id;
   render();
-  try {
-    await api(`/api/apps/${encodeURIComponent(id)}/open`, {});
-  } catch (err) {
-    setStatus(err.message);
-    setTimeout(() => setStatus(''), 6000);
-  } finally {
-    opening = null;
-    render();
+  await act('Couldn’t open', () => api(`/api/apps/${encodeURIComponent(id)}/open`, {}));
+  opening = null;
+  render();
+}
+
+function choose(el) {
+  if (!el) return;
+  if (el.dataset.id) return open(el.dataset.id);
+  switch (el.dataset.act) {
+    case 'pair':
+      return act('Couldn’t start pairing', () => api('/api/pair/start', {}));
+    case 'overview':
+      return act('Couldn’t open the overview', () => api('/api/overview', {}));
+    case 'screen-off':
+      return act('Couldn’t turn the screen off', () => api('/api/screen', { action: 'off' }));
   }
 }
 
+// ---------- Options menu ----------
+
+function openMenu(el) {
+  if (!el) return;
+  const a = el.dataset.id ? appById(el.dataset.id) : null;
+  if (!a) return;
+  const items = [{ label: a.showing ? 'Show it' : 'Open', run: () => open(a.id) }];
+  if (a.running) {
+    items.push({ label: 'Restart', run: () => act('Couldn’t restart', () => api(`/api/apps/${encodeURIComponent(a.id)}/restart`, {})) });
+    items.push({ label: 'Stop', run: () => act('Couldn’t stop', () => api(`/api/apps/${encodeURIComponent(a.id)}/stop`, {})) });
+  }
+  if (a.shortcut) {
+    items.push({
+      label: 'Remove this website',
+      danger: true,
+      run: () => act('Couldn’t remove', () => api(`/api/shortcuts/${encodeURIComponent(a.id)}`, undefined, 'DELETE')),
+    });
+  }
+  items.push({ label: 'Cancel', run: () => {} });
+  menu = { items, index: 0 };
+  $('menu-title').textContent = a.name;
+  $('menu').hidden = false;
+  paintMenu();
+}
+
+function paintMenu() {
+  $('menu-items').innerHTML = menu.items
+    .map((it, i) => `<button class="menu-item${i === menu.index ? ' focused' : ''}${it.danger ? ' danger' : ''}" data-i="${i}">${esc(it.label)}</button>`)
+    .join('');
+}
+
+function closeMenu() {
+  menu = null;
+  $('menu').hidden = true;
+}
+
+function runMenu(i) {
+  const it = menu.items[i];
+  closeMenu();
+  it.run();
+}
+
+// ---------- Input ----------
+
 document.addEventListener('keydown', (e) => {
   const dir = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' }[e.key];
+  if (menu) {
+    e.preventDefault();
+    if (dir === 'up') menu.index = (menu.index + menu.items.length - 1) % menu.items.length;
+    else if (dir === 'down') menu.index = (menu.index + 1) % menu.items.length;
+    else if (e.key === 'Enter' || e.key === ' ') return runMenu(menu.index);
+    else if (e.key === 'Escape' || e.key === 'ContextMenu' || e.key === 'Backspace') return closeMenu();
+    paintMenu();
+    return;
+  }
+  const focused = document.querySelector(`[data-key="${CSS.escape(focusKey || '')}"]`);
   if (dir) {
     e.preventDefault();
     move(dir);
   } else if (e.key === 'Enter' || e.key === ' ') {
     e.preventDefault();
-    if (focusId) open(focusId);
+    choose(focused);
+  } else if (e.key === 'ContextMenu') {
+    e.preventDefault();
+    openMenu(focused);
+  } else if (e.key === 'Escape') {
+    $('toast').hidden = true;
   }
 });
 
 document.addEventListener('click', (e) => {
-  const tile = e.target.closest('.tile');
-  if (tile) {
-    focusId = tile.dataset.id;
-    open(focusId);
+  const item = e.target.closest('.menu-item');
+  if (item) return runMenu(Number(item.dataset.i));
+  if (menu && e.target.closest('#menu') && !e.target.closest('.menu-card')) return closeMenu();
+  const el = e.target.closest('.nav');
+  if (el) {
+    focusKey = keyOf(el);
+    paintFocus();
+    choose(el);
+  }
+});
+
+document.addEventListener('contextmenu', (e) => {
+  const el = e.target.closest('.tile');
+  e.preventDefault();
+  if (el) {
+    focusKey = keyOf(el);
+    paintFocus();
+    openMenu(el);
   }
 });
 
@@ -192,6 +328,8 @@ document.addEventListener('mousemove', () => {
   clearTimeout(cursorTimer);
   cursorTimer = setTimeout(() => document.body.classList.remove('pointer'), 3000);
 });
+
+// ---------- Clock and screensaver ----------
 
 function tick() {
   const now = new Date();
@@ -209,11 +347,8 @@ function drift() {
   body.style.top = `${25 + Math.random() * 50}%`;
 }
 
-if (!token) {
-  setStatus('No token: open this page from the Oberon daemon');
-} else {
-  connect();
-}
+if (!token) setStatus('No token: open this page from the Oberon daemon');
+else connect();
 tick();
 drift();
 setInterval(tick, 1000);

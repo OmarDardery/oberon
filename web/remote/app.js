@@ -3,7 +3,7 @@
 // State comes in over Server-Sent Events (/api/events). Input goes out over a
 // WebSocket (/api/ws), so touchpad moves don't each pay for an HTTP request;
 // when the socket is down, keys and text fall back to plain POSTs.
-import { iconSVG, esc } from './icons.js';
+import { iconSVG, esc, ICON_NAMES } from './icons.js';
 
 const $ = (id) => document.getElementById(id);
 let token = localStorage.getItem('oberon-token') || '';
@@ -11,6 +11,16 @@ let state = null;
 let ws = null;
 let wsBackoff = 500;
 let events = null;
+
+// ---------- Settings (kept on this phone) ----------
+
+const settings = Object.assign(
+  { speed: 1.75, natural: true, haptics: true },
+  JSON.parse(localStorage.getItem('oberon-settings') || '{}'),
+);
+function saveSettings() {
+  localStorage.setItem('oberon-settings', JSON.stringify(settings));
+}
 
 // ---------- API ----------
 
@@ -38,7 +48,7 @@ function toast(text) {
 }
 
 function buzz() {
-  if (navigator.vibrate) navigator.vibrate(8);
+  if (settings.haptics && navigator.vibrate) navigator.vibrate(8);
 }
 
 // ---------- Pairing ----------
@@ -111,6 +121,8 @@ function start() {
   connectWS();
 }
 
+let offlineTimer;
+
 function connectEvents() {
   if (events) events.close();
   events = new EventSource('/api/events?token=' + encodeURIComponent(token));
@@ -120,6 +132,10 @@ function connectEvents() {
   });
   events.onerror = async () => {
     setConn();
+    clearTimeout(offlineTimer);
+    offlineTimer = setTimeout(() => {
+      if (!events || events.readyState !== 1) $('offline').hidden = false;
+    }, 3000);
     // A revoked token also shows up as an error; check it.
     try {
       await api('/api/state');
@@ -127,7 +143,11 @@ function connectEvents() {
       /* api() handles 401 */
     }
   };
-  events.onopen = setConn;
+  events.onopen = () => {
+    clearTimeout(offlineTimer);
+    $('offline').hidden = true;
+    setConn();
+  };
 }
 
 function connectWS() {
@@ -190,10 +210,11 @@ function render() {
       (a) => `<li class="app" data-id="${esc(a.id)}">
         <div class="ic">${iconSVG(a.icon, a.name)}</div>
         <div><div class="nm">${esc(a.name)}</div>
-          <div class="st ${a.showing ? 'showing' : ''}">${a.showing ? 'On screen' : a.running ? 'Running' : 'Stopped'}</div></div>
+          <div class="st ${a.showing ? 'showing' : ''}">${a.showing ? 'On screen' : a.running ? 'Running' : 'Stopped'}${a.shortcut ? ' · website' : ''}</div></div>
         <div class="acts">
           <button class="btn" data-act="open">Open</button>
           ${a.running ? '<button class="btn" data-act="restart" aria-label="Restart">↻</button><button class="btn" data-act="stop" aria-label="Stop">■</button>' : ''}
+          ${a.shortcut ? '<button class="btn danger" data-act="remove" aria-label="Remove website">✕</button>' : ''}
         </div></li>`,
     )
     .join('');
@@ -211,6 +232,13 @@ $('apps').addEventListener('click', async (e) => {
     return;
   }
   try {
+    if (act === 'remove') {
+      const a = state.apps.find((x) => x.id === id);
+      if (!confirm(`Remove ${a ? a.name : 'this website'} from the TV?`)) return;
+      await api(`/api/shortcuts/${encodeURIComponent(id)}`, undefined, 'DELETE');
+      toast('Removed.');
+      return;
+    }
     await api(`/api/apps/${encodeURIComponent(id)}/${act}`, {});
   } catch (err) {
     toast(err.message);
@@ -299,7 +327,7 @@ let pending = { dx: 0, dy: 0, sx: 0, sy: 0 };
 let frame = 0;
 
 function speed() {
-  return parseFloat($('speed').value) || 1.75;
+  return settings.speed;
 }
 
 function flush() {
@@ -352,9 +380,10 @@ pad.addEventListener('pointermove', (e) => {
     pending.dy += dy * speed() * accel;
     queue();
   } else if (gesture === 'scroll' && touches.size >= 2) {
-    // Average the fingers; natural scrolling (content follows the fingers).
-    pending.sx -= dx / touches.size;
-    pending.sy -= dy / touches.size;
+    // Average the fingers. Natural scrolling: content follows the fingers.
+    const sign = settings.natural ? -1 : 1;
+    pending.sx += (sign * dx) / touches.size;
+    pending.sy += (sign * dy) / touches.size;
     queue();
   }
 });
@@ -466,6 +495,86 @@ $('kb-send').onclick = () => {
   input.value = '';
   input.focus();
 };
+
+// ---------- Add a website ----------
+
+let siteIcon = 'globe';
+$('site-icons').innerHTML = ICON_NAMES.map(
+  (n) => `<button type="button" role="radio" data-icon="${n}" aria-label="${n}" class="${n === siteIcon ? 'on' : ''}">${iconSVG(n)}</button>`,
+).join('');
+$('site-icons').onclick = (e) => {
+  const b = e.target.closest('[data-icon]');
+  if (!b) return;
+  siteIcon = b.dataset.icon;
+  for (const x of $('site-icons').children) x.classList.toggle('on', x === b);
+};
+$('add-site').onsubmit = async (e) => {
+  e.preventDefault();
+  buzz();
+  try {
+    await api('/api/shortcuts', { url: $('site-url').value, name: $('site-name').value, icon: siteIcon });
+    $('site-url').value = '';
+    $('site-name').value = '';
+    toast('Added. It’s on the TV’s home screen now.');
+  } catch (err) {
+    toast(err.message);
+  }
+};
+
+// ---------- Settings sheet ----------
+
+$('speed').value = settings.speed;
+$('natural').checked = settings.natural;
+$('haptics').checked = settings.haptics;
+$('speed').oninput = () => {
+  settings.speed = parseFloat($('speed').value) || 1.75;
+  saveSettings();
+};
+$('natural').onchange = () => {
+  settings.natural = $('natural').checked;
+  saveSettings();
+};
+$('haptics').onchange = () => {
+  settings.haptics = $('haptics').checked;
+  saveSettings();
+};
+$('settings-open').onclick = () => {
+  $('about').textContent = `Connected to ${location.host}${window.isSecureContext ? ' over HTTPS' : ''}.`;
+  $('settings').hidden = false;
+};
+$('settings-close').onclick = () => ($('settings').hidden = true);
+
+// ---------- Install as an app ----------
+//
+// Browsers only install web apps from HTTPS pages. Over plain HTTP the
+// remote still works; "Add to Home screen" then makes a browser shortcut.
+
+let installPrompt = null;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installPrompt = e;
+  $('install').hidden = false;
+});
+window.addEventListener('appinstalled', () => {
+  $('install').hidden = true;
+  $('install-hint').textContent = 'Installed.';
+});
+$('install').onclick = async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  await installPrompt.userChoice;
+  installPrompt = null;
+  $('install').hidden = true;
+};
+if (!window.isSecureContext) {
+  $('install-hint').textContent =
+    'To install the remote as an app, open it over HTTPS (programs.oberon.https). Over plain HTTP, your browser’s “Add to Home screen” makes a shortcut.';
+} else if (/iPhone|iPad/.test(navigator.userAgent)) {
+  $('install-hint').textContent = 'On iPhone: tap Share, then “Add to Home Screen”.';
+}
+if ('serviceWorker' in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+}
 
 // ---------- Boot ----------
 

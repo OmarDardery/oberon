@@ -433,7 +433,7 @@ func (d *Daemon) Overview(ctx context.Context) error {
 
 // RemoteKeys are the keys the remote's buttons send.
 var RemoteKeys = []string{"up", "down", "left", "right", "select", "back", "home", "playpause",
-	"backspace", "enter", "tab", "escape", "space", "volup", "voldown", "mute", "next", "previous"}
+	"backspace", "enter", "tab", "escape", "space", "volup", "voldown", "mute", "next", "previous", "menu"}
 
 // Key handles one remote key.
 func (d *Daemon) Key(ctx context.Context, key string) error {

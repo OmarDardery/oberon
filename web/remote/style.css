@@ -138,3 +138,21 @@ h1 { font-family: var(--serif); font-weight: 500; font-size: 30px; margin: 0; }
   background: var(--panel-2); border: 1px solid var(--line); border-radius: 12px;
   padding: 10px 14px; max-width: 90vw; font-size: 14px;
 }
+
+.offline { background: rgba(255, 107, 107, .12); color: var(--red); text-align: center; padding: 8px; font-size: 14px; }
+.small { font-size: 13px; }
+.add-site { display: grid; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 14px; }
+.add-site h3 { margin: 0; font-family: var(--serif); font-weight: 500; font-size: 20px; }
+.add-site p { margin: 0; }
+.add-site input[type=url], .add-site input[type=text] {
+  font: 16px var(--sans); color: var(--cream); background: var(--navy); border: 1px solid var(--line);
+  border-radius: 12px; padding: 12px; user-select: text; -webkit-user-select: text;
+}
+.icon-pick { display: flex; flex-wrap: wrap; gap: 6px; }
+.icon-pick button { width: 42px; height: 42px; display: grid; place-items: center; border-radius: 10px; background: var(--navy); border: 1px solid var(--line); }
+.icon-pick button svg { width: 22px; height: 22px; }
+.icon-pick button.on { border-color: var(--cream); background: var(--panel-2); }
+.row-set { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 6px 0; }
+.row-set input[type=range] { flex: 1; max-width: 55%; accent-color: var(--blue); }
+.row-set input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--blue); }
+#settings-close { margin-left: auto; }

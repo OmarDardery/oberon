@@ -42,3 +42,4 @@ export function iconSVG(name, label) {
 }
 
 export { esc };
+export const ICON_NAMES = Object.keys(P);

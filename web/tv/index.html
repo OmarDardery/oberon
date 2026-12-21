@@ -11,16 +11,27 @@
 <main id="home">
   <header class="top">
     <h1 id="title">Oberon</h1>
+    <nav class="actions" aria-label="Quick actions">
+      <button class="act nav" data-act="pair" data-row="top">Pair a phone</button>
+      <button class="act nav" data-act="overview" data-row="top">All windows</button>
+      <button class="act nav" data-act="screen-off" data-row="top">Screen off</button>
+    </nav>
     <div class="top-right">
       <span id="status" class="pill" hidden></span>
       <time id="clock" class="clock">--:--</time>
     </div>
   </header>
 
-  <section class="row" aria-label="Apps">
-    <h2>Apps</h2>
-    <div id="tiles" class="tiles" role="listbox"></div>
-  </section>
+  <div class="rows">
+    <section id="row-running" class="row" aria-label="Running" hidden>
+      <h2>Running</h2>
+      <div id="running" class="tiles small"></div>
+    </section>
+    <section class="row" aria-label="Apps">
+      <h2>Apps</h2>
+      <div id="tiles" class="tiles"></div>
+    </section>
+  </div>
 
   <section class="focus-info" aria-live="polite">
     <div id="focus-name" class="focus-name"></div>
@@ -28,20 +39,31 @@
   </section>
 
   <footer class="bottom">
-    <span><kbd>◀</kbd><kbd>▶</kbd> move</span>
+    <span><kbd>◀</kbd><kbd>▶</kbd><kbd>▲</kbd><kbd>▼</kbd> move</span>
     <span><kbd>OK</kbd> open</span>
+    <span><kbd>☰</kbd> options</span>
     <span id="remote-hint"></span>
   </footer>
 </main>
+
+<div id="menu" class="overlay" hidden>
+  <div class="card menu-card" role="menu">
+    <p id="menu-title" class="eyebrow"></p>
+    <div id="menu-items" class="menu-items"></div>
+    <p class="muted small">Back closes this menu.</p>
+  </div>
+</div>
 
 <div id="pairing" class="overlay" hidden>
   <div class="card">
     <p class="eyebrow">Pair a phone</p>
     <div id="code" class="code"></div>
-    <p class="muted">Type this code into the Oberon remote on your phone.</p>
+    <p class="muted">Open <span id="pair-url" class="mono"></span> on your phone and type this code.</p>
     <div class="bar"><div id="code-left"></div></div>
   </div>
 </div>
+
+<div id="toast" class="toast" role="status" hidden></div>
 
 <div id="saver" class="saver" hidden>
   <div id="saver-body" class="saver-body">

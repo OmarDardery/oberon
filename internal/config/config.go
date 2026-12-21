@@ -351,7 +351,7 @@ var KeyNames = map[string]bool{
 	"enter": true, "escape": true, "backspace": true, "tab": true, "space": true,
 	"delete": true, "home": true, "end": true, "pageup": true, "pagedown": true,
 	"f5": true, "f11": true,
-	"playpause": true, "next": true, "previous": true,
+	"playpause": true, "next": true, "previous": true, "menu": true,
 }
 
 // ParseCombo parses "alt+left", "escape" or "ctrl+v".

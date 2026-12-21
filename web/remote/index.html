@@ -39,8 +39,10 @@
     <div class="bar-actions">
       <span id="conn" class="conn" title="Connection"></span>
       <button id="power" class="icon-btn" aria-label="Screen on or off">⏻</button>
+      <button id="settings-open" class="icon-btn" aria-label="Settings">⚙</button>
     </div>
   </header>
+  <div id="offline" class="offline" hidden>Can’t reach the TV. Retrying…</div>
 
   <!-- Remote tab -->
   <div id="tab-remote" class="tab">
@@ -54,7 +56,7 @@
     <div class="grid3">
       <button class="btn" data-key="back" data-hold="home">↩ Back</button>
       <button class="btn" data-key="home">⌂ Home</button>
-      <button class="btn" id="overview">▦ Apps view</button>
+      <button class="btn" data-key="menu">☰ Options</button>
       <button class="btn" data-key="voldown" aria-label="Volume down">🔉 −</button>
       <button class="btn" data-key="mute" aria-label="Mute">🔇</button>
       <button class="btn" data-key="volup" aria-label="Volume up">🔊 +</button>
@@ -62,6 +64,7 @@
       <button class="btn" data-key="playpause" aria-label="Play or pause">⏯</button>
       <button class="btn" data-key="next" aria-label="Next">⏭</button>
     </div>
+    <button class="btn wide" id="overview">▦ All windows</button>
     <p class="hint">Hold Back for a second to go home.</p>
   </div>
 
@@ -74,13 +77,34 @@
       <button class="btn" id="lclick">Left click</button>
       <button class="btn" id="rclick">Right click</button>
     </div>
-    <label class="speed">Speed <input id="speed" type="range" min="0.5" max="4" step="0.25" value="1.75"></label>
   </div>
 
   <!-- Apps tab -->
   <div id="tab-apps" class="tab" hidden>
     <ul id="apps" class="apps"></ul>
+    <form id="add-site" class="add-site">
+      <h3>Add a website</h3>
+      <p class="muted small">It gets its own tile and opens fullscreen on the TV, like an app.</p>
+      <input id="site-url" type="url" inputmode="url" placeholder="youtube.com/tv" aria-label="Web address" required>
+      <input id="site-name" type="text" placeholder="Name (optional)" aria-label="Name" maxlength="40">
+      <div id="site-icons" class="icon-pick" role="radiogroup" aria-label="Icon"></div>
+      <button class="btn wide primary" type="submit">Add to the TV</button>
+    </form>
+  </div>
+
+  <!-- Settings sheet -->
+  <div id="settings" class="sheet" hidden>
+    <div class="sheet-head">
+      <span>Settings</span>
+      <button class="icon-btn" id="settings-close" aria-label="Close settings">✕</button>
+    </div>
+    <label class="row-set">Touchpad speed <input id="speed" type="range" min="0.5" max="4" step="0.25" value="1.75"></label>
+    <label class="row-set"><span>Natural scrolling<br><span class="muted small">Content follows your fingers</span></span><input id="natural" type="checkbox" checked></label>
+    <label class="row-set"><span>Vibrate on press</span><input id="haptics" type="checkbox" checked></label>
+    <button id="install" class="btn wide" hidden>Install the remote as an app</button>
+    <p id="install-hint" class="muted small"></p>
     <button id="unpair" class="btn wide danger">Unpair this phone</button>
+    <p id="about" class="muted small"></p>
   </div>
 
   <!-- Keyboard sheet -->

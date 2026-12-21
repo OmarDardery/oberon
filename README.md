@@ -1,53 +1,48 @@
 # Oberon
 
-A TV-style home screen and phone remote for [Umbriel](https://github.com/noctalia-dev/umbriel), the Wayland compositor from the [Noctalia](https://github.com/noctalia-dev) developers.
+Oberon turns any Linux machine into a TV: a home screen of big tiles that you control from your phone. Import its flake and set `programs.oberon.enable = true;` it brings a pinned, tested release of the Umbriel compositor with it. Apps and websites open fullscreen from the tiles, and a web remote on your phone gives you a d-pad, touchpad and keyboard.
 
 ![The Oberon home screen](docs/img/home.png)
 
-## Thanks to the Umbriel and Noctalia developers
+## Features
 
-Oberon exists because Umbriel is unusually pleasant to build on. Its IPC gives full JSON snapshots of windows, workspaces and outputs, with typed actions and clear errors. Optional config includes let another program add workspaces and window rules without touching your config. It ships `umbriel config validate`, which Oberon's CI uses to check every config it generates. Its virtual keyboard and pointer follow the same security rules as everything else, and its NixOS and Home Manager modules made the Nix side here a matter of following their lead.
-
-Oberon changes nothing inside the compositor. Everything here was possible with what Umbriel already offers, which says a lot about how carefully it was designed. Thank you to everyone working on Umbriel and Noctalia.
-
-Oberon is named after Umbriel's neighbour among the moons of Uranus.
-
-## What it does
-
-- **Home screen:** big tiles for the apps you list in your Nix config, a clock, and a screensaver with a slowly drifting clock and orbiting moons. In the style of Plasma Bigscreen.
-- **Apps open fullscreen and keep running.** Each app lives on its own Umbriel workspace, so switching back is instant. Web apps run in their own kiosk browser profile.
+- **Home screen:** rows of big tiles for your apps and websites, a "Running" row, quick buttons (pair a phone, all windows, screen off), an options menu on every tile, and a screensaver with a drifting clock and orbiting moons. In the spirit of Plasma Bigscreen.
+- **Apps and websites open fullscreen and keep running.** Each one lives on its own workspace, so switching back is instant. Websites run in their own kiosk browser profile, like installed apps.
 - **Phone remote**, like a TV maker's remote app but for any application:
-  - d-pad, OK, Back (hold for Home), Home, volume, media keys, Umbriel's workspace overview, screen on and off;
-  - **touchpad**: drag to move the pointer, tap to click, two-finger tap to right click, two-finger drag to scroll, hold then drag to select;
-  - **keyboard**: opens your phone's keyboard and types into the app on the TV as you go, in any language;
-  - app list with open, restart and stop.
-- **Pairing** with a 6-digit code shown on the TV. Paired phones get their own token.
-- **Idle hooks** for Noctalia's idle service: screensaver, screen off, and "holds" that keep the screen on (for example while a 3D print runs).
+  - d-pad, OK, Back (hold for Home), Options, Home, volume, media keys, all windows, screen on and off;
+  - **touchpad:** drag to move, tap to click, two-finger tap to right click, two-finger drag to scroll, hold then drag to select;
+  - **keyboard:** opens your phone's keyboard and types into the app on the TV as you go, in any language;
+  - **apps:** open, restart and stop apps, and **add any website as a tile**;
+  - **settings:** touchpad speed, natural scrolling, vibration, unpair.
+- **Installable remote:** over HTTPS, Android and iPhone install the remote as an app. Plain HTTP works too.
+- **Pairing** with a 6-digit code shown on the TV.
+- **Idle:** screensaver after 5 minutes, screen off after 30 (configurable). Other programs can hold the screen on, for example while a 3D print runs.
+- **A login session called "Oberon"**, next to your usual desktop, like Plasma Bigscreen's.
 
-<img src="docs/img/remote.png" alt="The Oberon phone remote" width="300">
+<img src="docs/img/remote.png" alt="The Oberon phone remote" width="280"> <img src="docs/img/remote-apps.png" alt="Apps and the website form on the remote" width="280">
 
-## Install with Nix
-
-Add the flake:
+## Install on NixOS
 
 ```nix
+# flake.nix
 {
   inputs.oberon.url = "github:OmarDardery/oberon";
 
   outputs = { nixpkgs, oberon, ... }: {
     nixosConfigurations.tv = nixpkgs.lib.nixosSystem {
+      system = "x86_64-linux";
       modules = [
+        ./configuration.nix
         oberon.nixosModules.default
         {
           programs.oberon = {
             enable = true;
-            user = "tv";                 # whose Umbriel session runs it
-            output = "eDP-1";            # the TV screen
-            listenAddress = "0.0.0.0";   # reach the remote on the LAN
+            listenAddress = "0.0.0.0"; # reach the remote from your phone
             openFirewall = true;
             apps = {
-              mainsail = { name = "Printer"; icon = "printer"; order = 1; url = "http://127.0.0.1/"; };
-              system   = { name = "System";  icon = "cpu";     order = 2; command = [ "foot" "--app-id" "oberon.system" "btop" ]; };
+              jellyfin = { name = "Jellyfin"; icon = "film";  url = "http://127.0.0.1:8096/"; };
+              youtube  = { name = "YouTube";  icon = "play";  url = "https://www.youtube.com/tv"; };
+              system   = { name = "System";   icon = "cpu";   command = [ "foot" "--app-id" "oberon.system" "btop" ]; };
             };
           };
         }
@@ -57,77 +52,98 @@ Add the flake:
 }
 ```
 
-There is also `oberon.homeModules.default` with the same options for Home Manager. Without Nix, `go build ./cmd/oberon` and write `~/.config/oberon/config.json` by hand (see `internal/config/config.go` for every key).
+That's all. After a rebuild and reboot the machine logs a `tv` user straight into the Oberon session. Then open `http://<machine>:8095` on your phone and tap **Show code on TV**.
 
-Then include Oberon's generated workspaces and window rules once in `~/.config/umbriel/config.toml`. Oberon writes `oberon.toml` next to it, and Umbriel reloads when it appears:
+What `enable = true` sets up:
 
-```toml
-[include.optional]
-files = ["oberon.toml"]
+- Umbriel 1.1.0, the compositor release Oberon is tested with, built exactly as its developers release it;
+- the "Oberon" login session, with its own Umbriel config, so a normal Umbriel desktop on the same machine is left alone;
+- a `tv` user and automatic login into the Oberon session (`createUser`, `autoLogin`, `user` to change that);
+- the Oberon daemon as a user service in that session, Chromium for websites, PipeWire for the volume buttons, and fonts.
+
+Don't also import Umbriel's own NixOS module; Oberon's includes it. If you already import it, use `oberon.nixosModules.oberon`, which leaves Umbriel to you.
+
+### Options
+
+| Option | Default | What it does |
+|---|---|---|
+| `apps.<id>` | `{}` | Tiles: `name`, `icon`, `color`, `order`, and either `url` (a website) or `command` (a program) |
+| `listenAddress`, `port` | `127.0.0.1`, `8095` | Where the remote is served |
+| `openFirewall` | `false` | Open the remote's port |
+| `idle.screensaverAfter`, `idle.screenOffAfter` | `300`, `1800` | Seconds of no input; `0` turns one off |
+| `screensaver.app` | built-in clock | An app to show as the screensaver instead |
+| `output` | focused screen | The screen to use, for example `"HDMI-A-1"` |
+| `browser`, `browserPackage` | Chromium | `"firefox"` works too |
+| `umbrielConfig` | `""` | Extra Umbriel settings for the session, such as a keyboard layout |
+| `https.*` | off | HTTPS for the remote; see below |
+| `user`, `createUser`, `autoLogin` | `tv`, `true`, `true` | The TV user and automatic login |
+
+Icons: printer, cube, cpu, server, globe, terminal, code, play, film, music, tv, chart, shield, camera, gamepad, home, settings, clock, calendar, cloud, folder, mail, book, wifi, moon. Anything else shows its first letter.
+
+### Installing the remote as an app (HTTPS)
+
+Phones only install web apps from HTTPS pages. The simplest way on a home network is a real domain whose DNS record points at the TV's LAN address, with a Let's Encrypt certificate fetched through your DNS provider, so nothing has to be opened to the internet:
+
+```nix
+programs.oberon.https = {
+  enable = true;
+  domain = "tv.example.com";                       # an A record for this → the TV's LAN IP
+  credentialsFile = "/run/secrets/cloudflare-dns";  # CF_DNS_API_TOKEN=...
+};
+security.acme.acceptTerms = true;                  # your agreement to Let's Encrypt's terms
+security.acme.defaults.email = "you@example.com";
 ```
 
-With Home Manager's `programs.umbriel.settings`, set `programs.oberon.umbrielInclude = true` instead.
-
-To have Noctalia's idle service drive the screensaver and screen power, add to Noctalia's config:
-
-```toml
-[idle.behavior.screensaver]
-timeout = 300
-action = "command"
-command = "oberon screensaver on"
-resume_command = "oberon screensaver off"
-
-[idle.behavior.screen-off]
-timeout = 1800
-action = "command"
-command = "oberon screen off"
-resume_command = "oberon screen wake"
-```
-
-## Using the remote
-
-Open `http://<tv>:8095` on your phone, tap **Show code on TV**, then type the code. Add it to your home screen for an app icon.
-
-On plain HTTP, anyone on the same network can read the token in transit. For anything beyond a home LAN, keep `listenAddress = "127.0.0.1"`, put a reverse proxy with HTTPS in front, and set `publicURL` so the TV shows the right address.
+This runs nginx in front of Oberon. It works on every phone with no setup on the phone. The cost is that you need a domain on a DNS provider that lego supports (Cloudflare and many others), and some routers block DNS answers that point to private addresses. The other option, your own certificate authority, needs no domain but means installing a certificate on every phone.
 
 ## Command line
-
-The daemon runs as a systemd user service. The same binary controls it:
 
 ```
 oberon status                 what is on screen, which apps run
 oberon open APP | home        show an app, or the home screen
-oberon key KEY                up, down, left, right, select, back, home, playpause, volup, ...
+oberon key KEY                up, down, left, right, select, back, home, menu, playpause, volup, ...
 oberon combo ctrl+v           press a key combo
 oberon text "hello"           type into the focused app
 oberon screen wake|off        screen power (off only dims while a hold is active)
 oberon hold printing 600      keep the screen on for 10 minutes
-oberon screensaver on|off     for the idle service
+oberon screensaver on|off     for an external idle service
 oberon pair                   show a pairing code and print it
 oberon devices / unpair --all paired phones
-oberon check --config FILE    validate a config and print the Umbriel fragment
+oberon check --config FILE    validate a config
 ```
 
-Other programs can hold the screen on through the local socket, for example from a print-start hook.
+## Built on Umbriel
+
+Oberon is built on [Umbriel](https://github.com/noctalia-dev/umbriel), the Wayland compositor from the [Noctalia](https://github.com/noctalia-dev) developers, and it exists because Umbriel is unusually pleasant to build on. Its IPC gives full JSON snapshots of windows, workspaces and outputs, with typed actions and clear errors. Optional config includes let Oberon add workspaces and window rules without touching anyone's config. It ships `umbriel config validate`, which Oberon's CI runs on every config it generates. Its virtual keyboard and pointer follow the same security rules as everything else, and its NixOS module made bundling it straightforward.
+
+Oberon changes nothing inside the compositor. Everything here was possible with what Umbriel already offers, which says a lot about how carefully it was designed. Thank you to everyone working on Umbriel and Noctalia.
+
+The name comes from Umbriel's neighbour among the moons of Uranus.
 
 ## How it works
 
-- **Umbriel IPC.** Oberon subscribes to `windows`, `workspaces`, `outputs` and `theme`, and uses `workspace-switch`, `window-focus`, `window-toggle-fullscreen`, `window-move-to-workspace-silent`, `overview-toggle` and `dpms-on`/`dpms-off`.
-- **Placement.** The generated fragment declares a named workspace per app and a window rule that opens the app there fullscreen without stealing focus. Chromium (`--kiosk --class`) and Firefox (`--kiosk --name`) both set the Wayland app_id those rules match; this was checked with real browsers. A window with another app_id is matched by process ID and moved.
-- **Remote input.** The daemon is a small Wayland client (no libwayland, just the wire protocol) with a `zwp_virtual_keyboard_v1` and a `zwlr_virtual_pointer_v1`, which Umbriel provides through wlroots. Its keymap is built on the fly with one key per character, so any language types without a layout.
+- **The session.** `oberon-session` starts Umbriel with Oberon's config (`/etc/oberon/umbriel.toml`), which holds a workspace and a fullscreen window rule for every app. The Oberon daemon starts with the session and launches the home screen, a web page in a kiosk browser.
+- **Umbriel IPC.** Oberon follows Umbriel's `windows`, `workspaces` and `outputs` events and uses its workspace, focus, fullscreen, overview and screen power actions.
+- **Placement.** Chromium (`--kiosk --class`) and Firefox (`--kiosk --name`) both set the window name the rules match; this was checked with real browsers. A window that doesn't is matched by process ID and moved.
+- **Remote input.** The daemon is a small Wayland client with a virtual keyboard and a virtual pointer, which Umbriel provides. Its keymap is built on the fly with one key per character, so any language types without a layout. Idle timers use the same connection (`ext_idle_notifier_v1`), and remote presses count as activity.
 - **The phone** gets state over Server-Sent Events and sends input over a WebSocket. The home screen and remote are plain HTML, CSS and JS embedded in the Go binary. No JS build step and no Go dependencies.
-- **Security.** The API listens on 127.0.0.1 unless you choose otherwise. Every call needs a paired token; tokens are stored hashed. Five wrong codes lock pairing for 10 minutes. Holds and idle hooks only work on the local socket. Virtual input cannot approve Umbriel's permission prompts, by Umbriel's own design.
+- **Security.** The API listens on 127.0.0.1 unless you choose otherwise. Every call needs a paired token, and tokens are stored hashed. Five wrong codes lock pairing for 10 minutes. Holds and idle hooks only work on the local socket. Virtual input cannot approve Umbriel's permission prompts, by Umbriel's own design.
 
 ## What is tested
 
-- `go test ./...` covers config, the Umbriel client against a fake socket, the Wayland wire protocol against a fake compositor, pairing and lockout, the HTTP and WebSocket API, and window placement.
-- The flake check `virtual-input` runs a headless wlroots compositor (sway) with `wev`, then types "Hi é", presses Ctrl+V and Enter, moves, clicks and scrolls, and checks what `wev` received.
-- The flake check `module-config` builds a NixOS config with the module, runs `oberon check` on its config, and validates the generated fragment with `umbriel config validate`.
-- Not tested yet: a full run inside a real Umbriel session. Umbriel's renderer needs a GPU device, which CI doesn't have.
+- `go test ./...`: config, the Umbriel client against a fake socket, the Wayland wire protocol against a fake compositor, pairing and lockout, the HTTP and WebSocket API, website shortcuts and window placement.
+- `nix flake check`:
+  - `virtual-input`: a headless wlroots compositor (sway) with `wev` receives "Hi é", Ctrl+V, Enter, pointer motion, a click and a scroll from Oberon, and its idle notifications fire and end on a key press;
+  - `module-config`: the module's config passes `oberon check`, and the session's Umbriel config passes the pinned Umbriel's `umbriel config validate`;
+  - `https-config`: the HTTPS option sets up nginx and the certificate;
+  - `example-host`: a whole NixOS system with Oberon builds.
+- Not tested yet: a full run inside a real Umbriel session on a screen, because Umbriel needs a GPU and CI has none.
 
-## Status
+## Roadmap
 
-Young, and not yet run on real hardware. Bug reports welcome.
+- Packages for other distributions (Arch, Fedora, a Flatpak-style bundle), so Oberon isn't NixOS-only.
+- A Home Manager-only setup is partly there (`homeModules.default`), without the login session.
+- QR code pairing, and showing a website's own icon on its tile.
 
 ## License
 
