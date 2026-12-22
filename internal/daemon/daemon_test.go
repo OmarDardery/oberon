@@ -77,6 +77,8 @@ func show(d *Daemon, ws string) {
 func TestScreensaverSavesAndRestoresView(t *testing.T) {
 	d, umb := newTest(t, "")
 	event(d, "windows", `[{"id":"w1","app_id":"oberon.tv","pid":0,"workspace":"1","fullscreen":true}]`)
+	// The new window is put in its place in the background.
+	eventually(t, func() bool { return umb.has("window-move-to-workspace-silent") })
 	show(d, "app-tv")
 	if d.View() != "tv" {
 		t.Fatalf("view %q", d.View())

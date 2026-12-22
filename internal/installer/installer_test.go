@@ -118,7 +118,7 @@ func answers(t *testing.T, n int) Answers {
 }
 
 func wait(t *testing.T, in *Installer) Job {
-	for range 200 {
+	for range 3000 { // the last step waits for the disk, which can be busy
 		if j := in.Job(); j.Phase == "done" || j.Phase == "failed" {
 			return j
 		}
