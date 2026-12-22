@@ -76,6 +76,7 @@ let
           description = ''
             Key combo the remote's Back button sends in this app.
             Default: alt+left (a page back) for web apps, escape for native apps.
+            "@home" goes to the home screen instead, for programs with nothing to go back to.
           '';
         };
         env = mkOption {
@@ -202,14 +203,17 @@ in
     idle.screenOffAfter = mkOption {
       type = types.ints.unsigned;
       default = 1800;
-      description = "Seconds of no input before the screen turns off (it dims instead during a hold). 0 turns it off.";
+      description = ''
+        Seconds of no input before the screen turns off. During a hold it stays on, and
+        turns off when the hold ends. 0 turns the timer off.
+      '';
     };
 
     screen.dimCommand = mkOption {
       type = types.nullOr (types.listOf types.str);
       default = null;
       example = [ "brightnessctl" "set" "30%" ];
-      description = "Runs instead of screen off while a hold is active. Default: none, the screen stays as it is.";
+      description = "Runs when the screen-off timer fires while a hold is active. Default: none, the screen stays as it is.";
     };
 
     screen.undimCommand = mkOption {

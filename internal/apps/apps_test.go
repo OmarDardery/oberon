@@ -1,9 +1,12 @@
 package apps
 
 import (
+	"bytes"
 	"io"
 	"log/slog"
 	"os"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -55,5 +58,50 @@ func TestStartOwnerStop(t *testing.T) {
 	m.Stop("sleeper")
 	if m.Running("sleeper") || time.Since(start) > 4*time.Second {
 		t.Fatal("stop failed or waited for SIGKILL")
+	}
+}
+
+type syncBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuf) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+func (s *syncBuf) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+// What an app prints reaches the log with its name, also from a child that
+// outlives the app's first process, and never blocks the app (review 2, M12).
+func TestAppOutputIsLogged(t *testing.T) {
+	m := New(&config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
+	out := &syncBuf{}
+	m.Output = out
+	script := "echo out; echo err >&2; (sleep 0.2; echo late) & exit 3"
+	if err := m.Start("x", []string{"sh", "-c", script}, nil); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	<-m.Exited("x")
+	if time.Since(start) > 150*time.Millisecond {
+		t.Error("waited for the child's output before noticing the exit")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for !strings.Contains(out.String(), "[x] late\n") {
+		if time.Now().After(deadline) {
+			t.Fatalf("log: %q", out.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	for _, want := range []string{"[x] out\n", "[x] err\n"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q in %q", want, out.String())
+		}
 	}
 }

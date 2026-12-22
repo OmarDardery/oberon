@@ -16,7 +16,7 @@ Oberon turns any Linux machine into a TV: a home screen of big tiles that you co
   - **settings:** touchpad speed, natural scrolling, vibration, unpair.
 - **Installable remote:** over HTTPS, Android and iPhone install the remote as an app. Plain HTTP works too.
 - **Pairing** with a 6-digit code shown on the TV.
-- **Idle:** screensaver after 5 minutes, screen off after 30 (configurable). Other programs can hold the screen on, for example while a 3D print runs.
+- **Idle:** screensaver after 5 minutes, screen off after 30 (configurable). Anything you do on the phone counts as activity, and on a dark screen the first key only wakes it. Other programs can hold the screen on, for example while a 3D print runs; it goes off when they are done.
 - **A login session called "Oberon"**, next to your usual desktop, like Plasma Bigscreen's.
 
 <img src="docs/img/remote.png" alt="The Oberon phone remote" width="280"> <img src="docs/img/remote-apps.png" alt="Apps and the website form on the remote" width="280">
@@ -78,8 +78,8 @@ Don't also import Umbriel's own NixOS module; Oberon's includes it. If you alrea
 | `https.*` | off | HTTPS for the remote; see below |
 | `allowedHosts` | `[]` | Extra host names the remote may be opened by, such as `"tv.home.arpa"`; see Security |
 | `remote.compositorKeys` | `false` | Let paired phones send Super and Ctrl+Alt combos; see Security |
-| `apps.<id>.backKey` | `alt+left` for websites, `escape` for programs | What the remote's Back button sends |
-| `screen.dimCommand` | none | Runs instead of screen off during a hold, for example `[ "brightnessctl" "set" "30%" ]` |
+| `apps.<id>.backKey` | `alt+left` for websites, `escape` for programs | What the remote's Back button sends; `"@home"` goes to the home screen instead |
+| `screen.dimCommand` | none | Runs when the screen-off timer fires during a hold, for example `[ "brightnessctl" "set" "30%" ]` |
 | `user`, `createUser`, `autoLogin` | `tv`, `true`, `true` | The TV user and automatic login |
 
 Icons: printer, cube, cpu, server, globe, terminal, code, play, film, music, tv, chart, shield, camera, gamepad, home, settings, clock, calendar, cloud, folder, mail, book, wifi, moon. Anything else shows its first letter.
@@ -108,7 +108,8 @@ oberon open APP | home        show an app, or the home screen
 oberon key KEY                up, down, left, right, select, back, home, menu, playpause, volup, ...
 oberon combo ctrl+v           press a key combo
 oberon text "hello"           type into the focused app
-oberon screen wake|off        screen power (off only dims while a hold is active)
+oberon screen wake|off        screen power
+oberon screen idle            for an external idle service: off, but not during a hold
 oberon hold printing 600      keep the screen on for 10 minutes
 oberon screensaver on|off     for an external idle service
 oberon pair                   show a pairing code and print it
@@ -127,18 +128,18 @@ The name comes from Umbriel's neighbour among the moons of Uranus.
 
 ## How it works
 
-- **The session.** `oberon-session` starts Umbriel with Oberon's config (`/etc/oberon/umbriel.toml`), which holds a workspace and a fullscreen window rule for every app. The Oberon daemon starts with the session and launches the home screen, a web page in a kiosk browser.
+- **The session.** `oberon-session` starts Umbriel with Oberon's config (`/etc/oberon/umbriel.toml`), which holds a workspace and a fullscreen window rule for every app. The Oberon daemon starts with the session and launches the home screen, a web page in a kiosk browser, then the other websites one by one. If Umbriel crashes, greetd logs in again and everything comes back.
 - **Umbriel IPC.** Oberon follows Umbriel's `windows`, `workspaces` and `outputs` events and uses its workspace, focus, fullscreen, overview and screen power actions.
 - **Placement.** Chromium (`--kiosk --class`) and Firefox (`--kiosk --name`) both set the window name the rules match; this was checked with real browsers. A window that doesn't is matched by process ID and moved.
-- **Remote input.** The daemon is a small Wayland client with a virtual keyboard and a virtual pointer, which Umbriel provides. Its keymap is built on the fly with one key per character, so any language types without a layout. Idle timers use the same connection (`ext_idle_notifier_v1`), and remote presses count as activity.
+- **Remote input.** The daemon is a small Wayland client with a virtual keyboard and a virtual pointer, which Umbriel provides. Its keymap is built on the fly with one key per character, so any language types without a layout. Umbriel reports over the same connection when input at the machine stops (`ext_idle_notifier_v1`), and the daemon counts the idle time from that or from the last thing a phone did.
 - **The phone** gets state over Server-Sent Events and sends input over a WebSocket. The home screen and remote are plain HTML, CSS and JS embedded in the Go binary. No JS build step and no Go dependencies.
 - **Security.** See below.
 
 ## Security
 
-**What a paired phone can do.** Pairing a phone gives it the TV's keyboard and pointer: it can type into whatever is on screen and click anywhere, as the `tv` user. Pair only phones you trust, and forget lost ones in the remote's settings or with `oberon unpair NAME`. Two limits apply by default:
+**What a paired phone can do.** Pairing a phone gives it the TV's keyboard and pointer: it can type into whatever is on screen and click anywhere, as the `tv` user. Pair only phones you trust, and forget lost ones in the remote's settings or with `oberon unpair NAME`, which also cuts off a phone that is connected at that moment. Two limits apply by default:
 
-- A phone can't send key combos with Super, or with Ctrl and Alt together, because those reach Umbriel's own shortcuts (open a terminal, close a window, quit). Turn on `remote.compositorKeys` to allow them. If your Umbriel shortcuts in the Oberon session use Alt alone, a phone can still reach those.
+- A phone can't send key combos with Super, or with Ctrl and Alt together, because those are what Umbriel shortcuts use (open a terminal, close a window, quit). The Oberon session defines no shortcuts of its own; add some under `[keybinds]` in `umbrielConfig` if you want a keyboard way to a terminal. Turn on `remote.compositorKeys` to let phones use them too. If your Umbriel shortcuts in the Oberon session use Alt alone, a phone can still reach those.
 - Holds, idle hooks and the screensaver switch only work on the local socket (`oberon` on the machine itself).
 
 **On the network.**
@@ -154,13 +155,15 @@ The name comes from Umbriel's neighbour among the moons of Uranus.
 
 ## What is tested
 
-- `go test ./...`: config, the Umbriel client against a fake socket, the Wayland wire protocol against a fake compositor (including long mixed-script text and a compositor that stops answering), pairing limits, host checks, what a phone may send, the HTTP and WebSocket API, website shortcuts, window placement, and the daemon's screensaver, holds, views and app opening.
+- `go test ./...`: config, the Umbriel client against a fake socket, the Wayland wire protocol against a fake compositor (including long mixed-script text and a compositor that stops answering), pairing limits, host checks, what a phone may send, the HTTP and WebSocket API, website shortcuts, window placement, and the daemon's idle timers, screensaver, holds, views, app opening and restart after a compositor crash.
 - `nix flake check`:
   - `virtual-input`: a headless wlroots compositor (sway) with `wev` receives "Hi é", Ctrl+V, Enter, pointer motion, a click and a scroll from Oberon, and its idle notifications fire and end on a key press;
   - `module-config`: the module's config passes `oberon check`, the session's Umbriel config passes the pinned Umbriel's `umbriel config validate`, and the daemon's PATH finds system packages;
   - `https-config`: the HTTPS option sets up nginx and the certificate, keeps tokens out of the log, and refuses a DNS token in the Nix store;
+  - `phone-page`: the remote's page in a headless Chromium at phone size: the website form, and typing the way Android keyboards compose words;
+  - `boot`: a virtual machine boots into the TV. The login works, the home page loads, tiles open, a dark screen wakes, and everything comes back after Umbriel is killed;
   - `example-host`: a whole NixOS system with Oberon builds.
-- Not tested yet: a full run inside a real Umbriel session on a screen, because Umbriel needs a GPU and CI has none.
+- Not covered by tests: real graphics hardware, sound, and the remote on a real phone.
 
 ## Roadmap
 

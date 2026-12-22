@@ -16,6 +16,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -89,6 +91,35 @@ func SocketPath() (string, error) {
 type Client struct {
 	Path    string
 	Timeout time.Duration
+
+	pid atomic.Int32 // the compositor's process, from the first subscription
+}
+
+// ErrReplaced means another compositor process now answers on the socket:
+// the first one crashed or was restarted, and its windows are gone.
+var ErrReplaced = errors.New("umbriel: the compositor was restarted")
+
+// peerPID is the process on the other end of a Unix socket.
+func peerPID(conn net.Conn) (int32, error) {
+	uc, ok := conn.(*net.UnixConn)
+	if !ok {
+		return 0, errors.New("not a unix socket")
+	}
+	raw, err := uc.SyscallConn()
+	if err != nil {
+		return 0, err
+	}
+	var cred *syscall.Ucred
+	var credErr error
+	if err := raw.Control(func(fd uintptr) {
+		cred, credErr = syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
+	}); err != nil {
+		return 0, err
+	}
+	if credErr != nil {
+		return 0, credErr
+	}
+	return cred.Pid, nil
 }
 
 // NewClient finds the socket and returns a client for it.
@@ -178,7 +209,8 @@ func (c *Client) SwitchWorkspace(ctx context.Context, name string) error {
 }
 
 // Subscribe opens a subscription and sends every event to fn until ctx ends
-// or the connection drops. It returns the error that ended it.
+// or the connection drops. It returns the error that ended it, or ErrReplaced
+// if a different compositor process answers than last time.
 func (c *Client) Subscribe(ctx context.Context, families []string, fn func(Event)) error {
 	var d net.Dialer
 	conn, err := d.DialContext(ctx, "unix", c.Path)
@@ -188,6 +220,11 @@ func (c *Client) Subscribe(ctx context.Context, families []string, fn func(Event
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
+	if pid, err := peerPID(conn); err == nil && pid > 0 {
+		if !c.pid.CompareAndSwap(0, pid) && c.pid.Load() != pid {
+			return ErrReplaced
+		}
+	}
 	line, _ := json.Marshal(map[string]any{"cmd": "subscribe", "events": families})
 	if _, err := conn.Write(append(line, '\n')); err != nil {
 		return fmt.Errorf("umbriel: write: %w", err)

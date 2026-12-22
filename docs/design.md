@@ -34,7 +34,7 @@ The first user is a NixOS homeserver whose laptop screen becomes a TV-style stat
                        (windows, workspaces, actions, theme)     │              ▲
                        Wayland virtual keyboard ◄────────────────┘              │
                                                           Noctalia plugin (app row, pairing card)
- Noctalia idle service ──► `oberon screensaver on|off`, `oberon screen off|wake`
+ Noctalia idle service ──► `oberon screensaver on|off`, `oberon screen idle|wake`
 ```
 
 | Piece | What it is |
@@ -153,13 +153,13 @@ resume_command = "oberon screensaver off"
 [idle.behavior.screen-off]
 timeout = 1800
 action = "command"
-command = "oberon screen off"
+command = "oberon screen idle"
 resume_command = "oberon screen wake"
 ```
 
 - `screensaver on`: remember the current view and show the configured screensaver app (any app from the list, usually a web page). Apps with `keepOnIdle` stay on screen instead.
 - `screensaver off`: go back to the remembered view.
-- `screen off`: `dpms-off`, unless a **hold** is active. A hold is how other programs keep the screen on: any local client can `POST /api/screen/hold {"reason":"printing","ttl":600}` and renew it. While held, `screen off` runs a dim command instead (default `noctalia msg brightness-set current 30%`, from [Noctalia's system controls](https://docs.noctalia.dev/noctalia/v5.8.0/ipc/system-controls/)).
+- `screen idle`: `dpms-off`, unless a **hold** is active (`screen off`, the power button, always turns it off). A hold is how other programs keep the screen on: any local client can `POST /api/screen/hold {"reason":"printing","ttl":600}` and renew it. While held, `screen idle` runs a dim command instead, and the screen goes off when the last hold ends (default `noctalia msg brightness-set current 30%`, from [Noctalia's system controls](https://docs.noctalia.dev/noctalia/v5.8.0/ipc/system-controls/)).
 - Remote presses wake the screen, because virtual keyboard input should count as activity. If it doesn't, the daemon calls `dpms-on` itself on every remote request.
 
 ## Command API

@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -66,6 +67,13 @@ type Daemon struct {
 	homeURL     string
 	remoteURLs  []string
 	owners      map[ownerKey]string // window -> owning app, "" for none
+	overview    bool                // Umbriel's overview is open
+	lastOutput  string              // the output that last had focus
+	homeFocused string              // home window that was given the focus
+	idle        idleState
+	// nav counts requests to show something. An Open that is still waiting
+	// for its window gives up when a newer request came in.
+	nav uint64
 
 	// The home screen page gets a one-time boot token on its command line
 	// (readable in /proc by local users) and swaps it for a session token
@@ -73,6 +81,7 @@ type Daemon struct {
 	tokMu     sync.Mutex
 	homeBoot  string
 	homeToken string
+	homeReady chan struct{} // closed when the page used the current boot token
 
 	subMu sync.Mutex
 	subs  map[chan struct{}]struct{}
@@ -137,6 +146,17 @@ func randomToken() string {
 	return hex.EncodeToString(tok)
 }
 
+// newHomeBoot is NewHomeBoot that also returns a channel closed once the
+// page has loaded and swapped the token.
+func (d *Daemon) newHomeBoot() (string, <-chan struct{}) {
+	d.tokMu.Lock()
+	defer d.tokMu.Unlock()
+	d.homeBoot = randomToken()
+	d.homeToken = "" // the page that had it is gone
+	d.homeReady = make(chan struct{})
+	return d.homeBoot, d.homeReady
+}
+
 // Config returns the config.
 func (d *Daemon) Config() *config.Config { return d.cfg }
 
@@ -151,10 +171,8 @@ func (d *Daemon) HomeToken() string {
 // NewHomeBoot makes a one-time boot token for a new home screen browser. It
 // goes in the page's URL fragment, so it is on the browser's command line.
 func (d *Daemon) NewHomeBoot() string {
-	d.tokMu.Lock()
-	defer d.tokMu.Unlock()
-	d.homeBoot = randomToken()
-	return d.homeBoot
+	boot, _ := d.newHomeBoot()
+	return boot
 }
 
 // ExchangeHomeBoot swaps a boot token for a new session token. The boot
@@ -166,16 +184,21 @@ func (d *Daemon) ExchangeHomeBoot(boot string) (string, bool) {
 		return "", false
 	}
 	d.homeBoot = ""
+	close(d.homeReady)
 	d.homeToken = randomToken()
+	defer d.changed()
 	return d.homeToken, true
 }
 
 // SetRemoteURLs sets the addresses the home screen shows for the phone remote.
 func (d *Daemon) SetRemoteURLs(urls []string) {
 	d.mu.Lock()
+	same := slices.Equal(d.remoteURLs, urls)
 	d.remoteURLs = urls
 	d.mu.Unlock()
-	d.changed()
+	if !same {
+		d.changed()
+	}
 }
 
 // SetInput sets the virtual input devices.
@@ -196,42 +219,116 @@ func (d *Daemon) in() (Input, error) {
 }
 
 // Run follows Umbriel's state, starts the home screen and the boot apps, and
-// blocks until ctx ends. homeURL is the address the home screen loads.
+// blocks until ctx ends or Umbriel is gone. homeURL is the address the home
+// screen loads. An error means the compositor went away: every window died
+// with it, so the caller should exit and be started again in the new session.
 func (d *Daemon) Run(ctx context.Context, homeURL string) error {
 	d.mu.Lock()
 	d.homeURL = homeURL
 	d.mu.Unlock()
 
-	go d.follow(ctx)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	lost := make(chan error, 1)
+	go func() { lost <- d.follow(ctx) }()
 	go d.superviseHome(ctx)
 	go d.showHomeAtStart(ctx)
-	for _, a := range d.cfg.Sorted() {
-		if a.Starts() {
-			if err := d.apps.StartApp(a.ID); err != nil {
-				d.log.Error("start app", "app", a.ID, "err", err)
-			}
-		}
+	go d.startBootApps(ctx)
+	go d.tickLoop(ctx)
+	var err error
+	select {
+	case <-ctx.Done():
+	case err = <-lost:
+		cancel()
 	}
-	go d.expireLoop(ctx)
-	<-ctx.Done()
 	d.apps.StopAll()
-	return nil
+	return err
 }
 
-// follow keeps a subscription to Umbriel open, reconnecting if it drops.
-func (d *Daemon) follow(ctx context.Context) {
-	families := []string{"windows", "workspaces", "outputs", "theme"}
-	for ctx.Err() == nil {
-		err := d.umb.Subscribe(ctx, families, d.onEvent)
+// umbrielGrace is how long Umbriel may be unreachable before the daemon
+// takes it for gone.
+var umbrielGrace = 10 * time.Second
+
+// follow keeps a subscription to Umbriel open, reconnecting if it drops. It
+// returns an error when Umbriel is gone or was replaced by a new process, and
+// nil when ctx ends.
+func (d *Daemon) follow(ctx context.Context) error {
+	families := []string{"windows", "workspaces", "outputs", "theme", "overview"}
+	lastOK := time.Now()
+	for {
+		got := false
+		err := d.umb.Subscribe(ctx, families, func(ev umbriel.Event) {
+			got = true
+			d.onEvent(ev)
+		})
 		if ctx.Err() != nil {
-			return
+			return nil
+		}
+		if errors.Is(err, umbriel.ErrReplaced) {
+			return err
+		}
+		if got {
+			lastOK = time.Now()
+		}
+		if time.Since(lastOK) > umbrielGrace {
+			return fmt.Errorf("umbriel is gone: %w", err)
 		}
 		d.log.Warn("umbriel subscription ended, retrying", "err", err)
 		select {
 		case <-ctx.Done():
-		case <-time.After(2 * time.Second):
+			return nil
+		case <-time.After(umbrielGrace / 10):
 		}
 	}
+}
+
+// homePatience is how long the home page may take to load before its browser
+// is restarted. It is long, because a first start on a slow machine takes a
+// while and a restart begins from nothing, and it doubles every time.
+const homePatience = 90 * time.Second
+
+// startBootApps starts the boot apps one after the other once the home page
+// has loaded. Browsers that all start at once compete for the machine, and
+// have been seen to stay blank. An app opened before its turn starts at once.
+func (d *Daemon) startBootApps(ctx context.Context) {
+	d.waitFor(ctx, 3*homePatience, func() bool { return d.HomeToken() != "" })
+	for _, a := range d.cfg.Sorted() {
+		if ctx.Err() != nil {
+			return
+		}
+		if !a.Starts() || d.apps.Running(a.ID) {
+			continue
+		}
+		if err := d.apps.StartApp(a.ID); err != nil {
+			d.log.Error("start app", "app", a.ID, "err", err)
+			continue
+		}
+		// A page that has loaded gives its window a title.
+		ok := d.waitFor(ctx, 15*time.Second, func() bool {
+			w, ok := d.windowFor(a.ID)
+			return ok && w.Title != ""
+		})
+		if !ok && ctx.Err() == nil {
+			d.log.Warn("app has no window with a title yet", "app", a.ID)
+		}
+	}
+}
+
+// waitFor polls cond until it holds. It returns false after limit or when
+// ctx ends.
+func (d *Daemon) waitFor(ctx context.Context, limit time.Duration, cond func() bool) bool {
+	deadline := time.Now().Add(limit)
+	for !cond() {
+		if time.Now().After(deadline) {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	return true
 }
 
 func (d *Daemon) onEvent(ev umbriel.Event) {
@@ -246,6 +343,11 @@ func (d *Daemon) onEvent(ev umbriel.Event) {
 		var w []umbriel.Workspace
 		if json.Unmarshal(ev.Data, &w) == nil {
 			d.workspaces = w
+			for _, ws := range w {
+				if ws.Active && ws.Focused {
+					d.lastOutput = ws.Output
+				}
+			}
 		}
 	case "outputs":
 		var o []umbriel.Output
@@ -257,6 +359,13 @@ func (d *Daemon) onEvent(ev umbriel.Event) {
 		if json.Unmarshal(ev.Data, &t) == nil {
 			d.theme = &t
 		}
+	case "overview":
+		var o struct {
+			Open bool `json:"open"`
+		}
+		if json.Unmarshal(ev.Data, &o) == nil {
+			d.overview = o.Open
+		}
 	}
 	if ev.Family == "windows" {
 		d.pruneOwnersLocked()
@@ -265,9 +374,13 @@ func (d *Daemon) onEvent(ev umbriel.Event) {
 	if ev.Family == "windows" || ev.Family == "workspaces" {
 		toPlace = d.misplacedLocked()
 	}
+	focus := d.homeToFocusLocked()
 	d.mu.Unlock()
 	for _, w := range toPlace {
 		go d.place(w)
+	}
+	if focus != "" {
+		go d.focusHome(focus)
 	}
 	d.changed()
 }
@@ -363,43 +476,82 @@ func (d *Daemon) place(w umbriel.Window) {
 	}
 }
 
-// showHomeAtStart switches to the home screen once its window exists, so the
-// TV starts on it.
-func (d *Daemon) showHomeAtStart(ctx context.Context) {
-	deadline := time.Now().Add(60 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, ok := d.windowFor("home"); ok {
-			if err := d.Home(ctx); err != nil {
-				d.log.Warn("show home screen", "err", err)
+// homeToFocusLocked returns the home screen's window if it opened while the
+// home workspace was already showing. The window rule opens it without focus,
+// so keys would go nowhere.
+func (d *Daemon) homeToFocusLocked() string {
+	if d.viewLocked() != "home" {
+		return ""
+	}
+	for _, w := range d.windows {
+		if w.Scratchpad == "" && d.ownerLocked(w) == "home" {
+			if w.ID == d.homeFocused {
+				return ""
 			}
-			return
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(250 * time.Millisecond):
+			d.homeFocused = w.ID
+			return w.ID
 		}
 	}
-	d.log.Warn("the home screen window did not appear within 60 s")
+	return ""
 }
 
-// superviseHome keeps the home screen browser running.
+func (d *Daemon) focusHome(window string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := d.umb.Action(ctx, "window-focus", map[string]any{"window": window}); err != nil {
+		d.log.Warn("focus the home screen", "err", err)
+	}
+}
+
+// showHomeAtStart switches to the home workspace, so the TV starts there
+// however long the home screen's browser takes.
+func (d *Daemon) showHomeAtStart(ctx context.Context) {
+	for ctx.Err() == nil {
+		err := d.Home(ctx)
+		if err == nil {
+			return
+		}
+		d.log.Warn("show home screen, retrying", "err", err)
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// superviseHome keeps the home screen browser running, and restarts it when
+// its page doesn't load.
 func (d *Daemon) superviseHome(ctx context.Context) {
 	backoff := time.Second
+	patience := homePatience
 	for ctx.Err() == nil {
 		d.mu.Lock()
 		url := d.homeURL
 		d.mu.Unlock()
-		args := apps.BrowserCommand(d.cfg, config.HomeAppID, url+"#boot="+d.NewHomeBoot(),
+		boot, ready := d.newHomeBoot()
+		args := apps.BrowserCommand(d.cfg, config.HomeAppID, url+"#boot="+boot,
 			d.cfg.StateDir+"/profiles/home")
 		started := time.Now()
 		if err := d.startHome(args); err != nil {
 			d.log.Error("start home screen", "err", err)
-		} else if ch := d.apps.Exited("home"); ch != nil {
+		} else if exited := d.apps.Exited("home"); exited != nil {
+			slow := time.NewTimer(patience)
 			select {
+			case <-ready:
+				select {
+				case <-ctx.Done():
+				case <-exited:
+				}
 			case <-ctx.Done():
+			case <-exited:
+			case <-slow.C:
+				d.log.Warn("the home page did not load; restarting its browser", "after", patience)
+				patience *= 2
+				_ = d.apps.Stop("home")
+			}
+			slow.Stop()
+			if ctx.Err() != nil {
 				return
-			case <-ch:
 			}
 		}
 		if time.Since(started) > time.Minute {
@@ -429,27 +581,40 @@ func (d *Daemon) View() string {
 }
 
 func (d *Daemon) viewLocked() string {
-	for _, ws := range d.workspaces {
-		if !ws.Active {
-			continue
-		}
-		if d.cfg.Output != "" && ws.Output != d.cfg.Output {
-			continue
-		}
-		if d.cfg.Output == "" && !ws.Focused {
-			continue
-		}
-		if ws.Name == config.HomeWorkspace {
-			return "home"
-		}
-		if id, ok := strings.CutPrefix(ws.Name, "app-"); ok {
-			if _, known := d.cfg.App(id); known {
-				return id
-			}
-		}
+	ws, ok := d.workspaceLocked()
+	if !ok {
 		return ""
 	}
+	if ws.Name == config.HomeWorkspace {
+		return "home"
+	}
+	for _, a := range d.cfg.Sorted() {
+		if a.Workspace() == ws.Name {
+			return a.ID
+		}
+	}
 	return ""
+}
+
+// workspaceLocked is the workspace on the TV's screen.
+func (d *Daemon) workspaceLocked() (umbriel.Workspace, bool) {
+	want := d.cfg.Output
+	if want == "" {
+		for _, ws := range d.workspaces {
+			if ws.Active && ws.Focused {
+				return ws, true
+			}
+		}
+		// Umbriel reports no focus while the screen is off. The workspace
+		// that is active on the screen used last is still the right one.
+		want = d.lastOutput
+	}
+	for _, ws := range d.workspaces {
+		if ws.Active && ws.Output == want {
+			return ws, true
+		}
+	}
+	return umbriel.Workspace{}, false
 }
 
 func (d *Daemon) windowFor(id string) (umbriel.Window, bool) {
@@ -463,12 +628,29 @@ func (d *Daemon) windowFor(id string) (umbriel.Window, bool) {
 	return umbriel.Window{}, false
 }
 
-// Open shows an app fullscreen, starting it if needed.
+// newNav starts a new request to show something, which cancels older ones.
+func (d *Daemon) newNav() uint64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.nav++
+	return d.nav
+}
+
+func (d *Daemon) navIs(n uint64) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.nav == n
+}
+
+// Open shows an app fullscreen, starting it if needed. If something else is
+// asked for while the app starts, that wins and the app stays in the
+// background.
 func (d *Daemon) Open(ctx context.Context, id string) error {
 	a, ok := d.cfg.App(id)
 	if !ok {
 		return noApp(id)
 	}
+	nav := d.newNav()
 	if err := d.apps.StartApp(id); err != nil {
 		return err
 	}
@@ -476,6 +658,9 @@ func (d *Daemon) Open(ctx context.Context, id string) error {
 	deadline := time.Now().Add(15 * time.Second)
 	var w umbriel.Window
 	for {
+		if !d.navIs(nav) {
+			return nil
+		}
 		var found bool
 		w, found = d.windowFor(id)
 		if found {
@@ -491,7 +676,7 @@ func (d *Daemon) Open(ctx context.Context, id string) error {
 		}
 	}
 	d.endScreensaverFor(id)
-	if err := d.umb.SwitchWorkspace(ctx, a.Workspace()); err != nil {
+	if err := d.switchTo(ctx, a.Workspace()); err != nil {
 		return err
 	}
 	if !w.Fullscreen {
@@ -505,7 +690,47 @@ func (d *Daemon) Open(ctx context.Context, id string) error {
 
 // Home shows the home screen.
 func (d *Daemon) Home(ctx context.Context) error {
-	return d.umb.SwitchWorkspace(ctx, config.HomeWorkspace)
+	d.newNav()
+	return d.switchTo(ctx, config.HomeWorkspace)
+}
+
+// switchTo shows a workspace, closing Umbriel's overview first if it's open:
+// a switch alone would leave the overview up.
+func (d *Daemon) switchTo(ctx context.Context, workspace string) error {
+	d.closeOverview(ctx)
+	return d.umb.SwitchWorkspace(ctx, workspace)
+}
+
+func (d *Daemon) overviewOpen() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.overview
+}
+
+func (d *Daemon) closeOverview(ctx context.Context) {
+	if !d.overviewOpen() {
+		return
+	}
+	if err := d.umb.Action(ctx, "overview-close", nil); err != nil {
+		d.log.Warn("close the overview", "err", err)
+		return
+	}
+	d.waitFor(ctx, time.Second, func() bool { return !d.overviewOpen() })
+}
+
+// UserOpen is Open for a person: it wakes the screen first.
+func (d *Daemon) UserOpen(ctx context.Context, id string) error {
+	if _, ok := d.cfg.App(id); !ok {
+		return noApp(id)
+	}
+	d.wake(ctx, false)
+	return d.Open(ctx, id)
+}
+
+// UserHome is Home for a person: it wakes the screen first.
+func (d *Daemon) UserHome(ctx context.Context) error {
+	d.wake(ctx, false)
+	return d.Home(ctx)
 }
 
 // Restart restarts an app.
@@ -536,8 +761,10 @@ func (d *Daemon) Stop(ctx context.Context, id string) error {
 	return nil
 }
 
-// Overview toggles Umbriel's workspace overview.
+// Overview wakes the screen and toggles Umbriel's overview of all windows.
 func (d *Daemon) Overview(ctx context.Context) error {
+	d.wake(ctx, true)
+	d.newNav()
 	return d.umb.Action(ctx, "overview-toggle", nil)
 }
 
@@ -545,18 +772,29 @@ func (d *Daemon) Overview(ctx context.Context) error {
 var RemoteKeys = []string{"up", "down", "left", "right", "select", "back", "home", "playpause",
 	"backspace", "enter", "tab", "escape", "space", "volup", "voldown", "mute", "next", "previous", "menu"}
 
-// Key handles one remote key.
+// Key handles one remote key. On a dark screen or the screensaver, the first
+// key only wakes the TV: whatever it would press can't be seen. Home, volume
+// and media keys still do their job.
 func (d *Daemon) Key(ctx context.Context, key string) error {
-	d.activity(ctx)
+	_, named := wl.NamedKeys[key]
 	switch key {
 	case "home":
-		return d.Home(ctx)
-	case "volup":
-		return d.run(d.cfg.Volume.Up)
-	case "voldown":
-		return d.run(d.cfg.Volume.Down)
-	case "mute":
-		return d.run(d.cfg.Volume.Mute)
+		return d.UserHome(ctx)
+	case "volup", "voldown", "mute":
+		d.wake(ctx, true)
+		return d.run(map[string][]string{
+			"volup": d.cfg.Volume.Up, "voldown": d.cfg.Volume.Down, "mute": d.cfg.Volume.Mute,
+		}[key])
+	case "select", "back":
+	default:
+		if !named {
+			return errorf(ErrInvalid, "unknown key %q", key)
+		}
+	}
+	asleep := d.wake(ctx, true)
+	media := key == "playpause" || key == "next" || key == "previous"
+	if asleep && !media {
+		return nil
 	}
 	in, err := d.in()
 	if err != nil {
@@ -567,13 +805,13 @@ func (d *Daemon) Key(ctx context.Context, key string) error {
 		return in.Tap(0, "enter")
 	case "back":
 		combo := config.Combo{Key: "escape"}
-		if a, ok := d.cfg.App(d.View()); ok {
+		if a, ok := d.cfg.App(d.View()); ok && !d.overviewOpen() {
+			if a.Back() == config.BackHome {
+				return d.Home(ctx)
+			}
 			combo, _ = config.ParseCombo(a.Back())
 		}
 		return in.Tap(modMask(combo.Mods), combo.Key)
-	}
-	if _, ok := wl.NamedKeys[key]; !ok {
-		return errorf(ErrInvalid, "unknown key %q", key)
 	}
 	return in.Tap(0, key)
 }
@@ -619,7 +857,7 @@ func CompositorCombo(c config.Combo) bool {
 }
 
 func (d *Daemon) tap(ctx context.Context, c config.Combo) error {
-	d.activity(ctx)
+	d.wake(ctx, true)
 	in, err := d.in()
 	if err != nil {
 		return err
@@ -649,7 +887,7 @@ func (d *Daemon) Text(ctx context.Context, text string) error {
 	if len(text) > 4096 {
 		return errorf(ErrInvalid, "text is longer than 4096 bytes")
 	}
-	d.activity(ctx)
+	d.wake(ctx, true)
 	in, err := d.in()
 	if err != nil {
 		return err
@@ -674,13 +912,14 @@ func (d *Daemon) PointerEvent(ctx context.Context, p Pointer) error {
 	if !in.HasPointer() {
 		return errors.New("Umbriel offers no virtual pointer")
 	}
-	if p.Type != "move" {
-		d.activity(ctx)
+	// Like a key, a tap on a dark screen only wakes it. A release always
+	// goes through, so no button stays down.
+	if asleep := d.wake(ctx, true); asleep && p.Type != "up" && p.Type != "scrollend" {
+		return nil
 	}
 	clamp := func(v float64) float64 { return max(-2000, min(2000, v)) }
 	switch p.Type {
 	case "move":
-		d.activity(ctx)
 		return in.Move(clamp(p.DX), clamp(p.DY))
 	case "click":
 		return in.Click(wl.BtnLeft)
@@ -700,51 +939,108 @@ func (d *Daemon) PointerEvent(ctx context.Context, p Pointer) error {
 	return errorf(ErrInvalid, "unknown pointer event %q", p.Type)
 }
 
-// activity wakes the screen and ends the screensaver on remote input.
-func (d *Daemon) activity(ctx context.Context) {
+// wake counts as activity: it restarts the idle timers, turns the screen on
+// and ends the screensaver. With restore, what the screensaver covered comes
+// back; without, the caller shows something else. It reports whether the TV
+// was dark or showing the screensaver.
+func (d *Daemon) wake(ctx context.Context, restore bool) (asleep bool) {
 	d.mu.Lock()
-	off := false
-	for _, o := range d.outputs {
-		if o.Enabled && !o.Powered && (d.cfg.Output == "" || o.Name == d.cfg.Output) {
-			off = true
-		}
-	}
+	d.touchLocked()
+	off := !d.screenOnLocked()
 	dimmed := d.dimmed
 	saver := d.screensaver
+	if saver && !restore {
+		d.screensaver = false
+	}
 	d.mu.Unlock()
 	if off || dimmed {
-		_ = d.ScreenWake(ctx)
+		if err := d.ScreenWake(ctx); err != nil {
+			d.log.Warn("wake the screen", "err", err)
+		}
 	}
 	if saver {
-		_ = d.Screensaver(ctx, false)
+		if restore {
+			_ = d.Screensaver(ctx, false)
+		} else {
+			d.changed()
+		}
 	}
+	return off || saver
+}
+
+func (d *Daemon) screenOnLocked() bool {
+	for _, o := range d.outputs {
+		if o.Enabled && !o.Powered && (d.cfg.Output == "" || o.Name == d.cfg.Output) {
+			return false
+		}
+	}
+	return true
+}
+
+// setPoweredLocked records a power change Umbriel accepted, so the next key
+// doesn't have to wait for its event.
+func (d *Daemon) setPoweredLocked(on bool) {
+	outs := slices.Clone(d.outputs)
+	for i := range outs {
+		if outs[i].Enabled && (d.cfg.Output == "" || outs[i].Name == d.cfg.Output) {
+			outs[i].Powered = on
+		}
+	}
+	d.outputs = outs
 }
 
 // ScreenWake turns the screen on and undims it.
 func (d *Daemon) ScreenWake(ctx context.Context) error {
 	d.mu.Lock()
+	d.touchLocked()
 	wasDim := d.dimmed
 	d.dimmed = false
 	d.mu.Unlock()
 	if wasDim && len(d.cfg.Screen.UndimCommand) > 0 {
 		_ = d.run(d.cfg.Screen.UndimCommand)
 	}
-	return d.umb.Action(ctx, "dpms-on", d.outputField())
+	return d.setPower(ctx, true)
 }
 
-// ScreenOff turns the screen off, or dims it while a hold is active.
-func (d *Daemon) ScreenOff(ctx context.Context) error {
-	if len(d.Holds()) > 0 {
-		d.mu.Lock()
-		d.dimmed = true
-		d.mu.Unlock()
-		d.changed()
-		if len(d.cfg.Screen.DimCommand) == 0 {
-			return nil
-		}
-		return d.run(d.cfg.Screen.DimCommand)
+// ScreenOff turns the screen off. This is a person's request, so holds don't
+// stop it; see IdleScreenOff.
+func (d *Daemon) ScreenOff(ctx context.Context) error { return d.setPower(ctx, false) }
+
+func (d *Daemon) setPower(ctx context.Context, on bool) error {
+	action := "dpms-off"
+	if on {
+		action = "dpms-on"
 	}
-	return d.umb.Action(ctx, "dpms-off", d.outputField())
+	if err := d.umb.Action(ctx, action, d.outputField()); err != nil {
+		return err
+	}
+	d.mu.Lock()
+	d.setPoweredLocked(on)
+	d.mu.Unlock()
+	d.changed()
+	return nil
+}
+
+// IdleScreenOff is what an idle timer asks for: the screen goes off, unless a
+// hold is active. Then it dims, if there is a dim command, and goes off when
+// the last hold ends.
+func (d *Daemon) IdleScreenOff(ctx context.Context) error {
+	d.mu.Lock()
+	held := d.heldLocked(time.Now())
+	d.idle.offWanted = held
+	dim := held && !d.dimmed && len(d.cfg.Screen.DimCommand) > 0
+	if dim {
+		d.dimmed = true
+	}
+	d.mu.Unlock()
+	if !held {
+		return d.ScreenOff(ctx)
+	}
+	if !dim {
+		return nil
+	}
+	d.changed()
+	return d.run(d.cfg.Screen.DimCommand)
 }
 
 func (d *Daemon) outputField() map[string]any {
@@ -764,6 +1060,15 @@ func (d *Daemon) Hold(reason string, ttl time.Duration) {
 	}
 	d.mu.Unlock()
 	d.changed()
+}
+
+func (d *Daemon) heldLocked(now time.Time) bool {
+	for _, t := range d.holds {
+		if t.After(now) {
+			return true
+		}
+	}
+	return false
 }
 
 // Holds lists active holds.
@@ -834,14 +1139,17 @@ func (d *Daemon) StartPairing(ctx context.Context, code string, expires time.Tim
 	same := d.pairing.code == code && d.pairing.code != ""
 	returnTo := d.pairing.returnTo
 	if !same {
-		returnTo = ""
-		if v := d.viewLocked(); v != "home" {
-			returnTo = v
+		returnTo = d.viewLocked()
+		if d.screensaver {
+			returnTo = d.savedView
+		}
+		if returnTo == "home" {
+			returnTo = ""
 		}
 	}
 	d.pairing = pairing{code: code, expires: expires, returnTo: returnTo}
 	d.mu.Unlock()
-	d.activity(ctx)
+	d.wake(ctx, false)
 	if !same {
 		_ = d.Home(ctx)
 	}
@@ -872,7 +1180,7 @@ func (d *Daemon) returnFromPairing(p pairing, view string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if err := d.umb.SwitchWorkspace(ctx, a.Workspace()); err != nil {
+		if err := d.switchTo(ctx, a.Workspace()); err != nil {
 			d.log.Warn("return after pairing", "err", err)
 		}
 	}()
@@ -896,36 +1204,51 @@ func (d *Daemon) run(argv []string) error {
 	return nil
 }
 
-func (d *Daemon) expireLoop(ctx context.Context) {
-	t := time.NewTicker(5 * time.Second)
+// tickLoop runs the idle timers and drops expired holds and pairing codes.
+func (d *Daemon) tickLoop(ctx context.Context) {
+	t := time.NewTicker(time.Second)
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			d.tick(ctx, time.Now())
 		}
-		d.mu.Lock()
-		changed := false
-		now := time.Now()
-		for r, exp := range d.holds {
-			if !exp.After(now) {
-				delete(d.holds, r)
-				changed = true
-			}
-		}
-		var expired pairing
-		if d.pairing.code != "" && !d.pairing.expires.After(now) {
-			expired = d.pairing
-			d.pairing = pairing{}
+	}
+}
+
+func (d *Daemon) tick(ctx context.Context, now time.Time) {
+	d.mu.Lock()
+	changed := false
+	for r, exp := range d.holds {
+		if !exp.After(now) {
+			delete(d.holds, r)
 			changed = true
 		}
-		view := d.viewLocked()
-		d.mu.Unlock()
-		if changed {
-			d.changed()
+	}
+	var expired pairing
+	if d.pairing.code != "" && !d.pairing.expires.After(now) {
+		expired = d.pairing
+		d.pairing = pairing{}
+		changed = true
+	}
+	view := d.viewLocked()
+	saver, off := d.idleDueLocked(now)
+	d.mu.Unlock()
+	if changed {
+		d.changed()
+	}
+	d.returnFromPairing(expired, view)
+	if saver {
+		if err := d.Screensaver(ctx, true); err != nil {
+			d.log.Warn("screensaver on", "err", err)
 		}
-		d.returnFromPairing(expired, view)
+	}
+	if off {
+		if err := d.IdleScreenOff(ctx); err != nil {
+			d.log.Warn("screen off", "err", err)
+		}
 	}
 }
 
@@ -981,6 +1304,7 @@ type State struct {
 	Pointer     bool              `json:"pointer"`
 	Theme       *umbriel.Theme    `json:"theme"`
 	Connected   bool              `json:"connected"`
+	HomeLoaded  bool              `json:"homeLoaded"`
 	RemoteURLs  []string          `json:"remoteURLs,omitempty"`
 }
 
@@ -994,13 +1318,14 @@ type PairingState struct {
 // Snapshot returns the state. withCode includes the pairing code.
 func (d *Daemon) Snapshot(withCode bool) State {
 	in, _ := d.in()
+	loaded := d.HomeToken() != ""
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	view := d.viewLocked()
 	s := State{
 		Title:       d.cfg.Title,
 		View:        view,
-		ScreenOn:    true,
+		ScreenOn:    d.screenOnLocked(),
 		Dimmed:      d.dimmed,
 		Holds:       map[string]string{},
 		Screensaver: d.screensaver,
@@ -1008,11 +1333,7 @@ func (d *Daemon) Snapshot(withCode bool) State {
 		Pointer:     in != nil && in.HasPointer(),
 		Theme:       d.theme,
 		Connected:   d.workspaces != nil,
-	}
-	for _, o := range d.outputs {
-		if o.Enabled && (d.cfg.Output == "" || o.Name == d.cfg.Output) && !o.Powered {
-			s.ScreenOn = false
-		}
+		HomeLoaded:  loaded,
 	}
 	now := time.Now()
 	for r, t := range d.holds {

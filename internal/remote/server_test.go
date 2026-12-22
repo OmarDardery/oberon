@@ -662,12 +662,15 @@ func TestShortcuts(t *testing.T) {
 	if data, err := os.ReadFile(cfg.ShortcutsPath()); err != nil || !strings.Contains(string(data), "youtube.com/tv") {
 		t.Fatalf("not saved: %v %s", err, data)
 	}
-	if frag, err := os.ReadFile(cfg.ShortcutFragmentPath()); err != nil || !strings.Contains(string(frag), `'^oberon\.web-youtube-tv$'`) {
+	if frag, err := os.ReadFile(cfg.ShortcutFragmentPath()); err != nil || !strings.Contains(string(frag), `'^oberon-site\.web-youtube-tv$'`) {
 		t.Fatalf("no rule: %v %s", err, frag)
 	}
 	// Config apps can't be removed from the remote; shortcuts can.
-	if st, _ := e.do("DELETE", "/api/shortcuts/web", tok, nil); st == 200 {
-		t.Fatal("removed a config app")
+	if st, _ := e.do("DELETE", "/api/shortcuts/web", tok, nil); st != 400 {
+		t.Fatalf("removing a config app: %d", st)
+	}
+	if st, _ := e.do("DELETE", "/api/shortcuts/nope", tok, nil); st != 404 {
+		t.Fatalf("removing a missing shortcut: %d", st)
 	}
 	if st, _ := e.do("DELETE", "/api/shortcuts/web-youtube-tv", tok, nil); st != 200 {
 		t.Fatalf("remove: %d", st)

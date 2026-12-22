@@ -35,5 +35,10 @@
       };
     };
     screensaver.app = "clock";
+    # Sets a table that Oberon's own defaults set too.
+    umbrielConfig = ''
+      [general]
+      mod_key = "Super"
+    '';
   };
 }

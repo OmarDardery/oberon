@@ -3,8 +3,10 @@
 package apps
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -27,6 +29,8 @@ type Manager struct {
 	procs map[string]*proc // by app ID; "home" is the home screen
 	// onChange is called after a process starts or exits.
 	onChange func()
+	// Output gets what the apps print. Default: stderr.
+	Output io.Writer
 }
 
 type proc struct {
@@ -40,7 +44,7 @@ func New(cfg *config.Config, log *slog.Logger, onChange func()) *Manager {
 	if onChange == nil {
 		onChange = func() {}
 	}
-	return &Manager{cfg: cfg, log: log, procs: map[string]*proc{}, onChange: onChange}
+	return &Manager{cfg: cfg, log: log, procs: map[string]*proc{}, onChange: onChange, Output: os.Stderr}
 }
 
 // Command builds the command line for an app.
@@ -103,7 +107,14 @@ func (m *Manager) Start(id string, args []string, env map[string]string) error {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGTERM}
-	if err := cmd.Start(); err != nil {
+	logs, err := m.logPipe(id)
+	if err != nil {
+		return fmt.Errorf("start %s: %w", id, err)
+	}
+	cmd.Stdout, cmd.Stderr = logs, logs
+	err = cmd.Start()
+	logs.Close() // the app has its own copy
+	if err != nil {
 		return fmt.Errorf("start %s: %w", id, err)
 	}
 	p := &proc{cmd: cmd, started: time.Now(), done: make(chan struct{})}
@@ -117,6 +128,31 @@ func (m *Manager) Start(id string, args []string, env map[string]string) error {
 	}()
 	go m.onChange()
 	return nil
+}
+
+// logPipe returns a file for an app's output. Its lines go to the daemon's own
+// log (the journal) with the app's ID in front. The pipe stays open for as
+// long as any process of the app has it.
+func (m *Manager) logPipe(id string) (*os.File, error) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	go func() {
+		defer r.Close()
+		br := bufio.NewReaderSize(r, 4096)
+		for {
+			// A longer line comes in parts; each part is logged as a line.
+			line, _, err := br.ReadLine()
+			if err != nil {
+				return
+			}
+			if len(line) > 0 {
+				fmt.Fprintf(m.Output, "[%s] %s\n", id, line)
+			}
+		}
+	}()
+	return w, nil
 }
 
 // StartApp starts a configured app.

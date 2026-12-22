@@ -297,6 +297,13 @@ func (t *Tokens) PairingActive() bool {
 	return t.code != "" && t.now().Before(t.expires)
 }
 
+// CancelPairing throws the current code away.
+func (t *Tokens) CancelPairing() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.code = ""
+}
+
 // Revoke removes one token, or all with token == "".
 func (t *Tokens) Revoke(token string) (int, error) {
 	t.mu.Lock()

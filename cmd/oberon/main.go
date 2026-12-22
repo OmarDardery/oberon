@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -46,7 +47,8 @@ Usage:
                                   select, back, home, playpause, volup, ...)
   oberon combo COMBO              press a key combo, for example ctrl+v
   oberon text TEXT...             type text into the focused app
-  oberon screen wake|off          screen power (off dims while a hold is active)
+  oberon screen wake|off          screen power
+  oberon screen idle              for idle services: off, but not during a hold
   oberon hold REASON SECONDS      keep the screen on (0 seconds releases)
   oberon screensaver on|off       idle hooks for Noctalia's idle service
   oberon pair                     show a pairing code on the TV and print it
@@ -183,17 +185,19 @@ func runDaemon(args []string) error {
 	}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Listen(ctx, cfg.Listen, sock) }()
-	d.SetRemoteURLs(remoteURLs(cfg))
-	ran := make(chan struct{})
-	go func() {
-		defer close(ran)
-		_ = d.Run(ctx, homeURL)
-	}()
+	go keepRemoteURLs(ctx, d)
+	ran := make(chan error, 1)
+	go func() { ran <- d.Run(ctx, homeURL) }()
 	select {
 	case <-ctx.Done():
 		err = <-errc
 	case err = <-errc:
 		stop()
+	case err = <-ran:
+		// Umbriel is gone. Exit with an error: the session, or systemd's
+		// restart, starts a fresh daemon that belongs to the new one.
+		stop()
+		return errors.Join(err, <-errc)
 	}
 	// Give the apps their grace period to stop.
 	select {
@@ -201,6 +205,24 @@ func runDaemon(args []string) error {
 	case <-time.After(10 * time.Second):
 	}
 	return err
+}
+
+// keepRemoteURLs keeps the address on the TV current: the network may come up
+// after the daemon, and addresses change.
+func keepRemoteURLs(ctx context.Context, d *daemon.Daemon) {
+	for {
+		urls := remoteURLs(d.Config())
+		d.SetRemoteURLs(urls)
+		wait := 30 * time.Second
+		if len(urls) == 0 {
+			wait = 3 * time.Second
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+	}
 }
 
 // homeURL is where the home screen browser loads its page: always the
@@ -223,6 +245,7 @@ func homeURL(listen string) (string, error) {
 // keepInput connects the virtual keyboard and pointer, and reconnects if the
 // compositor drops them.
 func keepInput(ctx context.Context, d *daemon.Daemon, log *slog.Logger) {
+	retry := time.Second
 	for ctx.Err() == nil {
 		p, err := wl.SocketPath()
 		var in *wl.Input
@@ -234,10 +257,12 @@ func keepInput(ctx context.Context, d *daemon.Daemon, log *slog.Logger) {
 			select {
 			case <-ctx.Done():
 				return
-			case <-time.After(5 * time.Second):
+			case <-time.After(retry):
 			}
+			retry = min(retry*2, 5*time.Second)
 			continue
 		}
+		retry = time.Second
 		log.Info("virtual keyboard connected", "pointer", in.HasPointer(), "idle", in.HasIdle())
 		d.SetInput(in)
 		watchIdle(ctx, d, in, log)
@@ -253,7 +278,12 @@ func keepInput(ctx context.Context, d *daemon.Daemon, log *slog.Logger) {
 	}
 }
 
-// watchIdle starts Oberon's own idle timers, if the config turns them on.
+// quietAfter is how long Umbriel waits without input before it says so. It is
+// short because the daemon does the counting, see its idle.go.
+const quietAfter = time.Second
+
+// watchIdle feeds Umbriel's idle events to the daemon's idle timers, if the
+// config turns them on.
 func watchIdle(ctx context.Context, d *daemon.Daemon, in *wl.Input, log *slog.Logger) {
 	idle := d.Config().Idle
 	if idle.ScreensaverAfter == 0 && idle.ScreenOffAfter == 0 {
@@ -263,29 +293,15 @@ func watchIdle(ctx context.Context, d *daemon.Daemon, in *wl.Input, log *slog.Lo
 		log.Warn("the compositor has no ext_idle_notifier_v1; idle timers are off")
 		return
 	}
-	bg := func(fn func(context.Context) error, what string) func() {
-		return func() {
+	err := in.WatchIdle(quietAfter,
+		func() { d.InputStopped(quietAfter) },
+		func() {
 			c, cancel := context.WithTimeout(ctx, 20*time.Second)
 			defer cancel()
-			if err := fn(c); err != nil {
-				log.Warn(what, "err", err)
-			}
-		}
-	}
-	if idle.ScreensaverAfter > 0 {
-		err := in.WatchIdle(time.Duration(idle.ScreensaverAfter)*time.Second,
-			bg(func(c context.Context) error { return d.Screensaver(c, true) }, "screensaver on"),
-			bg(func(c context.Context) error { return d.Screensaver(c, false) }, "screensaver off"))
-		if err != nil {
-			log.Warn("idle timer", "err", err)
-		}
-	}
-	if idle.ScreenOffAfter > 0 {
-		err := in.WatchIdle(time.Duration(idle.ScreenOffAfter)*time.Second,
-			bg(d.ScreenOff, "screen off"), bg(d.ScreenWake, "screen wake"))
-		if err != nil {
-			log.Warn("idle timer", "err", err)
-		}
+			d.InputResumed(c)
+		})
+	if err != nil {
+		log.Warn("idle timer", "err", err)
 	}
 }
 
@@ -330,7 +346,7 @@ func runClient(cmd string, args []string) error {
 		}
 		r = req{"POST", "/api/text", map[string]string{"text": strings.Join(args, " ")}}
 	case "screen":
-		if err := need(1, "wake|off"); err != nil {
+		if err := need(1, "wake|off|idle"); err != nil {
 			return err
 		}
 		r = req{"POST", "/api/screen", map[string]string{"action": args[0]}}
@@ -465,6 +481,7 @@ func printStatus(raw []byte) error {
 		view = "(something else)"
 	}
 	fmt.Printf("showing:     %s\n", view)
+	fmt.Printf("home page:   loaded=%v\n", s.HomeLoaded)
 	fmt.Printf("screen:      on=%v dimmed=%v screensaver=%v\n", s.ScreenOn, s.Dimmed, s.Screensaver)
 	fmt.Printf("input:       keyboard=%v pointer=%v umbriel=%v\n", s.Keyboard, s.Pointer, s.Connected)
 	for r, until := range s.Holds {
@@ -500,14 +517,48 @@ func remoteURLs(cfg *config.Config) []string {
 	if ip != nil && !ip.IsUnspecified() {
 		return []string{"http://" + net.JoinHostPort(host, port)}
 	}
-	var out []string
-	addrs, _ := net.InterfaceAddrs()
-	for _, a := range addrs {
-		n, ok := a.(*net.IPNet)
-		if !ok || n.IP.IsLoopback() || n.IP.To4() == nil || !n.IP.IsPrivate() {
+	return lanURLs(port)
+}
+
+// lanURLs lists this machine's private addresses, the one on the default
+// route first: that is the network the phone is on.
+func lanURLs(port string) []string {
+	var ips []string
+	// Connecting a UDP socket sends nothing; it only picks the route.
+	if c, err := net.Dial("udp4", "192.0.2.1:9"); err == nil {
+		if a, ok := c.LocalAddr().(*net.UDPAddr); ok && a.IP.IsPrivate() {
+			ips = append(ips, a.IP.String())
+		}
+		c.Close()
+	}
+	ifaces, _ := net.Interfaces()
+	for _, i := range ifaces {
+		if i.Flags&net.FlagUp == 0 || containerIface(i.Name) {
 			continue
 		}
-		out = append(out, "http://"+net.JoinHostPort(n.IP.String(), port))
+		addrs, _ := i.Addrs()
+		for _, a := range addrs {
+			n, ok := a.(*net.IPNet)
+			if !ok || n.IP.IsLoopback() || n.IP.To4() == nil || !n.IP.IsPrivate() || slices.Contains(ips, n.IP.String()) {
+				continue
+			}
+			ips = append(ips, n.IP.String())
+		}
+	}
+	var out []string
+	for _, ip := range ips {
+		out = append(out, "http://"+net.JoinHostPort(ip, port))
 	}
 	return out
+}
+
+// containerIface reports whether a network interface belongs to containers or
+// virtual machines on this host, which a phone can't reach.
+func containerIface(name string) bool {
+	for _, p := range []string{"podman", "docker", "br-", "veth", "virbr", "cni", "lxc", "incusbr", "vnet"} {
+		if strings.HasPrefix(name, p) {
+			return true
+		}
+	}
+	return false
 }

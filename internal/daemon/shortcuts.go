@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -41,6 +42,13 @@ func LoadShortcuts(cfg *config.Config) error {
 	var errs []error
 	for i, s := range list {
 		off := false
+		// An app in the config may have taken the ID since; keep the site.
+		for base, n := s.ID, 2; ; n++ {
+			if _, taken := cfg.App(s.ID); !taken {
+				break
+			}
+			s.ID = fmt.Sprintf("%s-%d", base, n)
+		}
 		errs = append(errs, cfg.AddShortcut(config.App{
 			ID: s.ID, Name: s.Name, URL: s.URL, Icon: s.Icon,
 			Order: 1000 + i, StartOnBoot: &off,
@@ -51,17 +59,40 @@ func LoadShortcuts(cfg *config.Config) error {
 
 var slugRe = regexp.MustCompile(`[^a-z0-9]+`)
 
-// CheckURL accepts http and https addresses only.
+// CheckURL accepts http and https addresses only. Without a scheme, addresses
+// that can only be in the home network get http, everything else https.
 func CheckURL(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if !strings.Contains(raw, "://") {
-		raw = "https://" + raw
+		scheme := "https://"
+		if u, err := url.Parse("http://" + raw); err == nil && homeHost(u.Hostname()) {
+			scheme = "http://"
+		}
+		raw = scheme + raw
 	}
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return "", errors.New("enter a web address starting with http:// or https://")
 	}
 	return u.String(), nil
+}
+
+// homeHost reports whether a host is an IP address or a name that only
+// resolves on the home network. Such services rarely have a certificate.
+func homeHost(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	if host == "" {
+		return false
+	}
+	if net.ParseIP(host) != nil || !strings.Contains(host, ".") {
+		return true
+	}
+	for _, s := range []string{".local", ".lan", ".home.arpa", ".internal", ".localhost"} {
+		if strings.HasSuffix(host, s) {
+			return true
+		}
+	}
+	return false
 }
 
 // AddShortcut adds a website as a tile. It returns the new app's ID.
@@ -114,10 +145,10 @@ func (d *Daemon) AddShortcut(name, rawURL, icon string) (string, error) {
 func (d *Daemon) RemoveShortcut(ctx context.Context, id string) error {
 	a, ok := d.cfg.App(id)
 	if !ok {
-		return fmt.Errorf("no app %q", id)
+		return noApp(id)
 	}
 	if !a.Shortcut {
-		return fmt.Errorf("%s comes from the config; remove it there", a.Name)
+		return errorf(ErrInvalid, "%s comes from the config; remove it there", a.Name)
 	}
 	if err := d.Stop(ctx, id); err != nil {
 		return err

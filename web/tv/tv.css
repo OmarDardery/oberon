@@ -9,7 +9,8 @@
   --beige: #EEE5D3;
   --red: #FF6B6B;
   --muted: #9FB0C3;
-  --serif: "Newsreader", Georgia, "Times New Roman", serif;
+  /* Newsreader if the system has it; otherwise Geist, which the module installs. */
+  --serif: "Newsreader", "Geist", system-ui, sans-serif;
   --sans: "Geist", "Inter", system-ui, sans-serif;
   --mono: "Geist Mono", ui-monospace, "DejaVu Sans Mono", monospace;
   color-scheme: dark;

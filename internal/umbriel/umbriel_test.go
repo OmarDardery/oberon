@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"path/filepath"
 	"strings"
@@ -92,6 +93,35 @@ func TestSubscribe(t *testing.T) {
 	err := c.Subscribe(context.Background(), []string{"workspaces", "theme"}, func(e Event) { events = append(events, e) })
 	if err == nil || len(events) != 2 || events[1].Family != "theme" {
 		t.Fatalf("events %v err %v", events, err)
+	}
+}
+
+// A subscription notices that another process now runs the compositor.
+func TestSubscribeSeesANewCompositor(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.sock")
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	c := &Client{Path: path}
+	for i := 0; i < 2; i++ {
+		if err := c.Subscribe(context.Background(), nil, nil); err == nil || errors.Is(err, ErrReplaced) {
+			t.Fatalf("same process, time %d: %v", i, err)
+		}
+	}
+	c.pid.Store(1) // as if the first subscription had reached another process
+	if err := c.Subscribe(context.Background(), nil, nil); !errors.Is(err, ErrReplaced) {
+		t.Fatalf("new process: %v", err)
 	}
 }
 

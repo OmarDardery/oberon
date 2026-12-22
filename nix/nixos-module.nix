@@ -108,10 +108,23 @@ in
     services.displayManager.sessionPackages = [ session ];
 
     environment.etc."oberon/umbriel-apps.toml".source = appRules;
+    # In a file of its own, so `umbrielConfig` can set the same tables:
+    # Umbriel merges included files, and the main file wins.
+    environment.etc."oberon/umbriel-defaults.toml".text = ''
+      # Settings a TV needs, written by the Oberon NixOS module.
+      [general]
+      # Its panel would cover the home screen until a key is pressed.
+      show_cheatsheet = false
+
+      [input.cursor]
+      # The remote's touchpad brings the pointer back.
+      hide_timeout_ms = 3000
+    '';
     environment.etc."oberon/umbriel.toml".text = ''
       # Umbriel config for the Oberon session, written by the Oberon NixOS module.
       [include.optional]
       files = [
+        "umbriel-defaults.toml",
         "umbriel-apps.toml",
         "$XDG_STATE_HOME/oberon/umbriel-shortcuts.toml",
         "~/.config/oberon/umbriel.toml",
@@ -130,15 +143,20 @@ in
     users.users.${cfg.user} = mkIf cfg.createUser {
       isNormalUser = true;
       description = mkDefault "Oberon TV";
-      extraGroups = [ "video" "audio" "input" ];
+      # Not "input": it would let every program of this user read all
+      # keyboards. Umbriel gets its devices from logind.
+      extraGroups = [ "video" "audio" ];
     };
 
     services.greetd = mkIf cfg.autoLogin {
       enable = true;
-      settings.initial_session = {
+      # The first login after boot, and every later one: greetd refuses to
+      # start without a default session, and uses it to bring the TV back
+      # after the session ends, for example when the compositor crashes.
+      settings = lib.genAttrs [ "initial_session" "default_session" ] (_: {
         user = cfg.user;
         command = lib.getExe session;
-      };
+      });
     };
 
     # Volume buttons use wpctl.

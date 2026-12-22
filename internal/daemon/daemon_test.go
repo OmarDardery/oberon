@@ -112,27 +112,6 @@ func TestKeepOnIdleSkipsScreensaver(t *testing.T) {
 	}
 }
 
-func TestHoldDimsInsteadOfOff(t *testing.T) {
-	d, umb := newTest(t, `,"output":"HDMI-A-1"`)
-	ctx := context.Background()
-	d.Hold("printing", time.Minute)
-	if err := d.ScreenOff(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if !d.Snapshot(false).Dimmed || len(umb.log()) != 0 {
-		t.Fatalf("off during a hold: dimmed=%v %v", d.Snapshot(false).Dimmed, umb.log())
-	}
-	d.ScreenWake(ctx)
-	if d.Snapshot(false).Dimmed || umb.last() != "dpms-on map[output:HDMI-A-1]" {
-		t.Fatalf("wake: %v", umb.log())
-	}
-	d.Hold("printing", 0)
-	d.ScreenOff(ctx)
-	if umb.last() != "dpms-off map[output:HDMI-A-1]" {
-		t.Fatalf("off without a hold: %v", umb.log())
-	}
-}
-
 func TestViewFollowsConfiguredOutput(t *testing.T) {
 	d, _ := newTest(t, `,"output":"HDMI-A-1"`)
 	event(d, "workspaces", `[

@@ -43,11 +43,52 @@ type Server struct {
 	log    *slog.Logger
 	mux    *http.ServeMux
 	hosts  map[string]bool // allowed host names besides IP literals
+
+	liveMu sync.Mutex
+	live   map[*liveConn]struct{}
+}
+
+// liveConn is an open event stream or input socket of a paired phone.
+type liveConn struct {
+	token string
+	close func()
+}
+
+// keepLive registers a phone's long-lived connection, so that forgetting the
+// phone closes it. The returned function ends the registration.
+func (s *Server) keepLive(r *http.Request, close func()) func() {
+	if s.level(r) != Remote {
+		return func() {}
+	}
+	c := &liveConn{token: requestToken(r), close: close}
+	s.liveMu.Lock()
+	s.live[c] = struct{}{}
+	s.liveMu.Unlock()
+	// Forgotten between the check at the door and now.
+	if !s.tokens.Valid(c.token) {
+		close()
+	}
+	return func() {
+		s.liveMu.Lock()
+		delete(s.live, c)
+		s.liveMu.Unlock()
+	}
+}
+
+// dropForgotten closes the connections of phones that are no longer paired.
+func (s *Server) dropForgotten() {
+	s.liveMu.Lock()
+	defer s.liveMu.Unlock()
+	for c := range s.live {
+		if !s.tokens.Valid(c.token) {
+			c.close()
+		}
+	}
 }
 
 // New builds the handler.
 func New(d *daemon.Daemon, tokens *Tokens, log *slog.Logger) *Server {
-	s := &Server{d: d, tokens: tokens, log: log, mux: http.NewServeMux(), hosts: allowedHosts(d)}
+	s := &Server{d: d, tokens: tokens, log: log, mux: http.NewServeMux(), hosts: allowedHosts(d), live: map[*liveConn]struct{}{}}
 	s.routes()
 	return s
 }
@@ -143,17 +184,22 @@ func (s *Server) LocalHandler() http.Handler {
 	})
 }
 
+func requestToken(r *http.Request) string {
+	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
+		return strings.TrimPrefix(h, "Bearer ")
+	}
+	if r.Method == http.MethodGet && (r.URL.Path == "/api/events" || r.URL.Path == "/api/ws") {
+		// EventSource and WebSocket can't set headers in browsers.
+		return r.URL.Query().Get("token")
+	}
+	return ""
+}
+
 func (s *Server) level(r *http.Request) Level {
 	if l, ok := r.Context().Value(levelKey{}).(Level); ok {
 		return l
 	}
-	tok := ""
-	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
-		tok = strings.TrimPrefix(h, "Bearer ")
-	} else if r.Method == http.MethodGet && (r.URL.Path == "/api/events" || r.URL.Path == "/api/ws") {
-		// EventSource and WebSocket can't set headers in browsers.
-		tok = r.URL.Query().Get("token")
-	}
+	tok := requestToken(r)
 	if tok == "" {
 		return None
 	}
@@ -195,7 +241,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/apps/{id}/{action}", s.need(Remote, s.appAction))
 	s.mux.HandleFunc("POST /api/shortcuts", s.need(Remote, s.addShortcut))
 	s.mux.HandleFunc("DELETE /api/shortcuts/{id}", s.need(Remote, s.removeShortcut))
-	s.mux.HandleFunc("POST /api/home", s.need(Remote, s.simple(s.d.Home)))
+	s.mux.HandleFunc("POST /api/home", s.need(Remote, s.simple(s.d.UserHome)))
 	s.mux.HandleFunc("POST /api/overview", s.need(Remote, s.simple(s.d.Overview)))
 	s.mux.HandleFunc("POST /api/key", s.need(Remote, s.key))
 	s.mux.HandleFunc("POST /api/text", s.need(Remote, s.text))
@@ -204,6 +250,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/screen/hold", s.need(Local, s.hold))
 	s.mux.HandleFunc("POST /api/screensaver", s.need(Local, s.screensaver))
 	s.mux.HandleFunc("POST /api/pair/start", s.pairStart)
+	s.mux.HandleFunc("DELETE /api/pair/start", s.need(Home, s.pairCancel))
 	s.mux.HandleFunc("POST /api/pair", s.pair)
 	s.mux.HandleFunc("DELETE /api/pair", s.need(Remote, s.unpair))
 	s.mux.HandleFunc("GET /api/devices", s.need(Remote, s.devices))
@@ -226,6 +273,9 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	withCode := s.level(r) >= Home
+	ctx, stop := context.WithCancel(r.Context())
+	defer stop()
+	defer s.keepLive(r, stop)()
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Accel-Buffering", "no")
@@ -251,7 +301,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	}
 	for {
 		select {
-		case <-r.Context().Done():
+		case <-ctx.Done():
 			return
 		case <-ch:
 			// Coalesce bursts (window snapshots come up to every 16 ms).
@@ -291,6 +341,14 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 	defer conn.Close()
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
+	defer s.keepLive(r, func() { cancel(); conn.Close() })()
+	// A drag cut off by a lost connection must not leave the button down.
+	dragging := false
+	defer func() {
+		if dragging {
+			_ = s.d.PointerEvent(context.WithoutCancel(ctx), daemon.Pointer{Type: "up"})
+		}
+	}()
 	go func() {
 		t := time.NewTicker(wsPingEvery)
 		defer t.Stop()
@@ -339,7 +397,7 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 				}()
 				c, cancel := context.WithTimeout(ctx, 20*time.Second)
 				defer cancel()
-				if err := s.d.Open(c, id); err != nil {
+				if err := s.d.UserOpen(c, id); err != nil {
 					s.log.Warn("open", "app", id, "err", err)
 					reply(map[string]string{"error": err.Error(), "id": id})
 					return
@@ -347,6 +405,12 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 				reply(map[string]string{"ok": "open", "id": id})
 			}(m.ID)
 			continue
+		}
+		switch m.T {
+		case "down":
+			dragging = true
+		case "up":
+			dragging = false
 		}
 		if err := s.handleInput(ctx, lvl, m); err != nil {
 			reply(map[string]string{"error": err.Error()})
@@ -383,7 +447,7 @@ func (s *Server) appAction(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch action {
 	case "open":
-		err = s.d.Open(ctx, id)
+		err = s.d.UserOpen(ctx, id)
 	case "restart":
 		err = s.d.Restart(ctx, id)
 	case "stop":
@@ -465,8 +529,14 @@ func (s *Server) screen(w http.ResponseWriter, r *http.Request) {
 		respond(w, s.d.ScreenWake(r.Context()))
 	case "off":
 		respond(w, s.d.ScreenOff(r.Context()))
+	case "idle":
+		if s.level(r) < Local {
+			writeErr(w, http.StatusForbidden, errors.New("only allowed on the local socket"))
+			return
+		}
+		respond(w, s.d.IdleScreenOff(r.Context()))
 	default:
-		writeErr(w, http.StatusBadRequest, fmt.Errorf("action must be wake or off"))
+		writeErr(w, http.StatusBadRequest, errors.New("action must be wake, off or idle"))
 	}
 }
 
@@ -539,6 +609,13 @@ func (s *Server) pairStart(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
+// pairCancel takes the code off the TV.
+func (s *Server) pairCancel(w http.ResponseWriter, r *http.Request) {
+	s.tokens.CancelPairing()
+	s.d.StopPairing()
+	respond(w, nil)
+}
+
 func (s *Server) pair(w http.ResponseWriter, r *http.Request) {
 	if !sameOrigin(w, r) {
 		return
@@ -576,6 +653,7 @@ func (s *Server) unpair(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		n, err := s.tokens.Revoke("")
+		s.dropForgotten()
 		if err != nil {
 			respond(w, err)
 			return
@@ -585,6 +663,7 @@ func (s *Server) unpair(w http.ResponseWriter, r *http.Request) {
 	}
 	tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	n, err := s.tokens.Revoke(tok)
+	s.dropForgotten()
 	if err != nil {
 		respond(w, err)
 		return
@@ -614,6 +693,7 @@ func (s *Server) devices(w http.ResponseWriter, r *http.Request) {
 // forgetDevice unpairs one phone by its ID from the device list.
 func (s *Server) forgetDevice(w http.ResponseWriter, r *http.Request) {
 	n, err := s.tokens.RevokeID(r.PathValue("id"))
+	s.dropForgotten()
 	if err != nil {
 		respond(w, err)
 		return

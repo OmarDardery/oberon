@@ -1,6 +1,6 @@
 # The "Oberon" login session: Umbriel started with Oberon's own Umbriel config,
 # with the Oberon daemon running inside it.
-{ lib, writeTextFile, symlinkJoin, writeShellScript, umbriel, systemd }:
+{ lib, writeTextFile, symlinkJoin, writeShellScript, umbriel, systemd, coreutils }:
 
 let
   script = writeShellScript "oberon-session" ''
@@ -13,9 +13,15 @@ let
     # Umbriel's config includes $XDG_STATE_HOME/oberon/umbriel-shortcuts.toml,
     # where the daemon writes website shortcut rules; give it the same default.
     export XDG_STATE_HOME="''${XDG_STATE_HOME:-$HOME/.local/state}"
+    started=$(${coreutils}/bin/date +%s)
     ${umbriel}/bin/start-umbriel
     status=$?
     ${systemd}/bin/systemctl --user unset-environment OBERON_SESSION OBERON_UMBRIEL_ARGS 2>/dev/null
+    # greetd logs in again as soon as this ends. If Umbriel can't start at
+    # all, don't spin.
+    if [ $(($(${coreutils}/bin/date +%s) - started)) -lt 10 ]; then
+      ${coreutils}/bin/sleep 5
+    fi
     exit $status
   '';
 in

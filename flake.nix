@@ -155,6 +155,22 @@
                 touch $out
               '';
 
+          # The phone page in a real browser: see internal/remote/browser_test.go.
+          phone-page =
+            pkgs.runCommand "oberon-phone-page"
+              {
+                nativeBuildInputs = with pkgs; [ go nodejs ];
+                src = oberon.src;
+              }
+              ''
+                export HOME=$TMPDIR GOCACHE=$TMPDIR/go-cache GOFLAGS=-mod=mod CGO_ENABLED=0
+                export FONTCONFIG_FILE=${pkgs.makeFontsConf { fontDirectories = [ pkgs.geist-font ]; }}
+                cp -r $src $TMPDIR/src && chmod -R u+w $TMPDIR/src && cd $TMPDIR/src
+                OBERON_CHROMIUM=${nixpkgs.lib.getExe pkgs.chromium} go test ./internal/remote -run TestPhonePage -v | tee log
+                grep -q -- "--- PASS: TestPhonePage" log
+                touch $out
+              '';
+
           # The module's config.json passes the daemon's own checks, and the
           # Umbriel config it installs for the Oberon session passes the pinned Umbriel's
           # `umbriel config validate`.
@@ -167,6 +183,7 @@
                 mkdir -p $TMPDIR/xdg/umbriel
                 cp ${etc."oberon/umbriel.toml".source} $TMPDIR/xdg/umbriel/config.toml
                 cp ${etc."oberon/umbriel-apps.toml".source} $TMPDIR/xdg/umbriel/umbriel-apps.toml
+                cp ${etc."oberon/umbriel-defaults.toml".source} $TMPDIR/xdg/umbriel/umbriel-defaults.toml
                 umbriel config validate -c $TMPDIR/xdg/umbriel/config.toml
                 grep -q "app-mainsail" $TMPDIR/xdg/umbriel/umbriel-apps.toml
                 grep -q "umbriel \$OBERON_UMBRIEL_ARGS" ${pkgs.writeText "umbriel-exec" (toString nixos.config.systemd.user.services.umbriel.serviceConfig.ExecStart)}
@@ -201,6 +218,13 @@
 
           # The whole example system builds: Umbriel, greetd, Chromium, Oberon.
           example-host = nixos.config.system.build.toplevel;
+        }
+        // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
+          # Boots the TV in a virtual machine; needs KVM.
+          boot = import ./nix/boot-test.nix {
+            inherit pkgs;
+            module = self.nixosModules.default;
+          };
         }
       );
     };

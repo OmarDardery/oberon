@@ -284,7 +284,22 @@ function runMenu(i) {
 
 // ---------- Input ----------
 
+// A keyboard plugged into the TV types into this page even when the screen is
+// off or the screensaver covers it. Like on the phone, that first key only
+// wakes the TV.
+const asleep = () => !!state && (state.screensaver || !state.screenOn);
+
 document.addEventListener('keydown', (e) => {
+  if (asleep()) {
+    e.preventDefault();
+    return;
+  }
+  if (state?.pairing?.code) {
+    // The code covers the screen; keys shouldn't press what's behind it.
+    e.preventDefault();
+    if (e.key === 'Escape') act('Couldn’t close the code', () => api('/api/pair/start', undefined, 'DELETE'));
+    return;
+  }
   const dir = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' }[e.key];
   if (menu) {
     e.preventDefault();

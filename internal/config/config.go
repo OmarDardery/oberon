@@ -41,9 +41,9 @@ type Config struct {
 	// Screensaver configures what `oberon screensaver on` shows.
 	Screensaver Screensaver `json:"screensaver"`
 	// Idle turns on Oberon's own idle timers. Leave them at 0 when another
-	// idle service (Noctalia's) calls `oberon screensaver` and `oberon screen`.
+	// idle service (Noctalia's) calls `oberon screensaver` and `oberon screen idle`.
 	Idle Idle `json:"idle"`
-	// Screen configures what `oberon screen off` does while a hold is active.
+	// Screen configures what the idle timer does while a hold is active.
 	Screen Screen `json:"screen"`
 	// Volume holds the commands the remote's volume buttons run.
 	Volume Volume `json:"volume"`
@@ -73,13 +73,14 @@ type Screensaver struct {
 type Idle struct {
 	// ScreensaverAfter shows the screensaver after this much idle time.
 	ScreensaverAfter int `json:"screensaverAfter"`
-	// ScreenOffAfter turns the screen off (or dims it during a hold).
+	// ScreenOffAfter turns the screen off, or, during a hold, dims it and
+	// turns it off when the hold ends.
 	ScreenOffAfter int `json:"screenOffAfter"`
 }
 
 // Screen config.
 type Screen struct {
-	// DimCommand runs instead of turning the screen off while a hold is active.
+	// DimCommand runs when the idle timer fires while a hold is active.
 	DimCommand []string `json:"dimCommand"`
 	// UndimCommand runs when the screen wakes after a dim.
 	UndimCommand []string `json:"undimCommand"`
@@ -127,7 +128,8 @@ type App struct {
 	KeepOnIdle bool `json:"keepOnIdle"`
 	// BackKey is the key combo the remote's Back button sends in this app,
 	// for example "alt+left". Default "alt+left" for web apps (a page back
-	// in the browser) and "escape" for native apps.
+	// in the browser) and "escape" for native apps. "@home" goes to the home
+	// screen instead of sending a key.
 	BackKey string `json:"backKey"`
 	// Env adds environment variables.
 	Env map[string]string `json:"env"`
@@ -143,6 +145,9 @@ func (a App) WaylandAppID() string {
 	if a.AppID != "" {
 		return a.AppID
 	}
+	if a.Shortcut {
+		return "oberon-site." + a.ID
+	}
 	return "oberon." + a.ID
 }
 
@@ -154,8 +159,19 @@ func (a App) Starts() bool {
 	return a.IsWeb()
 }
 
-// Workspace is the Umbriel workspace name the app lives on.
-func (a App) Workspace() string { return "app-" + a.ID }
+// Workspace is the Umbriel workspace name the app lives on. Website shortcuts
+// have their own prefix, here and in WaylandAppID, so one saved earlier can
+// never clash with an app added to the config later: Umbriel rejects its whole
+// config when two rules name the same workspace.
+func (a App) Workspace() string {
+	if a.Shortcut {
+		return "site-" + a.ID
+	}
+	return "app-" + a.ID
+}
+
+// BackHome as an app's BackKey makes the remote's Back go to the home screen.
+const BackHome = "@home"
 
 // Back is the back key combo.
 func (a App) Back() string {
@@ -254,7 +270,7 @@ func (c *Config) fill() error {
 		if a.AppID != "" && !appIDPattern.MatchString(a.AppID) {
 			errs = append(errs, fmt.Errorf("app %q: appId may only hold letters, digits, dots, dashes and underscores", id))
 		}
-		if _, err := ParseCombo(a.Back()); err != nil {
+		if _, err := ParseCombo(a.Back()); err != nil && a.Back() != BackHome {
 			errs = append(errs, fmt.Errorf("app %q: backKey: %w", id, err))
 		}
 		c.Apps[id] = a

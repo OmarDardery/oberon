@@ -11,6 +11,9 @@ let state = null;
 let ws = null;
 let wsBackoff = 500;
 let events = null;
+let eventsBackoff = 1000;
+let eventsTimer = null;
+let wsTimer = null;
 
 // ---------- Settings (kept on this phone) ----------
 
@@ -62,6 +65,9 @@ function showPair(msg) {
 function forget() {
   token = '';
   localStorage.removeItem('oberon-token');
+  clearTimeout(eventsTimer);
+  clearTimeout(wsTimer);
+  clearTimeout(offlineTimer);
   if (events) events.close();
   if (ws) ws.close();
   showPair();
@@ -124,6 +130,7 @@ function start() {
 let offlineTimer;
 
 function connectEvents() {
+  clearTimeout(eventsTimer);
   if (events) events.close();
   events = new EventSource('/api/events?token=' + encodeURIComponent(token));
   events.addEventListener('state', (e) => {
@@ -136,6 +143,13 @@ function connectEvents() {
     offlineTimer = setTimeout(() => {
       if (!events || events.readyState !== 1) $('offline').hidden = false;
     }, 3000);
+    // The browser retries a dropped connection itself, but gives up for good
+    // on an error answer, such as a proxy's 502 while Oberon restarts.
+    if (events.readyState === 2) {
+      clearTimeout(eventsTimer);
+      eventsTimer = setTimeout(connectEvents, eventsBackoff);
+      eventsBackoff = Math.min(eventsBackoff * 2, 10000);
+    }
     // A revoked token also shows up as an error; check it.
     try {
       await api('/api/state');
@@ -144,6 +158,7 @@ function connectEvents() {
     }
   };
   events.onopen = () => {
+    eventsBackoff = 1000;
     clearTimeout(offlineTimer);
     $('offline').hidden = true;
     setConn();
@@ -151,8 +166,10 @@ function connectEvents() {
 }
 
 function connectWS() {
+  clearTimeout(wsTimer);
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  ws = new WebSocket(`${proto}//${location.host}/api/ws?token=${encodeURIComponent(token)}`);
+  const sock = new WebSocket(`${proto}//${location.host}/api/ws?token=${encodeURIComponent(token)}`);
+  ws = sock;
   ws.onopen = () => {
     wsBackoff = 500;
     setConn();
@@ -164,12 +181,24 @@ function connectWS() {
     } catch (_) {}
   };
   ws.onclose = () => {
+    if (ws !== sock) return; // replaced by a newer one
     setConn();
     if (!token) return;
-    setTimeout(connectWS, wsBackoff);
+    wsTimer = setTimeout(connectWS, wsBackoff);
     wsBackoff = Math.min(wsBackoff * 2, 8000);
   };
 }
+
+// Phones cut connections of a page in the background. Reconnect at once when
+// the person comes back to it, instead of waiting for the next retry.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !token || $('main').hidden) return;
+  if (!events || events.readyState !== 1) connectEvents();
+  if (!ws || ws.readyState > 1) {
+    wsBackoff = 500;
+    connectWS();
+  }
+});
 
 function setConn() {
   const ok = ws && ws.readyState === 1 && events && events.readyState === 1;
@@ -273,6 +302,7 @@ document.addEventListener('pointerdown', (e) => {
   b.classList.add('pressed');
   const k = b.dataset.key;
   const hold = b.dataset.hold;
+  if (b.closest('#kb')) finishTyping(k);
   let held = false;
   let repDelay;
   let repInt;
@@ -295,7 +325,7 @@ document.addEventListener('pointerdown', (e) => {
     clearTimeout(repDelay);
     clearInterval(repInt);
     if (hold && !held) key(k);
-    if (b.closest('#kb')) input.focus();
+    if (b.closest('#kb') && document.activeElement !== input) input.focus();
     b.removeEventListener('pointerup', end);
     b.removeEventListener('pointercancel', end);
     b.removeEventListener('pointerleave', end);
@@ -437,20 +467,24 @@ $('rclick').onclick = () => {
 
 // ---------- Keyboard ----------
 //
-// "Type as I go" keeps one space in the field as a sentinel. Phone keyboards
-// don't reliably send key events, so each input event is diffed against the
-// sentinel: anything after it is typed, anything removed is a Backspace.
+// "Type as I go" compares the field with what the TV already has and sends the
+// difference: Backspaces for what went away, then the new text. That works on
+// phone keyboards, which report a word while it is still being composed,
+// correct it afterwards, and send no reliable key events. The field starts
+// with a space, so a Backspace in an otherwise empty field still shows up.
 
 const kb = $('kb');
 const input = $('kb-input');
 const SENTINEL = ' ';
 let composing = false;
+let sent = ''; // what the TV has of the field's text
 
 function live() {
   return $('kb-live').checked;
 }
 
 function resetInput() {
+  sent = '';
   if (live()) {
     input.value = SENTINEL;
     input.setSelectionRange(1, 1);
@@ -468,6 +502,7 @@ $('kb-close').onclick = () => {
   kb.hidden = true;
 };
 $('kb-live').onchange = () => {
+  sent = '';
   input.value = live() ? SENTINEL : '';
   $('kb-send').hidden = live();
   input.focus();
@@ -478,13 +513,12 @@ input.addEventListener('compositionend', () => {
   composing = false;
   diff();
 });
-input.addEventListener('input', () => {
-  if (!composing) diff();
-});
+input.addEventListener('input', diff);
 input.addEventListener('keydown', (e) => {
-  if (!live()) return;
+  if (!live() || e.isComposing) return;
   if (e.key === 'Enter') {
     e.preventDefault();
+    finishTyping('enter');
     key('enter');
   }
 });
@@ -492,16 +526,55 @@ input.addEventListener('keydown', (e) => {
 function diff() {
   if (!live()) return;
   const v = input.value;
-  if (v.length < SENTINEL.length || !v.startsWith(SENTINEL)) {
-    // The sentinel itself was deleted: that's one Backspace.
-    key('backspace');
-  } else {
-    const typed = v.slice(SENTINEL.length);
-    const parts = typed.split('\n');
-    parts.forEach((part, i) => {
+  if (!v.startsWith(SENTINEL)) {
+    // The leading space was deleted. With no text left that is one
+    // Backspace; otherwise the keyboard replaced the whole field.
+    if (!v && !sent) key('backspace');
+    else sendDiff(v);
+    if (!composing) resetInput();
+    return;
+  }
+  sendDiff(v.slice(SENTINEL.length));
+  // Start afresh between words, so the field doesn't grow without end. Not
+  // during a composition: the keyboard would lose track of its word.
+  if (!composing && /\s$/.test(sent)) resetInput();
+}
+
+function sendDiff(text) {
+  const old = Array.from(sent);
+  const now = Array.from(text);
+  let same = 0;
+  while (same < old.length && same < now.length && old[same] === now[same]) same++;
+  for (let i = same; i < old.length; i++) key('backspace');
+  now
+    .slice(same)
+    .join('')
+    .split('\n')
+    .forEach((part, i) => {
+      if (i > 0) key('enter');
       if (part) send({ t: 'text', s: part });
-      if (i < parts.length - 1) key('enter');
     });
+  sent = text;
+}
+
+// finishTyping runs before the sheet's own keys, which act on the TV and not
+// on this field: everything typed so far goes out first.
+function finishTyping(k) {
+  if (!live()) {
+    if (k === 'enter' && input.value) {
+      send({ t: 'text', s: input.value });
+      input.value = '';
+    }
+    return;
+  }
+  diff();
+  if (composing) {
+    // Leaving the field is the only way to end the keyboard's composition.
+    input.blur();
+    composing = false;
+    resetInput();
+    input.focus();
+    return;
   }
   resetInput();
 }
