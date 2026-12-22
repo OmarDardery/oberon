@@ -17,7 +17,7 @@ export function storeIcon(a, token) {
 export const tileFor = (state, a) => (state?.apps || []).find((t) => t.installed === a.id || (t.id === a.app && !t.installed));
 
 export function jobText(j) {
-  const doing = { install: `Installing ${j.name}`, remove: `Removing ${j.name}`, update: 'Updating the TV' }[j.kind];
+  const doing = { install: `Installing ${j.name}`, remove: `Removing ${j.name}`, update: 'Updating the TV', connect: `Switching to ${j.name}`, sync: `Syncing with ${j.name}`, disconnect: 'Switching to the config on the TV', back: 'Going back' }[j.kind];
   switch (j.phase) {
     case 'checking':
       return `${doing}: getting ready…`;

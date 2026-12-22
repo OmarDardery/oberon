@@ -16,6 +16,7 @@ import (
 
 	"github.com/OmarDardery/oberon/internal/config"
 	"github.com/OmarDardery/oberon/internal/profile"
+	"github.com/OmarDardery/oberon/internal/source"
 )
 
 // fakeSys stands for a machine. Its systems are the text of the files they
@@ -32,13 +33,23 @@ type fakeSys struct {
 	apps          []profile.App
 	pkg           string // a folder with a menu entry
 	nixpkgs       string
+	// The repository's newest commit, and what its config is like.
+	commit  string
+	plan    Plan
+	offers  Offers
+	lockErr error
+	online  func(system string) bool
 }
 
-func (f *fakeSys) Evaluate(_ context.Context, dir string) (Plan, error) {
+func (f *fakeSys) Evaluate(_ context.Context, dir string, _ []string) (Plan, error) {
 	conf, err := os.ReadFile(filepath.Join(dir, "configuration.nix"))
 	lock, _ := os.ReadFile(filepath.Join(dir, "flake.lock"))
 	f.built = string(conf) + "|" + string(lock)
-	return Plan{Drv: "x"}, errors.Join(err, f.evalErr)
+	if flake, _ := source.Read(dir); flake != nil {
+		f.built = flake.Output + " at " + flake.Commit
+	}
+	f.plan.Drv = "x"
+	return f.plan, errors.Join(err, f.evalErr)
 }
 func (f *fakeSys) Preview(_ context.Context, t Target) (Preview, error) { return f.preview, nil }
 func (f *fakeSys) Build(_ context.Context, t Target, _ int64, p func(float64)) ([]string, error) {
@@ -78,8 +89,19 @@ func (f *fakeSys) UpgradeApps(_ context.Context, t Target, names []string) error
 	}
 	return nil
 }
-func (f *fakeSys) UpdateLock(_ context.Context, dir string) error {
-	return os.WriteFile(filepath.Join(dir, "flake.lock"), []byte("new"), 0o600)
+func (f *fakeSys) UpdateLock(_ context.Context, dir string, _ []string) error {
+	lock := "new"
+	if text, _ := os.ReadFile(filepath.Join(dir, "flake.nix")); strings.Contains(string(text), "github:me/tv") {
+		lock = `{"root":"root","nodes":{"root":{"inputs":{"config":"config"}},"config":{"original":{"type":"github","owner":"me","repo":"tv"},"locked":{"rev":"` + f.commit + `","lastModified":5}}}}`
+	}
+	return errors.Join(f.lockErr, os.WriteFile(filepath.Join(dir, "flake.lock"), []byte(lock), 0o600))
+}
+func (f *fakeSys) Offers(context.Context, string, []string) (Offers, error) { return f.offers, nil }
+func (f *fakeSys) Newest(context.Context, string, []string) (string, error) {
+	return f.commit, f.lockErr
+}
+func (f *fakeSys) Online(context.Context) bool {
+	return f.online == nil || f.online(f.current)
 }
 func (f *fakeSys) Current() string                                { return f.current }
 func (f *fakeSys) Next() string                                   { return f.next }
@@ -103,10 +125,12 @@ func setup(t *testing.T) (*Service, *fakeSys) {
 	flake := filepath.Join(dir, "nixos")
 	os.Mkdir(flake, 0o755)
 	os.WriteFile(flake+"/configuration.nix", []byte("mine"), 0o644)
+	os.WriteFile(flake+"/flake.nix", []byte("my flake"), 0o644)
+	os.WriteFile(flake+"/machine.nix", []byte("my disks"), 0o644)
 	os.WriteFile(flake+"/flake.lock", []byte("old"), 0o644)
 	os.MkdirAll(dir+"/pkg/share/applications", 0o755)
 	os.WriteFile(dir+"/pkg/share/applications/app.desktop", []byte("[Desktop Entry]\nName=App\nExec=app\n"), 0o644)
-	sys := &fakeSys{current: "mine|old", next: "mine|old", pkg: dir + "/pkg", nixpkgs: "/nix/store/one-source"}
+	sys := &fakeSys{current: "mine|old", next: "mine|old", pkg: dir + "/pkg", nixpkgs: "/nix/store/one-source", plan: Plan{Oberon: true}}
 	s := &Service{
 		Flake: flake, State: dir + "/state", Sys: sys,
 		Catalog: newCatalog([]CatalogApp{{ID: "vlc", Name: "VLC"}, {ID: "spotify", Name: "Spotify", Unfree: true}, {ID: "kdePackages.kate", Name: "Kate"}, {ID: "steam", Name: "Steam", Unfree: true}}, "x86_64-linux"),
@@ -218,7 +242,7 @@ func TestFailedUpdateChangesNothing(t *testing.T) {
 	} {
 		s, sys := setup(t)
 		tc.prepare(s, sys)
-		s.Update()
+		s.Update(false)
 		if j := wait(t, s); j.Phase != "failed" || !strings.Contains(j.Error, tc.want) {
 			t.Errorf("%s: %+v", name, j)
 		}
@@ -259,7 +283,7 @@ func TestUpdate(t *testing.T) {
 	s, sys := setup(t)
 	sys.apps = []profile.App{{Name: "kate", Package: "kdePackages.kate", From: "path:/nix/store/one-source?x"}}
 	sys.onBuild = func() { sys.nixpkgs = "/nix/store/two-source" }
-	s.Update()
+	s.Update(false)
 	if j := wait(t, s); j.Phase != "done" || !strings.Contains(j.Note, "Restart") {
 		t.Fatalf("%+v", j)
 	}
@@ -269,14 +293,14 @@ func TestUpdate(t *testing.T) {
 	if sys.apps[0].From != "path:/nix/store/two-source?x" {
 		t.Fatalf("%+v", sys.apps)
 	}
-	s.Update()
+	s.Update(false)
 	if j := wait(t, s); j.Note != "Everything is up to date." {
 		t.Fatalf("%+v", j)
 	}
 	sys.nixpkgs = "/nix/store/three-source"
 	sys.onBuild = nil
 	sys.preview = Preview{Drv: "/a.drv", Build: []string{"/a.drv"}}
-	s.Update()
+	s.Update(false)
 	if j := wait(t, s); !strings.Contains(j.Note, "old version: Kate") || len(sys.apps) != 1 {
 		t.Fatalf("%+v", j)
 	}
@@ -372,10 +396,11 @@ func TestSocket(t *testing.T) {
 		t.Fatalf("%+v %v", st, err)
 	}
 	var e *StatusError
-	if _, err := c.Install(ctx, "vlc", false, "0000"); !errors.As(err, &e) || e.Code != 403 {
+	if _, err := false, c.Do(ctx, "install", Request{Package: "vlc", PIN: "0000"}, nil); !errors.As(err, &e) || e.Code != 403 {
 		t.Errorf("wrong PIN: %v", err)
 	}
-	if j, err := c.Install(ctx, "vlc", false, "2468"); err != nil || j.Name != "VLC" {
+	var j Job
+	if err := c.Do(ctx, "install", Request{Package: "vlc", PIN: "2468"}, &j); err != nil || j.Name != "VLC" {
 		t.Errorf("%+v %v", j, err)
 	}
 	wait(t, s)

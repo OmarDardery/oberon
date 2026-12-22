@@ -1,0 +1,106 @@
+// Uses the config from GitHub and the variables on the phone page, and signs in
+// on the TV page, for TestSystemPages.
+import { click, cmd, done, js, press, screen, shot, until } from './driver.mjs';
+
+const [, url, token, boot] = process.argv.slice(2);
+const shown = (id) => `!document.getElementById(${JSON.stringify(id)}).hidden`;
+const has = (t, sel = '#repo-body') => until(`document.querySelector(${JSON.stringify(sel)}).textContent.includes(${JSON.stringify(t)})`);
+const act = (what) => click(`#repo-body [data-do="${what}"]`);
+const go = async () => {
+  await until(shown('pin'));
+  await click('#pin-go');
+  await until(`document.getElementById('pin').hidden`);
+};
+
+await screen(390, 760, true, 2);
+await cmd('Emulation.setTouchEmulationEnabled', { enabled: true });
+await cmd('Page.enable');
+await cmd('Page.navigate', { url });
+await until('document.readyState === "complete"');
+await js(`localStorage.setItem('oberon-token', ${JSON.stringify(token)})`);
+await cmd('Page.reload');
+await until(`document.getElementById('conn')?.classList.contains('ok')`);
+await click('#settings-open');
+await until(shown('system'));
+await shot('phone-settings');
+await click('#repo-open');
+await has('Choose a repository');
+await shot('phone-repo-0-off');
+await act('choose');
+await has('Sign in to GitHub');
+await shot('phone-repo-1-choose');
+await act('signin');
+await until(shown('pin'));
+await js(`document.getElementById('pin-in').value = '1234'`);
+await go();
+await done('sign in');
+await has('WDJB-MJHT');
+await shot('phone-repo-2-code');
+await done('code');
+await until(`document.querySelectorAll('#repo-body [data-repo]').length === 2`); // it knows the PIN now
+await shot('phone-repo-3-repos');
+await click('#repo-body [data-repo="omar/tv"]');
+await has('several configurations');
+await done('look');
+await click('#repo-body [data-output$="living-room"]');
+await until(`document.querySelector('[data-output$="living-room"]').getAttribute('aria-checked') === 'true'`);
+await shot('phone-repo-4-found');
+await act('connect');
+await until(shown('pin'));
+await shot('phone-repo-5-connect');
+await go();
+await done('connect');
+await until(`document.querySelector('#job span')?.textContent.includes('Switching to omar/tv: 20%')`);
+await until(`document.querySelector('[data-do="choose"]').disabled`);
+await done('busy');
+await has('newer commit');
+await shot('phone-repo-6-failed');
+await done('failed');
+await has('Commit 2222222');
+await shot('phone-repo-7-following');
+await act('sync');
+await go();
+await done('sync');
+await act('back');
+await go();
+await done('back');
+await click('#repo-close');
+await click('#env-open');
+await until(`document.querySelectorAll('#env-app option').length > 1`);
+await js(`document.getElementById('env-name').value = 'TZ'; document.getElementById('env-value').value = 'Africa/Cairo'`);
+await shot('phone-env');
+await click('#env-form button');
+await go();
+await until(`document.querySelector('#vars code')?.textContent === 'TZ'`);
+await done('variable');
+await click('#vars [data-i]');
+await go();
+await until(`!document.querySelector('#vars code')`);
+await done('variable removed');
+
+// The TV.
+await cmd('Emulation.setTouchEmulationEnabled', { enabled: false });
+await screen(1366, 768, false);
+await cmd('Page.navigate', { url: `${url}tv/#boot=${boot}` });
+await until(shown('settings'));
+await js(`document.getElementById('settings').click()`);
+const item = async (t) => {
+  await until(`[...document.querySelectorAll('.menu-item')].some((b) => b.textContent === ${JSON.stringify(t)})`);
+  await js(`[...document.querySelectorAll('.menu-item')].find((b) => b.textContent === ${JSON.stringify(t)}).click()`);
+};
+await shot('tv-settings');
+await item('Config from GitHub');
+await has('omar/tv, commit 2222222', '#menu-text');
+await shot('tv-repo');
+await item('Sign in to GitHub');
+await until(shown('pin'));
+for (const c of '1234') await press(c);
+await press('Enter');
+await until(`document.getElementById('pin').hidden`);
+await done('tv sign in');
+await until(`${shown('hub')} && document.getElementById('hub-code').textContent === 'WDJB-MJHT' && !!document.querySelector('#hub-qr svg')`);
+await shot('tv-code');
+await done('tv code');
+await until(`document.getElementById('hub').hidden && document.getElementById('toast').textContent.includes('Signed in to GitHub as omar')`);
+await done('tv signed in');
+process.exit(0);

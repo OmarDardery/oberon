@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
@@ -15,10 +16,8 @@ import (
 // StoreState is what the pages show about the app installer.
 type StoreState struct {
 	// Ready is false while the service that installs apps can't be reached.
-	Ready   bool       `json:"ready"`
-	PinSet  bool       `json:"pinSet"`
-	Restart bool       `json:"restart"`
-	Job     *store.Job `json:"job,omitempty"`
+	Ready bool `json:"ready"`
+	store.Status
 }
 
 // storeSide is the daemon's side of the app installer.
@@ -93,8 +92,7 @@ func (d *Daemon) storeStateLocked() *StoreState {
 	if d.store == nil {
 		return nil
 	}
-	st := d.store.status
-	return &StoreState{Ready: d.store.ready, PinSet: st.PinSet, Restart: st.Restart, Job: st.Job}
+	return &StoreState{Ready: d.store.ready, Status: d.store.status}
 }
 
 var errNoStore = errorf(ErrNotFound, "installing apps is not turned on; set programs.oberon.store.enable")
@@ -144,8 +142,7 @@ func (d *Daemon) Install(ctx context.Context, pkg string, unfree bool, pin strin
 	if d.store == nil {
 		return errNoStore
 	}
-	_, err := d.store.client.Install(ctx, pkg, unfree, pin)
-	return storeError(err)
+	return storeError(d.store.client.Do(ctx, "install", store.Request{Package: pkg, Unfree: unfree, PIN: pin}, nil))
 }
 
 // Uninstall stops an installed app and asks the service to remove it.
@@ -160,17 +157,18 @@ func (d *Daemon) Uninstall(ctx context.Context, id, pin string) error {
 	if a.Installed == "" {
 		return errorf(ErrInvalid, "%s comes from the Nix config; remove it there", a.Name)
 	}
-	_, err := d.store.client.Remove(ctx, a.Installed, pin)
-	return storeError(err)
+	return storeError(d.store.client.Do(ctx, "remove", store.Request{Package: a.Installed, PIN: pin}, nil))
 }
 
-// UpdateSystem asks the service for newer versions of everything.
-func (d *Daemon) UpdateSystem(ctx context.Context, pin string) error {
+// Ask passes a request about the system and its config on to the service, and
+// returns its answer.
+func (d *Daemon) Ask(ctx context.Context, action string, q store.Request) (json.RawMessage, error) {
 	if d.store == nil {
-		return errNoStore
+		return nil, errNoStore
 	}
-	_, err := d.store.client.Update(ctx, pin)
-	return storeError(err)
+	var out json.RawMessage
+	err := d.store.client.Do(ctx, action, q, &out)
+	return out, storeError(err)
 }
 
 // RestartSystem restarts the machine.

@@ -1,7 +1,9 @@
 package installer
 
 import (
+	"bufio"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -12,6 +14,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/OmarDardery/oberon/internal/github"
+	"github.com/OmarDardery/oberon/internal/github/githubtest"
+	"github.com/OmarDardery/oberon/internal/store"
 )
 
 const disksJSON = `{"blockdevices":[
@@ -76,7 +82,7 @@ func machine(t *testing.T) (*Installer, func() string) {
 	for _, name := range strings.Fields("umount vgchange mdadm wipefs sfdisk udevadm mkfs.ext4 mkfs.vfat mount nixos-install nixos-enter") {
 		write("bin/"+name, "#!/bin/sh\nin=$(cat)\necho \"$(basename $0) $*${in:+ <<<$in}\" >> "+log+"\n")
 	}
-	write("bin/nixos-generate-config", "#!/bin/sh\nmkdir -p $2/etc/nixos\necho '{ }' > $2/etc/nixos/hardware-configuration.nix\necho '{ }' > $2/etc/nixos/configuration.nix\n")
+	write("bin/nixos-generate-config", "#!/bin/sh\nmkdir -p $3/etc/nixos\necho '{ }' > $3/etc/nixos/hardware-configuration.nix\necho '{ }' > $3/etc/nixos/configuration.nix\n")
 	write("bin/lsblk", "#!/bin/sh\necho '{\"blockdevices\":[{\"path\":\"/dev/sdb\",\"type\":\"disk\",\"children\":[{\"path\":\"/dev/sdb1\",\"type\":\"part\"},{\"path\":\"/dev/sdb2\",\"type\":\"part\"}]}]}'\n")
 	// NetworkManager: a Wi-Fi card, and the password is "correct horse".
 	write("bin/nmcli", `#!/bin/sh
@@ -88,6 +94,7 @@ case "$*" in
   *"wifi connect"*) case "$*" in *"correct horse"*) touch $joined ;; *) echo "Error: Secrets were required, but not provided." >&2; exit 4 ;; esac ;;
 esac
 `)
+	write("bin/ssh-keygen", "#!/bin/sh\nfor f; do :; done\necho private > $f\necho 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ8tH0m1Yb0Yk3m0d2ZQb7n6Jv5bUq1o3kq9y0cXo2Zs oberon' > $f.pub\n")
 	for _, f := range []string{"flake.nix", "flake.lock"} {
 		write("template/"+f, "the "+f)
 	}
@@ -103,9 +110,96 @@ esac
 		Template: filepath.Join(dir, "template"), Release: "27.05", Size: 1 << 40,
 		XKB: filepath.Join(dir, "xkb"), Zoneinfo: filepath.Join(dir, "zoneinfo"),
 		KeyboardFile: filepath.Join(dir, "keyboard.toml"), Root: filepath.Join(dir, "mnt"),
+		State: filepath.Join(dir, "state"), Sys: &fakeSys{commit: commit1},
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
+	in.Access = &github.Access{Dir: in.State}
 	return in, func() string { b, _ := os.ReadFile(log); return string(b) }
+}
+
+const commit1, commit2 = "1111111111111111111111111111111111111111", "2222222222222222222222222222222222222222"
+
+// fakeSys is a Nix that knows one repository.
+type fakeSys struct {
+	store.System
+	commit string
+	err    error
+	plan   store.Plan
+	env    []string
+}
+
+func (f *fakeSys) UpdateLock(_ context.Context, dir string, env []string) error {
+	f.env = env
+	text, _ := os.ReadFile(filepath.Join(dir, "flake.nix"))
+	if !strings.Contains(string(text), `"github:omar/tv"`) {
+		return &store.Error{Msg: "no", Log: "HTTP error 404"}
+	}
+	return os.WriteFile(filepath.Join(dir, "flake.lock"), []byte(`{"root":"root","nodes":{"root":{"inputs":{"config":"config"}},"config":{
+		"original":{"type":"github","owner":"omar","repo":"tv"},"locked":{"rev":"`+f.commit+`","lastModified":1798000000}}}}`), 0o644)
+}
+
+func (f *fakeSys) Offers(context.Context, string, []string) (store.Offers, error) {
+	return store.Offers{Configurations: []string{"laptop", "living-room"}}, nil
+}
+
+func (f *fakeSys) Evaluate(context.Context, string, []string) (store.Plan, error) {
+	return f.plan, f.err
+}
+
+func TestInstallFromRepo(t *testing.T) {
+	fakeDisks(t, disksJSON)
+	in, log := machine(t)
+	sys := in.Sys.(*fakeSys)
+	sys.plan = store.Plan{Oberon: true, Host: "living-room", Devices: []string{wantRoot, wantBoot}}
+	a := answers(t, 1)
+	a.Repo = &RepoChoice{Repo: "omar/tv", Output: "nixosConfigurations.living-room", Commit: commit1}
+	if err := in.Start(a); err == nil {
+		t.Fatal("a config that nobody checked: accepted")
+	}
+	if host, err := in.CheckRepo(t.Context(), *a.Repo); err != nil || host != "living-room" {
+		t.Fatal(host, err)
+	}
+	other := *a.Repo
+	other.Output = "nixosConfigurations.laptop"
+	b := a
+	b.Repo = &other
+	if err := in.Start(b); err == nil {
+		t.Fatal("another configuration than the checked one: accepted")
+	}
+	os.WriteFile(filepath.Join(in.State, "deploy-key"), []byte("secret"), 0o600)
+	if err := in.Start(a); err != nil {
+		t.Fatal(err)
+	}
+	if j := wait(t, in); j.Phase != "done" {
+		t.Fatalf("%+v", j)
+	}
+	dir := filepath.Join(in.Root, "etc/nixos")
+	for file, want := range map[string]string{
+		"flake.nix": `config.nixosConfigurations."living-room"`, "flake.lock": commit1, "machine.nix": `"/dev/sdb2"`,
+		"local/flake.nix": "the flake.nix", "local/flake.lock": "the flake.lock", "configuration.nix": "hostName", "../../var/lib/oberon-store/deploy-key": "secret",
+	} {
+		if text, err := os.ReadFile(filepath.Join(dir, file)); err != nil || !strings.Contains(string(text), want) {
+			t.Errorf("%s: no %q in %q %v", file, want, text, err)
+		}
+	}
+	if !strings.Contains(log(), "nixos-install --root") {
+		t.Error("not installed")
+	}
+
+	// What stops it before the disk is touched.
+	for name, change := range map[string]func(){
+		"a newer commit":     func() { sys.commit = commit2 },
+		"an error in it":     func() { sys.err = errors.New("boom") },
+		"no Oberon":          func() { sys.plan.Oberon = false },
+		"a disk from before": func() { sys.plan.Devices = append(sys.plan.Devices, "/dev/disk/by-label/data") },
+	} {
+		old := *sys
+		change()
+		if _, err := in.CheckRepo(t.Context(), *a.Repo); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+		*sys = old
+	}
 }
 
 func answers(t *testing.T, n int) Answers {
@@ -150,9 +244,15 @@ func TestInstall(t *testing.T) {
 		t.Errorf("it touched another disk:\n%s", got)
 	}
 	conf, _ := os.ReadFile(filepath.Join(in.Root, "etc/nixos/configuration.nix"))
-	for _, want := range []string{`hostName = "tv"`, `layout = "us,eg"`, `grp:alt_shift_toggle`, `timeZone = "Africa/Cairo"`, `systemd-boot.enable = true`, `stateVersion = "27.05"`} {
+	for _, want := range []string{`hostName = "tv"`, `layout = "us,eg"`, `grp:alt_shift_toggle`, `timeZone = "Africa/Cairo"`} {
 		if !strings.Contains(string(conf), want) {
 			t.Errorf("no %q in\n%s", want, conf)
+		}
+	}
+	mach, _ := os.ReadFile(filepath.Join(in.Root, "etc/nixos/machine.nix"))
+	for _, want := range []string{`device = "/dev/sdb2"`, `systemd-boot.enable = lib.mkForce true`, `stateVersion = lib.mkDefault "27.05"`} {
+		if !strings.Contains(string(mach), want) {
+			t.Errorf("no %q in\n%s", want, mach)
 		}
 	}
 	if strings.Contains(string(conf), "correct horse") || strings.Contains(string(conf), "2468") {
@@ -252,6 +352,59 @@ func TestLocales(t *testing.T) {
 	for _, l := range Languages {
 		if !has(keys, l.Keyboard) || !countries[l.Country] || !localePattern.MatchString(l.Locale) {
 			t.Errorf("%+v", l)
+		}
+	}
+}
+
+// TestInstallerPageGitHub installs a private config from GitHub, with a sign-in on
+// the phone.
+func TestInstallerPageGitHub(t *testing.T) {
+	chromium := os.Getenv("OBERON_CHROMIUM")
+	if chromium == "" {
+		t.Skip("OBERON_CHROMIUM is not set")
+	}
+	fakeDisks(t, disksJSON)
+	in, _ := machine(t)
+	joined := filepath.Join(filepath.Dir(in.Template), "joined")
+	os.WriteFile(joined, nil, 0o644)
+	gh := &githubtest.Fake{Expires: 28800, Say: "authorization_pending"}
+	in.Access.ClientID, in.Access.App, in.Access.HTTP = "Iv1.test", "oberon-tv", gh.Client()
+	sys := in.Sys.(*fakeSys)
+	sys.plan = store.Plan{Oberon: true, Host: "living-room", NetworkManager: true}
+	srv := httptest.NewServer(in.Handler())
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "node", "testdata/github.mjs", chromium, srv.URL+"/")
+	cmd.Stderr = os.Stderr
+	stdin, _ := cmd.StdinPipe()
+	stdout, _ := cmd.StdoutPipe()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for sc := bufio.NewScanner(stdout); sc.Scan(); io.WriteString(stdin, "\n") {
+		switch sc.Text() {
+		case "typed the code":
+			gh.Lock()
+			gh.Say = ""
+			gh.Unlock()
+		case "pushed":
+			sys.commit = commit2
+		}
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	if len(sys.env) != 1 || !strings.Contains(sys.env[0], "github.com/omar="+gh.Valid) {
+		t.Error("Nix got no token")
+	}
+	dir := filepath.Join(in.Root, "etc/nixos")
+	if text, _ := os.ReadFile(filepath.Join(dir, "flake.lock")); !strings.Contains(string(text), commit2) {
+		t.Errorf("flake.lock: %s", text)
+	}
+	for _, f := range []string{"github.json", "deploy-key"} {
+		if _, err := os.Stat(filepath.Join(in.Root, "var/lib/oberon-store", f)); err != nil {
+			t.Error(err)
 		}
 	}
 }

@@ -11,6 +11,7 @@
 let
   inherit (lib) mkOption mkDefault mkIf types;
   cfg = config.programs.oberon;
+  github = import ./github.nix;
   shared = import ./options.nix { inherit lib pkgs package; };
   umbriel = config.programs.umbriel.package;
   # The app rules are built here; the daemon only writes rules for website
@@ -116,9 +117,43 @@ in
         default = false;
         description = ''
           Every night, update the flake's inputs and build the system with them.
-          The new system is used from the next restart on. When it doesn't
-          build, nothing changes.
+          When the config comes from GitHub, that is its newest commit. The new
+          system is used from the next restart on. When it doesn't build, nothing
+          changes.
         '';
+      };
+      syncEvery = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        example = "15min";
+        description = ''
+          When the config comes from GitHub, also look for a new commit this
+          often (a systemd time span) and use it at once. If the home screen or
+          the internet is gone afterwards, the TV goes back by itself.
+        '';
+      };
+      github = {
+        clientId = mkOption {
+          type = types.str;
+          default = github.clientId;
+          example = "Iv23liAbCdEfGhIjKlMn";
+          description = ''
+            Client ID of the GitHub App that people sign in to, so the TV can read
+            a private repository. It is public. Without it, the TV offers a key to
+            add to the repository instead. docs/os.md says how to register one.
+          '';
+        };
+        app = mkOption {
+          type = types.str;
+          default = github.app;
+          example = "oberon-tv";
+          description = "The App's short name, as in github.com/apps/oberon-tv.";
+        };
+        knownHosts = mkOption {
+          type = types.path;
+          default = pkgs.writeText "github-known-hosts" github.knownHosts;
+          internal = true;
+        };
       };
       socket = mkOption {
         type = types.str;
@@ -299,6 +334,7 @@ in
         config.systemd.package
         pkgs.gitMinimal
         pkgs.coreutils
+        config.programs.ssh.package # for a deploy key
       ];
       environment.HOME = "/var/lib/oberon-store";
       serviceConfig = {
@@ -309,6 +345,9 @@ in
           "--configuration" cfg.store.configuration
           "--user" cfg.user
           "--socket" cfg.store.socket
+          "--github-client" cfg.store.github.clientId
+          "--github-app" cfg.store.github.app
+          "--known-hosts" cfg.store.github.knownHosts
         ];
         Restart = "on-failure";
         RestartSec = 5;
@@ -327,7 +366,7 @@ in
       description = "Fetches updates for the Oberon TV";
       serviceConfig = {
         Type = "oneshot";
-        ExecStart = "${lib.getExe cfg.package} store update";
+        ExecStart = "${lib.getExe cfg.package} store update --later";
       };
       after = [ "network-online.target" "oberon-store.service" ];
       wants = [ "network-online.target" ];
@@ -340,6 +379,25 @@ in
         OnCalendar = "04:00";
         RandomizedDelaySec = "1h";
         Persistent = true;
+      };
+    };
+
+    systemd.services.oberon-store-sync = mkIf (cfg.store.syncEvery != null) {
+      description = "Looks for a new config for the Oberon TV on GitHub";
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${lib.getExe cfg.package} store sync --if-new";
+      };
+      after = [ "network-online.target" "oberon-store.service" ];
+      wants = [ "network-online.target" ];
+      restartIfChanged = false;
+      stopIfChanged = false;
+    };
+    systemd.timers.oberon-store-sync = mkIf (cfg.store.syncEvery != null) {
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnActiveSec = cfg.store.syncEvery;
+        OnUnitActiveSec = cfg.store.syncEvery;
       };
     };
   })

@@ -1,5 +1,7 @@
 // The installer's page. One question a screen; the answers go to the local
 // installer service, which checks them again.
+import { qrSVG } from './qr.js';
+
 const $ = (id) => document.getElementById(id);
 
 async function api(path, body) {
@@ -33,6 +35,8 @@ const a = { locale: '', keyboard: '', timezone: '', name: 'tv', pin: '', passwor
 let again = ''; // the password a second time
 let disks = [];
 let word = ''; // typed to confirm
+let fromGitHub = false; // the settings come from a config there
+let host = ''; // and this is the name in it
 
 // A list to choose from, with a search field once it is long.
 function picker(items, { chosen, onpick, search = 'Search', cls = '', focus = true }) {
@@ -115,6 +119,10 @@ const steps = [
         else box.replaceChildren(el('p', {}, n.hasWifi ? 'No Wi-Fi network in reach.' : 'There is no cable and no Wi-Fi that works here.', ' Plug in a network cable, or go on without.'),
           el('button', { type: 'button', onclick: load }, 'Look again'));
         box.append(el('p.small', {}, 'Oberon installs without the internet too. The TV needs it later, to get apps and updates.'));
+        if (n.wired || n.wifi) {
+          box.append(el('p.small', {}, 'Do you keep a NixOS config with Oberon on GitHub? This TV can take its settings from there and follow it.'),
+            el('div', {}, el('button', { type: 'button', onclick: () => { fromGitHub = true; open(GITHUB); } }, 'Use my config from GitHub')));
+        }
         hint('');
         ready();
       };
@@ -149,7 +157,15 @@ const steps = [
     ok: () => true,
   },
   {
+    name: 'GitHub',
+    when: () => fromGitHub,
+    draw: github,
+    ok: () => a.repo,
+    next: checkRepo,
+  },
+  {
     name: 'Time',
+    when: () => !fromGitHub,
     draw() {
       const name = () => choices.timezones.find((z) => z.id === a.timezone)?.name;
       const now = el('p', {});
@@ -171,10 +187,10 @@ const steps = [
       const upd = () => { address.textContent = `http://${a.name || '…'}.local:8095`; };
       upd();
       return [
-        el('h1', {}, 'A name, a PIN and a password'),
+        el('h1', {}, fromGitHub ? 'A PIN and a password' : 'A name, a PIN and a password'),
         el('div.fields', {},
-          el('label.wide', {}, 'The TV’s name', input('name', { maxlength: 32, 'data-first': '', style: 'max-width:50vh' }, upd), el('small', {}, 'Phones in your home open ', address, ' to become the remote.')),
-          el('label.wide', {}, 'A PIN for installing apps', input('pin', { inputmode: 'numeric', maxlength: 8, style: 'max-width:50vh' }), el('small', {}, '4 to 8 digits. The TV asks for it before it installs or removes something, so guests can’t.')),
+          !fromGitHub && el('label.wide', {}, 'The TV’s name', input('name', { maxlength: 32, 'data-first': '', style: 'max-width:50vh' }, upd), el('small', {}, 'Phones in your home open ', address, ' to become the remote.')),
+          el('label.wide', {}, 'A PIN for installing apps', input('pin', { inputmode: 'numeric', maxlength: 8, 'data-first': fromGitHub, style: 'max-width:50vh' }), el('small', {}, '4 to 8 digits. The TV asks for it before it installs something or changes its settings, so guests can’t.')),
           el('label', {}, 'A password for the settings', input('password', { type: 'password', autocomplete: 'new-password' })),
           el('label', {}, 'The password again', el('input', { type: 'password', autocomplete: 'new-password', value: again, oninput: (e) => { again = e.target.value; ready(); } })),
           el('p.small.wide', {}, 'At least 8 characters. You only need the password to change the system’s files yourself, as the user “admin”. Write it down.'),
@@ -228,11 +244,14 @@ const steps = [
       a.erase = d.name;
       return [
         el('h1', {}, 'Last look before it starts'),
-        el('dl', {},
+        el('dl', {}, ...(fromGitHub ? [
+          el('dt', {}, 'Name'), el('dd', {}, host),
+          el('dt', {}, 'Config'), el('dd', {}, `${a.repo.repo} on GitHub`),
+          el('dt', {}, 'Commit'), el('dd', {}, commit(looked))] : [
           el('dt', {}, 'Name'), el('dd', {}, a.name),
           el('dt', {}, 'Language'), el('dd', {}, of(choices.languages, a.locale)),
           el('dt', {}, 'Keyboard'), el('dd', {}, of(choices.keyboards, a.keyboard)),
-          el('dt', {}, 'Time'), el('dd', {}, of(choices.timezones, a.timezone))),
+          el('dt', {}, 'Time'), el('dd', {}, of(choices.timezones, a.timezone))])),
         el('div.erase', {},
           el('h2', {}, 'This disk will be erased'),
           el('span.title', {}, `${d.name}, ${size(d.size)}`),
@@ -248,6 +267,130 @@ const steps = [
   },
 ];
 
+const GITHUB = steps.find((s) => s.name === 'GitHub');
+const commit = (i) => `${i.commit.slice(0, 7)}, ${new Date(i.date * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}`;
+const picture = (text, label) => { const d = el('div.code'); d.innerHTML = qrSVG(text, label); return d; };
+
+// The config on GitHub: get at it, look at it, choose what to use. looked is
+// what the repository had.
+let looked = null;
+let screen; // the step's current part, to draw it again
+function github() {
+  const box = el('div.stack');
+  const post = (what, body = {}) => api('github/' + what, body);
+  const button = (text, onclick, main) => el('button' + (main ? '.main' : ''), { type: 'button', onclick }, text);
+  const row = (...b) => el('div.row', {}, ...b);
+  const draw = (...parts) => {
+    if (!box.isConnected) return;
+    box.replaceChildren(...parts.filter(Boolean));
+    hint('');
+    ready();
+    (box.querySelector('[data-first]') || box.querySelector('button.main,.list button') || (a.repo ? $('next') : box.querySelector('input,button')))?.focus();
+  };
+  // What takes a moment says so, and a failure leaves the page as it was.
+  const wait = async (text, work) => {
+    hint('');
+    const off = [...box.querySelectorAll('input,button')].filter((e) => !e.disabled);
+    for (const e of off) e.disabled = true;
+    const note = el('p', {}, text);
+    box.append(note);
+    try { return await work; } catch (e) { show(e); } finally {
+      note.remove();
+      for (const e of off) e.disabled = false;
+    }
+  };
+
+  const choose = async (key = false) => {
+    a.repo = undefined;
+    looked = null;
+    ready();
+    const st = await api('github').catch((e) => { show(e); return {}; });
+    const mine = !key && st.user ? await wait('Asking GitHub for your repositories…', post('repos')) : null;
+    const field = el('input', { placeholder: 'OWNER/NAME', 'aria-label': 'The repository, as OWNER/NAME', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-first': !mine?.length });
+    const go = async (name) => {
+      const i = await wait(`Reading ${name}…`, post('look', { repo: name, key }));
+      if (i) found(i, key);
+    };
+    field.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); if (field.value) go(field.value); } });
+    draw(
+      st.user && !key && el('p', {}, 'Signed in to GitHub as ', el('strong', {}, st.user), mine?.length ? '. Choose the repository with your config.' : '. No repository is picked for this app yet.'),
+      mine?.length && el('div.list.short', { role: 'radiogroup' }, ...mine.map((m) => el('button', { type: 'button', role: 'radio', onclick: () => go(m.name) }, el('span', {}, m.name), m.private && el('span.end', {}, 'private')))),
+      el('p', {}, mine?.length ? 'Or type its name:' : 'Type the name of the repository, for example me/my-tv. To use a branch, write me/my-tv/branch.'),
+      el('div.pair', {}, field, button('Look', () => field.value && go(field.value))),
+      st.user && !key && st.pick && row(button('Pick repositories on GitHub', () => pick(st.pick))),
+      !st.user && !key && el('p', {}, 'A public repository needs nothing more. For a private one:'),
+      !st.user && !key && row(st.canSignIn && button('Sign in to GitHub', signIn), button('Use a key instead', withKey)),
+      row(button('Answer the questions instead', () => { fromGitHub = false; a.repo = undefined; open(steps.find((s) => s.name === 'Internet')); })),
+    );
+    if (st.error) show({ message: st.error });
+  };
+
+  const signIn = async () => {
+    if (!await wait('Asking GitHub for a code…', post('signin'))) return;
+    const st = await api('github');
+    draw(el('div.scan', {}, picture(st.url, 'QR code for GitHub'), el('ol', {},
+      el('li', {}, 'Point your phone’s camera at the picture, or open ', el('strong', {}, st.url.replace('https://', '')), '.'),
+      el('li', {}, 'Type this code there:', el('b.big', {}, st.code)),
+      el('li', {}, 'GitHub shows what the app may do: read the files of the repositories that you pick, and nothing else.'))),
+    row(button('Cancel', () => post('stop').then(() => choose()))));
+    while (box.querySelector('.scan') && box.isConnected) {
+      await new Promise((r) => setTimeout(r, 1500));
+      const now = await api('github').catch(() => st);
+      if (now.code === st.code) continue;
+      if (box.isConnected && box.querySelector('.scan')) choose();
+      return;
+    }
+  };
+
+  const pick = (url) => draw(
+    el('div.scan', {}, picture(url, 'QR code for GitHub'), el('ol', {},
+      el('li', {}, 'Point your phone’s camera at the picture.'),
+      el('li', {}, 'Choose “Only select repositories” and pick the one with your config.'),
+      el('li', {}, 'Press Install there, then Done here.'))),
+    row(button('Done', () => choose(), true)));
+
+  const withKey = async () => {
+    const key = await wait('Making a key…', post('key'));
+    if (!key) return;
+    draw(
+      el('div.scan', {}, picture(key, 'QR code with the key'), el('ol', {},
+        el('li', {}, 'Point your phone’s camera at the picture and copy the text. It is this TV’s public key, so it is no secret.'),
+        el('li', {}, 'On GitHub, open the repository’s Settings, then Deploy keys, then Add deploy key.'),
+        el('li', {}, 'Paste the text and leave “Allow write access” off.'))),
+      el('p.key', {}, key),
+      row(button('Done', () => choose(true), true), button('Back to signing in', () => choose())));
+  };
+
+  const found = (i, key) => {
+    looked = i;
+    const use = (output) => { a.repo = { repo: i.repo + (i.ref ? '/' + i.ref : ''), key, output, commit: i.commit }; };
+    use(i.outputs.length > 1 && !i.outputs.includes(i.best) ? '' : i.best);
+    const label = (o) => o.replace('nixosConfigurations.', '').replace(/^nixosModules\.(.*)/, 'the module “$1”');
+    draw(
+      el('dl', {},
+        el('dt', {}, 'Repository'), el('dd', {}, i.repo + (i.ref ? `, branch ${i.ref}` : '')),
+        el('dt', {}, 'Newest commit'), el('dd', {}, commit(i)),
+        i.outputs.length === 1 && el('dt', {}, 'Configuration'), i.outputs.length === 1 && el('dd', {}, label(i.best))),
+      i.outputs.length > 1 && el('p', {}, 'It has several configurations. Which one is for this TV?'),
+      i.outputs.length > 1 && picker(i.outputs.map((o) => ({ id: o, name: label(o) })), { chosen: i.best, focus: false, onpick: (o) => use(o.id) })[1],
+      el('p', {}, 'Whoever can change this repository controls this TV. Its disks, the start menu and the user “admin” are set up here and don’t come from there.'),
+      row(button('Choose another', () => choose(key))),
+    );
+    if (i.outputs.length === 1) $('next').focus();
+  };
+
+  screen = { wait };
+  requestAnimationFrame(() => (looked && a.repo ? found(looked, a.repo.key) : choose()));
+  return [el('h1', {}, 'Your config on GitHub'), box];
+}
+
+async function checkRepo() {
+  const r = await screen.wait('Checking the config for this computer. The first time this takes a few minutes…', api('github/check', a.repo));
+  if (!r) return 'stay'; // it said why
+  host = r.host;
+  a.name = /^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/.test(host) ? host : 'tv';
+}
+
 function about(d) {
   const holds = d.holds.map((p) => `${p.name} (${size(p.size)})`).join(', ');
   return [
@@ -257,23 +400,27 @@ function about(d) {
   ].filter(Boolean);
 }
 
-let at = 0;
+let at = steps[0];
+const shown = () => steps.filter((s) => !s.when || s.when());
+const beside = (n) => { const list = shown(); return list[list.indexOf(at) + n]; };
 const error = el('p.error', { role: 'alert' });
 const hint = (s) => { error.textContent = s; };
 const show = (e) => hint(sentence(e.message));
-function ready() { $('next').disabled = !steps[at].ok(); }
+function ready() { $('next').disabled = !at.ok(); }
 
-function open(i) {
-  at = i;
+function open(step) {
+  at = step;
   hint('');
-  $('steps').replaceChildren(...steps.map((s, n) => el('li' + (n < i ? '.past' : ''), { 'aria-current': n === i ? 'step' : null }, s.name)));
-  document.title = 'Install Oberon: ' + steps[i].name;
-  const section = el('section', {}, ...steps[i].draw(), error);
+  const list = shown();
+  const i = list.indexOf(step);
+  $('steps').replaceChildren(...list.map((s, n) => el('li' + (n < i ? '.past' : ''), { 'aria-current': n === i ? 'step' : null }, s.name)));
+  document.title = 'Install Oberon: ' + step.name;
+  const section = el('section', {}, ...step.draw().filter(Boolean), error);
   $('page').replaceChildren(section);
   $('back').hidden = i === 0;
   $('next').hidden = false;
-  $('next').textContent = steps[i].button || 'Continue';
-  $('next').className = steps[i].button ? 'danger' : 'main';
+  $('next').textContent = step.button || 'Continue';
+  $('next').className = step.button ? 'danger' : 'main';
   ready();
   (section.querySelector('[data-first]') || section.querySelector('input,button') || $('next')).focus();
 }
@@ -284,7 +431,8 @@ async function next() {
   busy = true;
   $('next').disabled = true;
   try {
-    if (await steps[at].next?.() !== 'stay') open(at + 1);
+    if (await at.next?.() !== 'stay') open(beside(1));
+    else ready();
   } catch (e) {
     ready();
     show(e);
@@ -292,7 +440,7 @@ async function next() {
   busy = false;
 }
 $('next').onclick = next;
-$('back').onclick = () => open(at - 1);
+$('back').onclick = () => open(beside(-1));
 
 addEventListener('keydown', (e) => {
   const list = e.target.closest?.('.list');
@@ -349,7 +497,7 @@ function finished() {
   $('page').replaceChildren(el('section', {}, el('h1', {}, 'Oberon is installed'),
     el('p', {}, 'Press Restart and pull out the stick when the screen goes dark. The TV’s home screen comes up by itself.'),
     el('p', {}, 'Then make your phone the remote: connect it to the same network and open'),
-    el('p.address', {}, `http://${a.name}.local:8095`),
+    el('p.address', {}, `http://${fromGitHub ? host : a.name}.local:8095`),
     el('p.small', {}, 'The home screen shows this address too, under “Pair a phone”. Until then the arrow keys and Enter work.'),
     el('div', {}, reboot)));
   reboot.focus();
@@ -361,9 +509,9 @@ function failed(j) {
     el('p', {}, sentence(j.error)),
     el('p', {}, j.erased ? 'The disk was already erased, so this computer has no system to start now. Try again, or pick another disk.' : 'Nothing on this computer was changed.'),
     el('details', {}, el('summary', {}, 'Details'), el('pre', {}, j.log || '')),
-    el('div', { style: 'display:flex;gap:2vh' }, el('button.main', { type: 'button', onclick: () => { $('hint').hidden = false; a.disk = ''; word = ''; open(steps.findIndex((s) => s.name === 'Disk')); } }, 'Try again'), reboot)));
+    el('div', { style: 'display:flex;gap:2vh' }, el('button.main', { type: 'button', onclick: () => { $('hint').hidden = false; a.disk = ''; word = ''; open(steps.find((s) => s.name === 'Disk')); } }, 'Try again'), reboot)));
 }
 
 // The page may be loaded again in the middle.
-if (['', 'failed', undefined].includes((await api('job')).phase)) open(0);
+if (['', 'failed', undefined].includes((await api('job')).phase)) open(steps[0]);
 else follow();

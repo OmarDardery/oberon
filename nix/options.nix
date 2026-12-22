@@ -4,6 +4,19 @@
 let
   inherit (lib) mkOption mkEnableOption types;
 
+  envFiles =
+    who:
+    mkOption {
+      # Strings, not paths: a path would be copied into the Nix store.
+      type = types.listOf types.str;
+      default = [ ];
+      example = lib.literalExpression "[ config.sops.secrets.tv-env.path ]";
+      description = ''
+        Files with lines `NAME=value`, read when ${who} starts, for example
+        secrets. The TV's user has to be allowed to read them.
+      '';
+    };
+
   app = types.submodule (
     {
       options = {
@@ -92,8 +105,9 @@ let
         env = mkOption {
           type = types.attrsOf types.str;
           default = { };
-          description = "Extra environment variables.";
+          description = "Extra environment variables. They end up in the Nix store, where every user can read them; for secrets use `environmentFiles`.";
         };
+        environmentFiles = envFiles "this app";
       };
     }
   );
@@ -261,6 +275,18 @@ in
       description = "Apps on the home screen, keyed by ID (lowercase letters, digits, dashes).";
     };
 
+    env = mkOption {
+      type = types.attrsOf types.str;
+      default = { };
+      example = { LIBVA_DRIVER_NAME = "iHD"; };
+      description = ''
+        Environment variables for all apps. They end up in the Nix store, where
+        every user can read them; for secrets use `environmentFiles`.
+      '';
+    };
+
+    environmentFiles = envFiles "an app";
+
     style = mkOption {
       type = types.enum styleNames;
       default = "noctalia";
@@ -359,7 +385,8 @@ in
     cfg:
     (pkgs.formats.json { }).generate "oberon-config.json" (
       lib.recursiveUpdate (dropNulls {
-        inherit (cfg) title browser publicURL allowedHosts style styles page;
+        inherit (cfg) title browser publicURL allowedHosts style styles page env;
+        envFiles = cfg.environmentFiles;
         store = if (cfg.store.enable or false) then { inherit (cfg.store) socket icons system nixpkgs profile; } else null;
         # The daemon restarts for a new config when one of these changed.
         build = "${cfg.package} ${toString cfg.extraPackages}";
@@ -377,10 +404,11 @@ in
         apps = lib.mapAttrs (
           _: a:
           dropNulls (
-            removeAttrs a [ "_module" ]
+            removeAttrs a [ "_module" "environmentFiles" ]
             // {
               package = if a.package == null then null else "${a.package}";
               program = a.package.meta.mainProgram or null;
+              envFiles = a.environmentFiles;
             }
           )
         ) cfg.apps;

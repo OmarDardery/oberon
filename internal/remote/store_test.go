@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/OmarDardery/oberon/internal/config"
+	"github.com/OmarDardery/oberon/internal/github"
+	"github.com/OmarDardery/oberon/internal/source"
 	"github.com/OmarDardery/oberon/internal/store"
 )
 
@@ -23,6 +25,8 @@ type fakeStore struct {
 	st   store.Status
 	wake chan struct{}
 	got  []string
+	// say answers actions that return something.
+	say map[string]any
 }
 
 func (f *fakeStore) set(fn func(*store.Status)) {
@@ -65,15 +69,23 @@ func startFakeStore(t *testing.T) (*fakeStore, string) {
 		}
 	})
 	mux.HandleFunc("POST /{action}", func(w http.ResponseWriter, r *http.Request) {
-		var b struct{ Package, App, PIN string }
+		var b struct {
+			Package, App, PIN, Repo, Output, Commit string
+			Key                                     bool
+		}
 		json.NewDecoder(r.Body).Decode(&b)
 		if b.PIN != "1234" && r.PathValue("action") != "restart" {
 			writeErr(w, 403, store.ErrPIN)
 			return
 		}
 		f.mu.Lock()
-		f.got = append(f.got, r.PathValue("action")+" "+b.Package+b.App)
+		f.got = append(f.got, r.PathValue("action")+" "+b.Package+b.App+strings.TrimSpace(b.Repo+" "+b.Output+" "+b.Commit))
+		say, ok := f.say[r.PathValue("action")]
 		f.mu.Unlock()
+		if ok {
+			writeJSON(w, say)
+			return
+		}
 		writeJSON(w, store.Job{})
 	})
 	srv := &http.Server{Handler: mux}
@@ -229,4 +241,73 @@ func TestStorePages(t *testing.T) {
 	job(j)
 	step("phone failed")
 	time.Sleep(10 * time.Millisecond)
+}
+
+// TestSystemPages connects a private repository on the phone page, syncs, goes
+// back, sets a variable, and signs in on the TV page. See TestPhonePage.
+func TestSystemPages(t *testing.T) {
+	chromium := os.Getenv("OBERON_CHROMIUM")
+	if chromium == "" {
+		t.Skip("OBERON_CHROMIUM is not set")
+	}
+	e, f := setupStore(t, os.Getenv("OBERON_ICONS"))
+	const old, commit = "1111111111111111111111111111111111111111", "2222222222222222222222222222222222222222"
+	f.say = map[string]any{
+		"repos": []github.Repo{{Name: "omar/tv", Private: true}, {Name: "omar/website"}},
+		"look":  store.Info{Repo: "omar/tv", Commit: commit, Date: 1798000000, Outputs: []string{"nixosConfigurations.laptop", "nixosConfigurations.living-room"}, Best: "nixosConfigurations.laptop"},
+	}
+	can := github.State{CanSignIn: true}
+	code := can
+	code.Code, code.URL = "WDJB-MJHT", "https://github.com/login/device"
+	in := can
+	in.User, in.Pick = "omar", "https://github.com/apps/oberon-tv/installations/new"
+	hub := func(g github.State) { f.set(func(st *store.Status) { st.GitHub = g }) }
+	hub(can)
+	src := &source.Following{Repo: source.Repo{Owner: "omar", Name: "tv"}, Output: "nixosConfigurations.living-room", Commit: commit, Date: 1798000000}
+
+	step := runPage(t, e, chromium, "system.mjs", e.pair(), e.d.NewHomeBoot())
+	expect := func(name, want string) {
+		t.Helper()
+		step(name)
+		if f.asked() != want {
+			t.Errorf("%s: the service got %q, want %q", name, f.asked(), want)
+		}
+		f.mu.Lock()
+		f.got = nil
+		f.mu.Unlock()
+	}
+	expect("sign in", "signin ")
+	hub(code)
+	expect("code", "")
+	hub(in)
+	expect("look", "repos , look omar/tv")
+	expect("connect", "connect omar/tv nixosConfigurations.living-room "+commit)
+	j := store.Job{ID: 3, Kind: "connect", Name: "omar/tv", Phase: "downloading", Progress: 0.2}
+	f.set(func(st *store.Status) { st.Job = &j })
+	expect("busy", "")
+	bad := j
+	bad.Phase, bad.Error = "failed", "omar/tv has a newer commit than the one you looked at. Look again."
+	f.set(func(st *store.Status) {
+		st.Job = &bad
+	})
+	expect("failed", "")
+	done := j
+	done.ID, done.Phase, done.Note = 4, "done", "The TV’s config comes from omar/tv now."
+	f.set(func(st *store.Status) { st.Job = &done; st.Source = src; st.Local, st.Back = true, true })
+	expect("sync", "update ")
+	expect("back", "back ")
+	expect("variable", "pin ")
+	if vars, err := e.d.Vars(); err != nil || len(vars) != 1 || vars[0].Name != "TZ" || vars[0].App != "" {
+		t.Error(vars, err)
+	}
+	expect("variable removed", "pin ")
+	if vars, _ := e.d.Vars(); len(vars) != 0 {
+		t.Error(vars)
+	}
+	hub(can)
+	expect("tv sign in", "signin ")
+	hub(code)
+	expect("tv code", "")
+	hub(in)
+	expect("tv signed in", "")
 }

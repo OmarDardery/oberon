@@ -29,6 +29,8 @@ type Manager struct {
 	procs map[string]*proc // by app ID; "home" is the home screen
 	// onChange is called after a process starts or exits.
 	onChange func()
+	// Env gives an app's environment variables. Default: its own from the config.
+	Env func(a config.App) map[string]string
 	// Output gets what the apps print. Default: stderr.
 	Output io.Writer
 }
@@ -44,7 +46,8 @@ func New(cfg *config.Config, log *slog.Logger, onChange func()) *Manager {
 	if onChange == nil {
 		onChange = func() {}
 	}
-	return &Manager{cfg: cfg, log: log, procs: map[string]*proc{}, onChange: onChange, Output: os.Stderr}
+	return &Manager{cfg: cfg, log: log, procs: map[string]*proc{}, onChange: onChange, Output: os.Stderr,
+		Env: func(a config.App) map[string]string { return a.Env }}
 }
 
 // Command builds the command line for an app.
@@ -182,7 +185,7 @@ func (m *Manager) StartApp(id string) error {
 	if !ok {
 		return fmt.Errorf("no app %q", id)
 	}
-	return m.Start(id, Command(m.cfg, a), a.Env)
+	return m.Start(id, Command(m.cfg, a), m.Env(a))
 }
 
 // Stop stops an app: SIGTERM to its process group, SIGKILL after 5 s.

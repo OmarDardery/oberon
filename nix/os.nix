@@ -2,7 +2,7 @@
 # nobody is going to configure it by hand. Everything here is a default, so a
 # line in configuration.nix wins.
 { sources }:
-{ config, lib, pkgs, ... }:
+{ config, lib, options, pkgs, ... }:
 
 let
   inherit (lib) mkDefault;
@@ -84,7 +84,17 @@ in
     dates = mkDefault "weekly";
     options = mkDefault "--delete-older-than 14d";
   };
-  boot.loader.systemd-boot.configurationLimit = mkDefault 10;
+  boot.loader.systemd-boot = {
+    configurationLimit = mkDefault 10;
+  }
+  # A new system that fails to start twice in a row gives way to the one before.
+  # Only with systemd-boot, so on computers with EFI.
+  // lib.optionalAttrs (options.boot.loader.systemd-boot ? bootCounting) {
+    bootCounting = {
+      enable = mkDefault true;
+      tries = mkDefault 2;
+    };
+  };
   boot.loader.grub.configurationLimit = mkDefault 10;
 
   # What this system was built from, so building it again needs no download.

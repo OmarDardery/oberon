@@ -19,11 +19,19 @@ import (
 
 type uidKey struct{}
 
-// request is the body of every POST.
-type request struct {
+// Request is the body of every POST.
+type Request struct {
+	PIN     string `json:"pin,omitempty"`
 	Package string `json:"package,omitempty"`
 	Unfree  bool   `json:"unfree,omitempty"`
-	PIN     string `json:"pin,omitempty"`
+	// Repo, and Key to read it with this computer's key.
+	Repo string `json:"repo,omitempty"`
+	Key  bool   `json:"key,omitempty"`
+	// Output and Commit are what the person chose from Look's answer.
+	Output string `json:"output,omitempty"`
+	Commit string `json:"commit,omitempty"`
+	// Later leaves an update for the next start.
+	Later bool `json:"later,omitempty"`
 }
 
 // Handler serves the socket. Root needs no PIN: it could change the system
@@ -34,11 +42,17 @@ func (s *Service) Handler() http.Handler {
 		since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
 		ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 		defer cancel()
+		if uid, _ := r.Context().Value(uidKey{}).(int); uid != 0 {
+			// Only the home screen asks for this all the time.
+			s.mu.Lock()
+			s.seen = time.Now()
+			s.mu.Unlock()
+		}
 		reply(w, s.Status(ctx, since), nil)
 	})
-	locked := func(fn func(request) (any, error)) http.HandlerFunc {
+	locked := func(fn func(context.Context, Request) (any, error)) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
-			var q request
+			var q Request
 			if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&q); err != nil {
 				http.Error(w, "bad request", http.StatusBadRequest)
 				return
@@ -49,18 +63,35 @@ func (s *Service) Handler() http.Handler {
 					return
 				}
 			}
-			v, err := fn(q)
+			v, err := fn(r.Context(), q)
 			reply(w, v, err)
 		}
 	}
-	mux.HandleFunc("POST /install", locked(func(q request) (any, error) { return s.Install(q.Package, q.Unfree) }))
-	mux.HandleFunc("POST /remove", locked(func(q request) (any, error) { return s.Remove(q.Package) }))
-	mux.HandleFunc("POST /update", locked(func(request) (any, error) { return s.Update() }))
+	mux.HandleFunc("POST /install", locked(func(_ context.Context, q Request) (any, error) { return s.Install(q.Package, q.Unfree) }))
+	mux.HandleFunc("POST /remove", locked(func(_ context.Context, q Request) (any, error) { return s.Remove(q.Package) }))
+	mux.HandleFunc("POST /update", locked(func(_ context.Context, q Request) (any, error) { return s.Update(q.Later) }))
+	mux.HandleFunc("POST /look", locked(func(ctx context.Context, q Request) (any, error) { return s.Look(ctx, q.Repo, q.Key) }))
+	mux.HandleFunc("POST /connect", locked(func(_ context.Context, q Request) (any, error) {
+		return s.Connect(q.Repo, q.Key, q.Output, q.Commit)
+	}))
+	mux.HandleFunc("POST /disconnect", locked(func(context.Context, Request) (any, error) { return s.Disconnect() }))
+	mux.HandleFunc("POST /back", locked(func(context.Context, Request) (any, error) { return s.Back() }))
+	mux.HandleFunc("POST /sync-if-new", locked(func(ctx context.Context, _ Request) (any, error) { return s.SyncIfNew(ctx) }))
+	mux.HandleFunc("POST /signin", locked(func(ctx context.Context, _ Request) (any, error) { return ok, s.Access.SignIn(ctx) }))
+	mux.HandleFunc("POST /signin-stop", locked(func(context.Context, Request) (any, error) { s.Access.StopSignIn(); return ok, nil }))
+	mux.HandleFunc("POST /signout", locked(func(context.Context, Request) (any, error) { return ok, s.Access.SignOut() }))
+	mux.HandleFunc("POST /repos", locked(func(ctx context.Context, _ Request) (any, error) { return s.Access.Repos(ctx) }))
+	mux.HandleFunc("POST /deploy-key", locked(func(ctx context.Context, _ Request) (any, error) { return s.Access.MakeKey(ctx) }))
+	// For the parts of Oberon that keep something behind the PIN themselves.
+	mux.HandleFunc("POST /pin", locked(func(context.Context, Request) (any, error) { return ok, nil }))
 	// Anyone at the TV can pull its plug, so these need no PIN.
-	mux.HandleFunc("POST /restart", func(w http.ResponseWriter, r *http.Request) { reply(w, struct{}{}, s.Restart(false)) })
-	mux.HandleFunc("POST /poweroff", func(w http.ResponseWriter, r *http.Request) { reply(w, struct{}{}, s.Restart(true)) })
+	mux.HandleFunc("POST /restart", func(w http.ResponseWriter, r *http.Request) { reply(w, ok, s.Restart(false)) })
+	mux.HandleFunc("POST /poweroff", func(w http.ResponseWriter, r *http.Request) { reply(w, ok, s.Restart(true)) })
 	return mux
 }
+
+// ok is an answer with nothing to say.
+var ok = struct{}{}
 
 func reply(w http.ResponseWriter, v any, err error) {
 	w.Header().Set("Content-Type", "application/json")
@@ -103,7 +134,7 @@ func (s *Service) Serve(ctx context.Context, path string, uids []int) error {
 	}
 	h := srv.Handler
 	srv.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if uid, ok := r.Context().Value(uidKey{}).(int); !ok || (uid != 0 && !slices.Contains(uids, uid)) {
+		if uid, known := r.Context().Value(uidKey{}).(int); !known || (uid != 0 && !slices.Contains(uids, uid)) {
 			http.Error(w, "not for this user", http.StatusForbidden)
 			return
 		}
@@ -119,8 +150,8 @@ func (s *Service) Serve(ctx context.Context, path string, uids []int) error {
 // peer is the user at the other end of a Unix socket, or -1.
 func peer(c net.Conn) int {
 	uid := -1
-	u, ok := c.(*net.UnixConn)
-	if !ok {
+	u, unix := c.(*net.UnixConn)
+	if !unix {
 		return uid
 	}
 	raw, err := u.SyscallConn()
@@ -192,22 +223,18 @@ func (c *Client) Status(ctx context.Context, since int64) (Status, error) {
 	return st, err
 }
 
-// Install starts an installation.
-func (c *Client) Install(ctx context.Context, pkg string, unfree bool, pin string) (j Job, err error) {
-	err = c.do(ctx, "POST", "/install", request{Package: pkg, Unfree: unfree, PIN: pin}, &j)
-	return j, err
+// CheckPIN asks the service whether a PIN is right.
+func (c *Client) CheckPIN(ctx context.Context, pin string) error {
+	return c.Do(ctx, "pin", Request{PIN: pin}, nil)
 }
 
-// Remove starts a removal.
-func (c *Client) Remove(ctx context.Context, pkg, pin string) (j Job, err error) {
-	err = c.do(ctx, "POST", "/remove", request{Package: pkg, PIN: pin}, &j)
-	return j, err
-}
-
-// Update starts an update.
-func (c *Client) Update(ctx context.Context, pin string) (j Job, err error) {
-	err = c.do(ctx, "POST", "/update", request{PIN: pin}, &j)
-	return j, err
+// Do sends a request, such as "install", and reads its answer into out, which
+// may be nil.
+func (c *Client) Do(ctx context.Context, action string, q Request, out any) error {
+	if out == nil {
+		out = new(json.RawMessage)
+	}
+	return c.do(ctx, "POST", "/"+action, q, out)
 }
 
 // Restart restarts the machine, or turns it off.
@@ -216,5 +243,5 @@ func (c *Client) Restart(ctx context.Context, off bool) error {
 	if off {
 		path = "/poweroff"
 	}
-	return c.do(ctx, "POST", path, struct{}{}, &struct{}{})
+	return c.do(ctx, "POST", path, ok, &struct{}{})
 }

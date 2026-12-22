@@ -1,0 +1,85 @@
+// Installs from a private config on GitHub. See TestInstallerPageGitHub.
+import { cmd, done, js, press, screen, shot, until } from '../../remote/testdata/driver.mjs';
+
+const has = (t) => until(`document.querySelector('main').textContent.includes(${JSON.stringify(t)})`);
+const title = (t) => until(`document.querySelector('h1')?.textContent.includes(${JSON.stringify(t)})`);
+const button = (t) => js(`[...document.querySelectorAll('main button')].find((b) => b.textContent.includes(${JSON.stringify(t)})).click()`);
+const next = () => js(`document.getElementById('next').click()`);
+const type = async (text) => { for (const c of text) await press(c); };
+const focus = (sel) => js(`document.querySelector(${JSON.stringify(sel)}).focus()`);
+
+await screen(1366, 768, false);
+await cmd('Page.navigate', { url: process.argv[3] });
+await title('Turn this computer');
+await type('egypt');
+await press('Enter');
+await press('Enter');
+await title('Which keyboard');
+await press('Enter');
+await title('internet');
+await has('Connected to “Home”');
+await shot('github-0-internet');
+await button('Use my config from GitHub');
+
+await title('Your config on GitHub');
+await has('Type the name');
+// A private one can't be read yet.
+await focus('main input');
+await type('omar/secret');
+await press('Enter');
+await until(`document.querySelector('.error').textContent.includes('If it is private, sign in first')`);
+await shot('github-1-choose');
+await button('Use a key instead');
+await until(`document.querySelector('.scan svg.qr')`);
+await shot('github-2-key');
+await button('Done');
+await until(`!document.querySelector('.scan') && !document.querySelector('main').textContent.includes('Sign in to GitHub')`);
+await button('Answer the questions instead');
+await title('internet');
+await has('Connected to “Home”');
+await button('Use my config from GitHub');
+await has('Sign in to GitHub');
+await button('Sign in to GitHub');
+await until(`document.querySelector('.big')?.textContent === 'WDJB-MJHT' && document.querySelector('.scan svg.qr')`);
+await has('github.com/login/device');
+await shot('github-3-code');
+await done('typed the code');
+await has('Signed in to GitHub as omar');
+await shot('github-4-repos');
+await button('omar/tv');
+await has('several configurations');
+await until(`document.querySelectorAll('.list button').length === 2`);
+await button('living-room');
+await shot('github-5-look');
+// Somebody pushes in between.
+await done('pushed');
+await next();
+await until(`document.querySelector('.error').textContent.includes('newer commit')`);
+await button('Choose another');
+await has('Signed in to GitHub as omar');
+await button('omar/tv');
+await has('several configurations');
+await button('living-room');
+await next();
+
+await title('A PIN and a password');
+await until(`!document.querySelector('main').textContent.includes('The TV’s name')`);
+await type('2468');
+await js(`document.querySelectorAll('input')[1].focus()`);
+await type('correct horse');
+await js(`document.querySelectorAll('input')[2].focus()`);
+await type('correct horse');
+await press('Enter');
+await title('Which disk');
+await until(`document.querySelectorAll('.disks button').length === 3`);
+await js(`document.querySelectorAll('.disks button')[1].click()`);
+await next();
+await title('Last look');
+await has('omar/tv on GitHub');
+await has('2222222');
+await type('erase');
+await shot('github-6-check');
+await press('Enter');
+await title('Oberon is installed');
+await has('http://living-room.local:8095');
+process.exit(0);

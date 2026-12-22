@@ -15,7 +15,9 @@ import (
 	"time"
 
 	"github.com/OmarDardery/oberon/internal/desktop"
+	"github.com/OmarDardery/oberon/internal/github"
 	"github.com/OmarDardery/oberon/internal/profile"
+	"github.com/OmarDardery/oberon/internal/source"
 )
 
 // Service changes the machine's apps and system. It runs as root, takes only
@@ -32,8 +34,12 @@ type Service struct {
 	Catalog *Catalog
 	Sys     System
 	Log     *slog.Logger
+	// Access is this computer's access to private repositories.
+	Access *github.Access
 	// Free tells the free space of the disk. Tests replace it.
 	Free func() int64
+	// Patience is how long the TV gets to come back after a switch.
+	Patience time.Duration
 
 	pin *PIN
 
@@ -42,12 +48,14 @@ type Service struct {
 	job     *Job
 	wake    chan struct{}
 	running bool
+	seen    time.Time // when the home screen last asked
+	failed  string    // why the newest sync or update didn't work
 }
 
 // Job is an installation, a removal or an update, running or just finished.
 type Job struct {
 	ID      int64  `json:"id"`
-	Kind    string `json:"kind"` // install, remove or update
+	Kind    string `json:"kind"` // install, remove, update, connect, sync, disconnect or back
 	Package string `json:"package,omitempty"`
 	Name    string `json:"name,omitempty"`
 	// Phase is checking, downloading, applying, done or failed.
@@ -71,11 +79,24 @@ type Status struct {
 	Restart bool `json:"restart"`
 	// Apps changes when an app was installed, removed or updated.
 	Apps string `json:"apps"`
+	// Source is the repository that the config comes from, if it does.
+	Source *source.Following `json:"source,omitempty"`
+	// Local means that there is a config on this computer to go back to.
+	Local bool `json:"local,omitempty"`
+	// Back means that the newest change can be undone.
+	Back bool `json:"back,omitempty"`
+	// Failed says why the newest sync or update didn't work.
+	Failed string       `json:"failed,omitempty"`
+	GitHub github.State `json:"github"`
 }
 
 // Start prepares the service and finishes what a power cut interrupted.
 func (s *Service) Start() error {
 	s.pin = NewPIN(filepath.Join(s.State, "pin.json"))
+	if s.Access == nil {
+		s.Access = &github.Access{Dir: s.State}
+	}
+	s.Access.Changed = s.changed
 	s.wake = make(chan struct{})
 	s.rev = time.Now().UnixMilli() // so an old revision never looks current
 	if s.Free == nil {
@@ -113,10 +134,20 @@ func (s *Service) Status(ctx context.Context, since int64) Status {
 		j := *s.job
 		st.Job = &j
 	}
+	st.Failed = s.failed
 	s.mu.Unlock()
 	st.PinSet = s.pin.IsSet()
 	st.Restart = s.Sys.Next() != s.Sys.Current()
 	st.Apps = s.Sys.AppsVersion()
+	st.GitHub = s.Access.State()
+	st.Back = s.last() != nil
+	if f, err := s.following(); err != nil {
+		st.Failed = err.Error()
+	} else if f != nil {
+		st.Source = f
+		_, err := os.Stat(filepath.Join(s.Flake, localDir, "flake.nix"))
+		st.Local = err == nil
+	}
 	return st
 }
 
@@ -311,18 +342,6 @@ func (s *Service) refreshApps(ctx context.Context, system string, boot bool) str
 	return ""
 }
 
-// Update starts fetching newer versions of everything. They are used from the
-// next start on.
-func (s *Service) Update() (Job, error) {
-	return s.start(Job{Kind: "update", Name: "Updates"}, func(ctx context.Context) (string, error) {
-		return s.change(ctx, change{
-			edit: func(ctx context.Context, dir string) error { return s.Sys.UpdateLock(ctx, dir) },
-			boot: true,
-			note: "The update is ready. Restart the TV to use it.",
-		})
-	})
-}
-
 // Restart restarts the machine or turns it off, unless something is being
 // changed.
 func (s *Service) Restart(off bool) error {
@@ -358,6 +377,9 @@ func (s *Service) start(j Job, run func(context.Context) (string, error)) (Job, 
 		s.running = false
 		if err != nil {
 			s.job.Phase, s.job.Error = "failed", err.Error()
+			if j.Kind == "sync" || j.Kind == "update" {
+				s.failed = err.Error()
+			}
 			var e *Error
 			if errors.As(err, &e) && e.Log != "" {
 				s.Log.Error("failed", "job", j.Kind, "err", err, "log", e.Log)
@@ -366,6 +388,9 @@ func (s *Service) start(j Job, run func(context.Context) (string, error)) (Job, 
 			}
 		} else {
 			s.job.Phase, s.job.Note = "done", note
+			if j.Kind != "install" && j.Kind != "remove" {
+				s.failed = ""
+			}
 			s.Log.Info("done", "job", j.Kind)
 		}
 		s.changedLocked()
@@ -417,11 +442,13 @@ func put(path string, data []byte) error {
 }
 
 // managed are the files in the config folder that the service may change.
-var managed = []string{"flake.lock"}
+var managed = []string{"flake.nix", "flake.lock", localDir + "/flake.nix", localDir + "/flake.lock"}
 
 // change is one change of the system.
 type change struct {
 	edit func(ctx context.Context, dir string) error // edits a copy of the config folder
+	env  []string                                    // for reading the repository
+	repo bool                                        // it comes from outside, so check it more closely
 	boot bool                                        // use the result from the next start on
 	note string                                      // what to say when it worked
 }
@@ -450,8 +477,11 @@ func (s *Service) change(ctx context.Context, c change) (string, error) {
 	if err := c.edit(ctx, work); err != nil {
 		return "", err
 	}
-	plan, err := s.Sys.Evaluate(ctx, work)
+	plan, err := s.Sys.Evaluate(ctx, work, c.env)
 	if err != nil {
+		return "", err
+	}
+	if err := s.check(plan); err != nil {
 		return "", err
 	}
 	paths, err := s.fetch(ctx, Target{What: plan.Drv + "^out"}, "The system", false)
@@ -495,6 +525,11 @@ func (s *Service) apply(ctx context.Context, system string, before, after map[st
 	// Don't stop halfway because of the time limit.
 	ctx = context.WithoutCancel(ctx)
 	old := s.Sys.Next()
+	var was proof
+	if c.repo && !c.boot {
+		was = s.proof(ctx)
+	}
+	since := time.Now()
 	data, _ := json.Marshal(pending{System: system, Files: after})
 	if err := writeFile(s.pendingPath(), data, 0o600); err != nil {
 		return "", err
@@ -512,7 +547,10 @@ func (s *Service) apply(ctx context.Context, system string, before, after map[st
 	var units failedUnits
 	if errors.As(err, &units) {
 		s.Log.Warn("some units failed after the switch", "log", string(units))
-		return c.note, nil
+		err = nil
+	}
+	if err == nil && c.repo && !c.boot {
+		err = s.confirm(ctx, was, since)
 	}
 	if err != nil {
 		if undo := s.undo(ctx, old, before, after); undo != nil {
@@ -520,6 +558,14 @@ func (s *Service) apply(ctx context.Context, system string, before, after map[st
 		}
 		return "", err
 	}
+	files := map[string][]byte{}
+	for f := range after {
+		files[f] = before[f]
+	}
+	if data, err := json.Marshal(last{System: old, Files: files, Time: since}); err == nil && old != system {
+		_ = writeFile(s.lastPath(), data, 0o600)
+	}
+	_ = os.Remove(s.heldPath())
 	return c.note, nil
 }
 

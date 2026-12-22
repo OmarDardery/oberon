@@ -29,10 +29,13 @@ export function storeChanged(s) {
   watch(s.store.job);
   const busy = running(s.store.job);
   $('update').disabled = busy;
-  $('update').textContent = busy && s.store.job.kind === 'update' ? 'Updating…' : 'Look for updates';
+  const repo = s.store.source;
+  $('update').textContent = busy && ['update', 'sync'].includes(s.store.job.kind) ? 'Working…' : repo ? 'Sync now' : 'Look for updates';
   $('update-note').textContent = s.store.restart
     ? 'An update is ready. Restart the TV to use it.'
-    : 'New versions of Oberon and your apps. The TV goes on working meanwhile.';
+    : repo
+      ? 'The TV’s system and its versions come from the config on GitHub.'
+      : 'New versions of Oberon and your apps. The TV goes on working meanwhile.';
   $('restart').classList.toggle('primary', s.store.restart);
   if (!$('store').hidden) mark();
 }
@@ -116,7 +119,7 @@ export function removeApp(a) {
   ask({ title: `Remove ${a.name}?`, text: 'What you set up in it stays on the TV, in case you install it again.', ok: 'Remove', send: (pin) => api('/api/store/remove', { app: a.id, pin }) });
 }
 
-$('update').onclick = () => ask({ title: 'Look for updates?', text: 'The TV downloads them now and uses them after its next restart.', ok: 'Update', send: (pin) => api('/api/store/update', { pin }) });
+$('update').onclick = () => state.store.source ? ask({ title: 'Sync with GitHub?', text: 'The TV builds the newest config and switches to it. Apps that are open may close.', ok: 'Sync', send: (pin) => api('/api/store/update', { pin }) }) : ask({ title: 'Look for updates?', text: 'The TV downloads them now and uses them after its next restart.', ok: 'Update', send: (pin) => api('/api/store/update', { pin }) });
 $('restart').onclick = async () => {
   if (!confirm('Restart the TV now?')) return;
   try {
@@ -135,10 +138,19 @@ $('restart').onclick = async () => {
 let known = { pin: '', until: 0 };
 let asking = null;
 
-function ask(q) {
+// ask shows a question with the PIN, and sends the answer. With quiet it only
+// asks when the PIN isn't known, for what changes nothing on the TV.
+export async function ask(q) {
   if (!state.store.pinSet) {
     toast('No PIN is set yet. On the TV’s own command line, run: sudo oberon store set-pin', 9000);
     return;
+  }
+  if (q.quiet && Date.now() < known.until) {
+    try {
+      return await q.send(known.pin);
+    } catch (e) {
+      return toast(e.message, 9000);
+    }
   }
   asking = q;
   $('pin-title').textContent = q.title;

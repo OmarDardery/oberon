@@ -8,14 +8,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/OmarDardery/oberon/internal/config"
 	"github.com/OmarDardery/oberon/internal/profile"
@@ -24,7 +27,8 @@ import (
 // System is what the service does to the machine. Tests use a fake.
 type System interface {
 	// Evaluate works out the system a config folder describes.
-	Evaluate(ctx context.Context, dir string) (Plan, error)
+	// env lets it read a private repository.
+	Evaluate(ctx context.Context, dir string, env []string) (Plan, error)
 	// Preview says what building a target takes.
 	Preview(ctx context.Context, t Target) (Preview, error)
 	// Build builds it and returns its paths. progress gets 0 to 1.
@@ -40,7 +44,13 @@ type System interface {
 	RemoveApp(ctx context.Context, name string) error
 	UpgradeApps(ctx context.Context, t Target, names []string) error
 	// UpdateLock moves the config folder's inputs to their newest versions.
-	UpdateLock(ctx context.Context, dir string) error
+	UpdateLock(ctx context.Context, dir string, env []string) error
+	// Offers says what the repository of a source.LookFlake has.
+	Offers(ctx context.Context, dir string, env []string) (Offers, error)
+	// Newest is the newest commit at a repository's address.
+	Newest(ctx context.Context, url string, env []string) (string, error)
+	// Online reports whether GitHub can be reached.
+	Online(ctx context.Context) bool
 	// Current is the running system, and Next the one the machine starts next.
 	Current() string
 	Next() string
@@ -57,6 +67,20 @@ type System interface {
 type Plan struct {
 	// Drv is the derivation of the system.
 	Drv string `json:"drv"`
+	// Oberon is false when the system has no home screen or no such service.
+	Oberon bool `json:"oberon"`
+	// Host is its name on the network.
+	Host string `json:"host"`
+	// NetworkManager is what keeps the Wi-Fi that was set up on the TV.
+	NetworkManager bool `json:"networkManager"`
+	// Devices are the disks that it can't start without.
+	Devices []string `json:"devices"`
+}
+
+// Offers are the names of what a flake has for NixOS.
+type Offers struct {
+	Configurations []string `json:"configurations"`
+	Modules        []string `json:"modules"`
 }
 
 // Target is something Nix can build.
@@ -97,7 +121,24 @@ type Nix struct {
 }
 
 // The expression the service evaluates.
-const planExpr = `c: { drv = c.config.system.build.toplevel.drvPath; }`
+const planExpr = `c:
+let
+  s = c.config;
+  o = s.programs.oberon;
+  on = c.options ? programs && c.options.programs ? oberon && c.options.programs.oberon ? store && o.enable && o.store.enable;
+  has = option: options: builtins.elem option options;
+  disk = d: builtins.isString d && builtins.substring 0 5 d == "/dev/";
+  used = f: disk (f.device or null) && !(has "nofail" (f.options or [ ]) || has "noauto" (f.options or [ ]));
+in
+if !on then { oberon = false; } else {
+  oberon = true;
+  drv = s.system.build.toplevel.drvPath;
+  host = s.networking.hostName;
+  networkManager = s.networking.networkmanager.enable;
+  devices = map (f: f.device) (builtins.filter used (
+    builtins.attrValues s.fileSystems ++ s.swapDevices ++ builtins.attrValues s.boot.initrd.luks.devices
+  ));
+}`
 
 func nixCommand(ctx context.Context, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "nix", append([]string{"--extra-experimental-features", "nix-command flakes"}, args...)...)
@@ -132,9 +173,10 @@ func (n *Nix) ref(dir string) string {
 }
 
 // Evaluate implements System.
-func (n *Nix) Evaluate(ctx context.Context, dir string) (Plan, error) {
+func (n *Nix) Evaluate(ctx context.Context, dir string, env []string) (Plan, error) {
 	var p Plan
 	cmd := nixCommand(ctx, "eval", "--json", "--no-write-lock-file", "--apply", planExpr, n.ref(dir))
+	cmd.Env = append(os.Environ(), env...)
 	var errOut bytes.Buffer
 	cmd.Stderr = &errOut
 	out, err := cmd.Output()
@@ -205,6 +247,9 @@ func (n *Nix) Preview(ctx context.Context, t Target) (Preview, error) {
 }
 
 func offline(log string) bool {
+	if strings.Contains(log, "HTTP error 4") {
+		return false // someone answered
+	}
 	for _, s := range []string{"Could not resolve host", "Could not connect to server", "unable to download", "Couldn't resolve host", "Network is unreachable"} {
 		if strings.Contains(log, s) {
 			return true
@@ -389,8 +434,12 @@ func (n *Nix) Apps(system string) (*config.Config, error) {
 }
 
 // UpdateLock implements System.
-func (n *Nix) UpdateLock(ctx context.Context, dir string) error {
-	out, err := nixCommand(ctx, "flake", "update", "--flake", "path:"+dir).CombinedOutput()
+func (n *Nix) UpdateLock(ctx context.Context, dir string, env []string) error {
+	// Nix would trust what it saw in the last hour; a person who has just
+	// pushed a change wouldn't get it.
+	cmd := nixCommand(ctx, "flake", "update", "--refresh", "--flake", "path:"+dir)
+	cmd.Env = append(os.Environ(), env...)
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		if offline(string(out)) {
 			return failf(string(out), "The TV can’t reach the internet.")
@@ -398,6 +447,50 @@ func (n *Nix) UpdateLock(ctx context.Context, dir string) error {
 		return failf(string(out), "Looking for updates failed: %s", lastError(string(out)))
 	}
 	return nil
+}
+
+// Offers implements System.
+func (n *Nix) Offers(ctx context.Context, dir string, env []string) (Offers, error) {
+	var o Offers
+	err := n.ask(ctx, &o, env, "eval", "--json", "--no-write-lock-file", "path:"+dir+"#look")
+	return o, err
+}
+
+// Newest implements System.
+func (n *Nix) Newest(ctx context.Context, url string, env []string) (string, error) {
+	var m struct {
+		Revision string `json:"revision"`
+	}
+	err := n.ask(ctx, &m, env, "flake", "metadata", "--json", "--refresh", "--no-write-lock-file", url)
+	return m.Revision, err
+}
+
+// ask runs a Nix command that answers in JSON.
+func (n *Nix) ask(ctx context.Context, v any, env []string, args ...string) error {
+	cmd := nixCommand(ctx, args...)
+	cmd.Env = append(os.Environ(), env...)
+	var log bytes.Buffer
+	cmd.Stderr = &log
+	out, err := cmd.Output()
+	if err != nil {
+		if offline(log.String()) {
+			return failf(log.String(), "The TV can’t reach the internet.")
+		}
+		return failf(log.String(), "Reading the repository failed: %s", lastError(log.String()))
+	}
+	return json.Unmarshal(out, v)
+}
+
+// Online implements System.
+func (n *Nix) Online(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var d net.Dialer
+	c, err := d.DialContext(ctx, "tcp", "github.com:443")
+	if err == nil {
+		c.Close()
+	}
+	return err == nil
 }
 
 // Current implements System.
@@ -460,6 +553,11 @@ var ansi = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 func lastError(log string) string {
 	log = ansi.ReplaceAllString(log, "")
 	msg := ""
+	if _, list, ok := strings.Cut(log, "Failed assertions:"); ok {
+		// NixOS says there, over several lines, what a config lacks.
+		first, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimSpace(list), "- "), "\n       - ")
+		log = "error: " + strings.Join(strings.Fields(first), " ")
+	}
 	for _, l := range strings.Split(log, "\n") {
 		l = strings.TrimSpace(l)
 		if m, ok := strings.CutPrefix(l, "error: "); ok && m != "" {
@@ -478,6 +576,12 @@ func lastError(log string) string {
 		msg = string(r[:300]) + "…"
 	}
 	return msg
+}
+
+// Platform names this kind of machine the way Nix does.
+func Platform() string {
+	arch := map[string]string{"amd64": "x86_64", "arm64": "aarch64"}[runtime.GOARCH]
+	return arch + "-" + runtime.GOOS
 }
 
 func freeSpace(path string) int64 {

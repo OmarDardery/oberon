@@ -68,6 +68,10 @@ type Config struct {
 	// allowed. Requests for any other host are refused, which stops DNS
 	// rebinding from web pages.
 	AllowedHosts []string `json:"allowedHosts"`
+	// Env and EnvFiles are environment variables for all apps. The files are
+	// read when an app starts, so they can hold secrets that appear at boot.
+	Env      map[string]string `json:"env"`
+	EnvFiles []string          `json:"envFiles"`
 	// Store is the app installer.
 	Store Store `json:"store"`
 	// Page is shown in place of the home screen, for the installer's screen.
@@ -184,8 +188,9 @@ type App struct {
 	// in the browser) and "escape" for native apps. "@home" goes to the home
 	// screen instead of sending a key.
 	BackKey string `json:"backKey"`
-	// Env adds environment variables.
-	Env map[string]string `json:"env"`
+	// Env and EnvFiles add environment variables, see Config.
+	Env      map[string]string `json:"env"`
+	EnvFiles []string          `json:"envFiles"`
 	// Package is the path of an installed package. Its menu entry gives the
 	// command, name, icon and app_id that aren't set here.
 	Package string `json:"package"`
@@ -464,7 +469,7 @@ func (c *Config) Reload(next *Config) ([]string, error) {
 			continue
 		}
 		n, ok := apps[id]
-		if !ok || a.URL != n.URL || !slices.Equal(a.Command, n.Command) || !maps.Equal(a.Env, n.Env) || a.AppID != n.AppID {
+		if !ok || a.URL != n.URL || !slices.Equal(a.Command, n.Command) || !maps.Equal(a.Env, n.Env) || !slices.Equal(a.EnvFiles, n.EnvFiles) || a.AppID != n.AppID {
 			changed = append(changed, id)
 		}
 	}

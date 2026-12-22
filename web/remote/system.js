@@ -1,0 +1,263 @@
+// The remote's settings for the TV's system: a config on GitHub,
+// environment variables, and a backup.
+import { esc } from './icons.js';
+import { running } from './jobs.js';
+
+const $ = (id) => document.getElementById(id);
+
+let api;
+let ask;
+let toast;
+let state = null;
+let view = 'start'; // of the GitHub sheet: start, choose, key or found
+let useKey = false; // read the repository with the TV's key
+let typed = '';
+let looked = null;
+let output = '';
+let repos = null; // null until GitHub said which there are
+let asked = false; // or somebody was asked for the PIN and gave none
+let drawn = '';
+
+export function initSystem(deps) {
+  ({ api, ask, toast } = deps);
+}
+
+export const commit = (s) => `${s.commit.slice(0, 7)}, ${new Date(s.date * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}`;
+
+export function systemChanged(s) {
+  state = s;
+  if (!s.store) return;
+  const src = s.store.source;
+  $('repo-now').textContent = src ? `${src.owner}/${src.name}` : 'Off';
+  if ($('repo').hidden) return;
+  const hub = s.store.github;
+  if (hub.user && view === 'choose' && !asked && !useKey) loadRepos();
+  // Draw again only when something here is different, so nothing moves under a
+  // finger or a cursor.
+  const { job } = s.store;
+  const now = JSON.stringify([src, hub, s.store.back, s.store.local, s.store.failed, job?.id, job?.phase, view]);
+  if (now !== drawn) draw(now);
+}
+
+const post = (what, body = {}) => (pin) => api('/api/store/' + what, { ...body, pin });
+// quiet asks for the PIN only when it isn't known yet.
+const quiet = (title, text, send) => ask({ title, text, ok: 'Continue', quiet: true, send });
+
+const button = (what, text, more = '') => `<button class="btn wide${more}" data-do="${what}"${running(state.store.job) && !/^(copy|close)/.test(what) ? ' disabled' : ''}>${text}</button>`;
+const copyBox = (text) => `<div class="copy"><code>${esc(text)}</code><button class="btn" data-copy="${esc(text)}">Copy</button></div>`;
+const label = (o) => o.replace('nixosConfigurations.', '').replace(/^nixosModules\.(.*)/, 'the module “$1”');
+
+function draw(now = '') {
+  drawn = now;
+  const st = state.store;
+  const src = st.source;
+  const failed = st.job?.phase === 'failed' && ['connect', 'sync', 'disconnect', 'back'].includes(st.job.kind) ? st.job : null;
+  const why = failed?.error || st.failed;
+  const parts = [why && `<div class="warn" role="alert"><p>${esc(why)}</p></div>`];
+  if (view === 'choose') parts.push(...choose(st.github));
+  else if (view === 'key') parts.push(...key(st.github));
+  else if (view === 'found' && looked) parts.push(...found());
+  else if (src) {
+    parts.push(
+      `<div class="card"><b>${esc(src.owner)}/${esc(src.name)}</b><span>${src.ref ? `branch ${esc(src.ref)}, ` : ''}${esc(label(src.output || ''))}</span><span>Commit ${esc(commit(src))}</span></div>`,
+      '<p class="muted small">Push to the repository, then sync. The TV builds the new config first, and goes back by itself when it doesn’t work. With automatic updates on, it also looks every night.</p>',
+      button('sync', 'Sync now', ' primary'),
+      st.back && button('back', 'Go back to the version before'),
+      button('choose', 'Use another repository or sign-in'),
+      st.local && button('disconnect', 'Stop using GitHub'),
+      '<p class="muted small">Apps from “Get apps” and variables from this remote stay on this TV. They aren’t in the repository.</p>',
+    );
+  } else {
+    parts.push(
+      '<p class="muted">Keep the TV’s NixOS config in a repository on GitHub, and the TV follows it. The repository can stay private.</p>',
+      button('choose', 'Choose a repository', ' primary'),
+      st.back && button('back', 'Go back to the version before'),
+    );
+  }
+  $('repo-body').innerHTML = parts.filter(Boolean).join('');
+}
+
+function choose(hub) {
+  const field = `<form class="inline" data-form="look"><input name="repo" type="text" value="${esc(typed)}" placeholder="OWNER/NAME" aria-label="The repository, as OWNER/NAME" autocapitalize="none" autocomplete="off" autocorrect="off" spellcheck="false"><button class="btn">Look</button></form>`;
+  if (hub.code) {
+    return [
+      '<p class="muted">Copy the code, open GitHub, and paste it there. The TV may then read the files of the repositories that you pick, and nothing else.</p>',
+      `<div class="code-show">${esc(hub.code)}</div>`,
+      `<div class="pair"><button class="btn" data-copy="${esc(hub.code)}">Copy the code</button><a class="btn primary" href="${esc(hub.url)}" target="_blank" rel="noopener">Open GitHub</a></div>`,
+      button('signin-stop', 'Cancel'),
+    ];
+  }
+  const signed = hub.user && !useKey;
+  return [
+    hub.error && `<div class="warn" role="alert"><p>${esc(hub.error)}</p></div>`,
+    signed && `<p class="muted">Signed in to GitHub as <b>${esc(hub.user)}</b>.</p>`,
+    signed && repos?.length > 0 && `<div class="picks">${repos.map((r) => `<button class="btn wide row-link" data-repo="${esc(r.name)}"><span>${esc(r.name)}</span><span class="val">${r.private ? 'private' : ''}</span></button>`).join('')}</div>`,
+    signed && repos?.length === 0 && '<p class="muted small">No repository is picked for this app yet.</p>',
+    signed && `<div class="pair">${hub.pick ? `<a class="btn" href="${esc(hub.pick)}" target="_blank" rel="noopener">Pick repositories</a>` : ''}<button class="btn" data-do="repos">Look again</button></div>`,
+    `<p class="muted small">${signed ? 'Or type its name:' : 'The repository’s name, for example me/my-tv. For a branch, write me/my-tv/branch.'}</p>`,
+    field,
+    useKey && '<p class="muted small">The TV reads it with its key.</p>',
+    !signed && !useKey && '<p class="muted small">A public repository needs nothing more. For a private one:</p>',
+    !signed && !useKey && hub.canSignIn && button('signin', 'Sign in to GitHub'),
+    !signed && button('key', useKey ? 'Show the key' : 'Use a key instead'),
+    signed && button('signout', 'Sign out of GitHub'),
+    button('start', 'Cancel'),
+  ];
+}
+
+function key(hub) {
+  const name = /^[\w-]+\/[\w.-]+$/.test(typed) ? typed : '';
+  return [
+    '<p class="muted">This is the TV’s public key, so it is no secret. On GitHub, open the repository’s Settings, then Deploy keys, then Add deploy key. Paste it and leave “Allow write access” off.</p>',
+    hub.key ? copyBox(hub.key) : '<p class="muted small">Making a key…</p>',
+    name && `<a class="btn wide" href="https://github.com/${esc(name)}/settings/keys/new" target="_blank" rel="noopener">Open those settings</a>`,
+    button('key-done', 'Done', ' primary'),
+    button('no-key', 'Sign in instead'),
+  ];
+}
+
+function found() {
+  const many = looked.outputs.length > 1;
+  return [
+    `<div class="card"><b>${esc(looked.repo)}</b>${looked.ref ? `<span>branch ${esc(looked.ref)}</span>` : ''}<span>Newest commit ${esc(commit(looked))}</span>${many ? '' : `<span>${esc(label(output))}</span>`}</div>`,
+    many && `<p class="muted small">It has several configurations. Which one is for this TV?</p><div class="chips" role="radiogroup" aria-label="Configuration">${looked.outputs.map((o) => `<button class="btn" role="radio" aria-checked="${o === output}" data-output="${esc(o)}">${esc(label(o))}</button>`).join('')}</div>`,
+    button('connect', 'Use it on this TV', ' primary'),
+    button('choose', 'Choose another'),
+  ];
+}
+
+async function look(name) {
+  typed = name;
+  await quiet('Read a repository', `The TV reads ${name} and changes nothing.`, async (pin) => {
+    toast(`Reading ${name}…`, 60000);
+    try {
+      looked = await post('look', { repo: name, key: useKey })(pin);
+    } catch (e) {
+      $('toast').hidden = true;
+      throw e;
+    }
+    $('toast').hidden = true;
+    output = looked.best;
+    view = 'found';
+    draw();
+  });
+}
+
+function loadRepos() {
+  asked = true;
+  quiet('Your repositories', 'The TV asks GitHub which ones it may read.', async (pin) => {
+    repos = await post('repos')(pin);
+    draw();
+  });
+}
+
+const DO = {
+  start: () => show('start'),
+  choose() {
+    show('choose');
+    if (state.store.github.user && !useKey) loadRepos();
+  },
+  repos: loadRepos,
+  sync: () => ask({ title: 'Sync with GitHub?', text: 'The TV builds the newest config and switches to it. Apps that are open may close.', ok: 'Sync', send: post('update') }),
+  back: () => ask({ title: 'Go back?', text: 'The TV switches to the config and the system from before the newest change. Doing it twice undoes it.', ok: 'Go back', send: post('back') }),
+  disconnect: () => ask({ title: 'Stop using GitHub?', text: 'The TV goes back to the config on its own disk, the one it had before. The repository stays as it is.', ok: 'Stop using it', send: post('disconnect') }),
+  signin: () => quiet('Sign in to GitHub', 'You get a code to type on GitHub.', post('signin')),
+  'signin-stop': () => quiet('Cancel signing in', '', post('signin-stop')),
+  signout: () => ask({ title: 'Sign out of GitHub?', text: 'The TV forgets the sign-in and can’t sync a private repository any more. To take the app’s access away too, remove it on GitHub.', ok: 'Sign out', send: async (pin) => { await post('signout')(pin); repos = null; asked = false; } }),
+  key() {
+    show('key');
+    if (!state.store.github.key) quiet('A key for GitHub', 'The TV makes a key of its own.', post('deploy-key'));
+  },
+  'key-done'() { useKey = true; show('choose'); },
+  'no-key'() { useKey = false; show('choose'); },
+  connect: () => ask({
+    title: `Use ${looked.repo}?`,
+    text: 'Whoever can change this repository controls this TV. Its disks, the start menu and the user for repairs stay as they are. The config on the TV is kept, so you can go back.',
+    ok: 'Use it',
+    send: async (pin) => {
+      await post('connect', { repo: looked.repo + (looked.ref ? '/' + looked.ref : ''), key: useKey, output, commit: looked.commit })(pin);
+      show('start');
+    },
+  }),
+};
+
+function show(v) {
+  view = v;
+  draw();
+}
+
+// Browsers offer the clipboard only over HTTPS.
+export function copy(text) {
+  if (window.isSecureContext && navigator.clipboard) return navigator.clipboard.writeText(text);
+  const t = document.createElement('textarea');
+  t.value = text;
+  t.style.cssText = 'position:fixed;opacity:0';
+  document.body.append(t);
+  t.select();
+  const ok = document.execCommand('copy');
+  t.remove();
+  return ok ? Promise.resolve() : Promise.reject(new Error('Copying didn’t work. Hold the text to select it.'));
+}
+
+$('repo-open').onclick = () => {
+  $('repo').hidden = false;
+  view = 'start';
+  repos = null;
+  asked = false;
+  draw();
+};
+$('repo-close').onclick = () => ($('repo').hidden = true);
+$('repo-body').onclick = (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.do) DO[b.dataset.do]();
+  else if (b.dataset.repo) look(b.dataset.repo);
+  else if (b.dataset.output) {
+    output = b.dataset.output;
+    draw();
+  } else if (b.dataset.copy) copy(b.dataset.copy).then(() => toast('Copied.'), (err) => toast(err.message));
+};
+$('repo-body').oninput = (e) => { if (e.target.name === 'repo') typed = e.target.value.trim(); };
+$('repo-body').onsubmit = (e) => {
+  e.preventDefault();
+  if (typed) look(typed);
+};
+
+// ---------- Environment variables ----------
+
+let vars = [];
+
+async function loadVars() {
+  try {
+    vars = (await api('/api/env')) || [];
+  } catch (e) {
+    return toast(e.message);
+  }
+  const name = (id) => state.apps.find((a) => a.id === id)?.name || id;
+  $('vars').innerHTML = vars.map((v, i) => `<li><span><code>${esc(v.name)}</code><br><span class="muted small">${v.app ? esc(name(v.app)) : 'All apps'}</span></span><button class="btn danger" data-i="${i}" aria-label="Remove ${esc(v.name)}">✕</button></li>`).join('');
+}
+
+$('env-open').onclick = () => {
+  $('env').hidden = false;
+  $('env-app').innerHTML = '<option value="">All apps</option>' + state.apps.map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('');
+  loadVars();
+};
+$('env-close').onclick = () => ($('env').hidden = true);
+$('env-form').onsubmit = (e) => {
+  e.preventDefault();
+  const v = { app: $('env-app').value, name: $('env-name').value.trim(), value: $('env-value').value };
+  if (!v.name || !v.value) return toast('It needs a name and a value.');
+  ask({
+    title: `Set ${v.name}?`, text: 'The app gets it when it starts the next time. The remote doesn’t show the value again.', ok: 'Set',
+    send: async (pin) => {
+      await api('/api/env', { ...v, pin });
+      $('env-name').value = $('env-value').value = '';
+      loadVars();
+    },
+  });
+};
+$('vars').onclick = (e) => {
+  const v = vars[e.target.closest('[data-i]')?.dataset.i];
+  if (!v) return;
+  ask({ title: `Remove ${v.name}?`, text: '', ok: 'Remove', send: async (pin) => { await api('/api/env', { app: v.app, name: v.name, value: '', pin }); loadVars(); } });
+};

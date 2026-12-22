@@ -11,11 +11,13 @@ import (
 	"os/signal"
 	"os/user"
 	"path/filepath"
-	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
+	"github.com/OmarDardery/oberon/internal/github"
 	"github.com/OmarDardery/oberon/internal/profile"
 	"github.com/OmarDardery/oberon/internal/store"
 )
@@ -29,18 +31,20 @@ const storeUsage = `Usage:
   oberon store search [WORDS...]   find apps that can be installed
   oberon store install PACKAGE     install one, for example vlc
   oberon store remove PACKAGE      remove one that was installed this way
-  oberon store update              fetch newer versions, for the next restart
+  oberon store update              fetch newer versions, for the next restart;
+                                   when the config comes from GitHub, the same as sync
+  oberon store sync                use the newest commit of the config now
+  oberon store connect OWNER/REPO [CONFIGURATION]
+                                   take the config from a repository on GitHub
+  oberon store disconnect          use the config on this machine again
+  oberon store back                undo the newest change of the system
+  oberon store sign-in, sign-out   read private repositories with a GitHub account
+  oberon store deploy-key          or with a key that you add to one repository
   oberon store status              what is installed or running
   oberon store set-pin             set the PIN for installing apps (as root)
 
 Root needs no PIN; everyone else is asked for it.
 `
-
-// system names this kind of machine the way Nix does.
-func system() string {
-	arch := map[string]string{"amd64": "x86_64", "arm64": "aarch64"}[runtime.GOARCH]
-	return arch + "-" + runtime.GOOS
-}
 
 // runStoreService is the root service that installs apps. The NixOS module
 // starts it.
@@ -52,6 +56,7 @@ func runStoreService(args []string) error {
 	owner := fs.String("user", "tv", "the user who may ask, besides root")
 	state := fs.String("state", "/var/lib/oberon-store", "the service's own folder")
 	socket := fs.String("socket", storeSocket, "")
+	access := accessFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -63,9 +68,11 @@ func runStoreService(args []string) error {
 	if err != nil {
 		return err
 	}
+	access.Dir = *state
 	s := &store.Service{
-		Flake: *flake, State: *state,
-		Catalog: store.NewCatalog(system()),
+		Access: access,
+		Flake:  *flake, State: *state,
+		Catalog: store.NewCatalog(store.Platform()),
 		Sys:     &store.Nix{Configuration: *name, Profile: "/nix/var/nix/profiles/system", AppProfile: *apps},
 		Log:     slog.New(slog.NewTextHandler(os.Stderr, nil)),
 	}
@@ -75,6 +82,15 @@ func runStoreService(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	return s.Serve(ctx, *socket, []int{uid})
+}
+
+// accessFlags are what a program needs to read private repositories.
+func accessFlags(fs *flag.FlagSet) *github.Access {
+	a := &github.Access{}
+	fs.StringVar(&a.ClientID, "github-client", "", "client ID of the GitHub App for signing in")
+	fs.StringVar(&a.App, "github-app", "", "its short name, as in github.com/apps/NAME")
+	fs.StringVar(&a.KnownHosts, "known-hosts", "", "file with GitHub's SSH host keys")
+	return a
 }
 
 func runStore(args []string) error {
@@ -88,7 +104,7 @@ func runStore(args []string) error {
 	cmd, args := args[0], args[1:]
 	switch cmd {
 	case "search":
-		list, total := store.NewCatalog(system()).Search(strings.Join(args, " "), "", 0, 30)
+		list, total := store.NewCatalog(store.Platform()).Search(strings.Join(args, " "), "", 0, 30)
 		for _, a := range list {
 			note := ""
 			if a.Unfree {
@@ -121,6 +137,15 @@ func runStore(args []string) error {
 			return err
 		}
 		fmt.Printf("PIN set: %v\nrestart needed: %v\n", st.PinSet, st.Restart)
+		if f := st.Source; f != nil {
+			fmt.Printf("config: %s, %s at %.7s of %s\n", f, f.Output, f.Commit, time.Unix(f.Date, 0).Format("Jan 2 15:04"))
+		}
+		if st.GitHub.User != "" {
+			fmt.Println("signed in to GitHub as", st.GitHub.User)
+		}
+		if st.Failed != "" {
+			fmt.Println("the newest sync or update didn’t work:", st.Failed)
+		}
 		if st.Job != nil {
 			fmt.Printf("last change: %s %s: %s %s%s\n", st.Job.Kind, st.Job.Name, st.Job.Phase, st.Job.Note, st.Job.Error)
 		}
@@ -129,18 +154,21 @@ func runStore(args []string) error {
 			fmt.Println("  " + a.Package)
 		}
 		return err
-	case "install", "remove", "update":
-	default:
-		fmt.Fprint(os.Stderr, storeUsage)
-		return fmt.Errorf("unknown command %q", cmd)
 	}
-	if cmd != "update" && len(args) != 1 {
-		return errors.New("name one app")
-	}
-	var a store.CatalogApp
-	if cmd == "install" {
-		var ok bool
-		if a, ok = store.NewCatalog(system()).Get(args[0]); !ok {
+
+	q := store.Request{}
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+	switch cmd {
+	case "install", "remove":
+		if len(args) != 1 {
+			return errors.New("name one app")
+		}
+		q.Package = args[0]
+		a, ok := store.NewCatalog(store.Platform()).Get(args[0])
+		if cmd == "remove" {
+			break
+		}
+		if !ok {
 			return fmt.Errorf("%q is not in the catalog; see oberon store search", args[0])
 		}
 		if a.Config != "" {
@@ -150,28 +178,99 @@ func runStore(args []string) error {
 			if ok, err := ask(a.Name + " has a proprietary licence. Install it? (yes/no) "); err != nil || ok != "yes" {
 				return errors.New("not installed")
 			}
+			q.Unfree = true
 		}
+	case "update":
+		fs.BoolVar(&q.Later, "later", false, "leave the result for the next restart")
+	case "sync":
+		cmd = "update"
+		// The service says whether there is anything to do.
+		if isNew := fs.Bool("if-new", false, "do nothing unless the repository has a new commit"); fs.Parse(args) == nil && *isNew {
+			var started bool
+			if err := c.Do(ctx, "sync-if-new", q, &started); err != nil || !started {
+				return err
+			}
+			return follow(ctx, c)
+		}
+	case "connect":
+		fs.BoolVar(&q.Key, "key", false, "read it with this machine's deploy key")
+	case "disconnect", "back", "sign-in", "sign-out", "deploy-key":
+	default:
+		fmt.Fprint(os.Stderr, storeUsage)
+		return fmt.Errorf("unknown command %q", cmd)
 	}
-	pin := ""
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
 	if os.Getuid() != 0 {
 		var err error
-		if pin, err = ask("PIN: "); err != nil {
+		if q.PIN, err = ask("PIN: "); err != nil {
 			return err
 		}
 	}
-	var err error
 	switch cmd {
-	case "install":
-		_, err = c.Install(ctx, a.ID, a.Unfree, pin)
-	case "remove":
-		_, err = c.Remove(ctx, args[0], pin)
-	case "update":
-		_, err = c.Update(ctx, pin)
+	case "connect":
+		if fs.NArg() < 1 {
+			return errors.New("name a repository, as OWNER/REPO")
+		}
+		q.Repo = fs.Arg(0)
+		var in store.Info
+		if err := c.Do(ctx, "look", q, &in); err != nil {
+			return err
+		}
+		q.Output, q.Commit = in.Best, in.Commit
+		if n := fs.Arg(1); n != "" {
+			q.Output = n
+			if !strings.Contains(n, ".") {
+				q.Output = "nixosConfigurations." + n
+			}
+			if !slices.Contains(in.Outputs, q.Output) {
+				return fmt.Errorf("%s has only %s", in.Repo, strings.Join(in.Outputs, ", "))
+			}
+		}
+		fmt.Printf("%s at %.7s of %s. It has %s.\n", in.Repo, in.Commit, time.Unix(in.Date, 0).Format("Jan 2 15:04"), strings.Join(in.Outputs, ", "))
+		if ok, err := ask("Use " + q.Output + "? Whoever can change that repository controls this machine. (yes/no) "); err != nil || ok != "yes" {
+			return errors.New("nothing changed")
+		}
+	case "deploy-key":
+		var key string
+		err := c.Do(ctx, cmd, q, &key)
+		fmt.Println(key)
+		return err
+	case "sign-out":
+		return c.Do(ctx, "signout", q, nil)
+	case "sign-in":
+		if err := c.Do(ctx, "signin", q, nil); err != nil {
+			return err
+		}
+		return waitForSignIn(ctx, c)
 	}
-	if err != nil {
+	if err := c.Do(ctx, cmd, q, nil); err != nil {
 		return err
 	}
 	return follow(ctx, c)
+}
+
+// waitForSignIn shows the code until someone typed it or it ran out.
+func waitForSignIn(ctx context.Context, c *store.Client) error {
+	var rev int64
+	for code := ""; ; {
+		st, err := c.Status(ctx, rev)
+		if err != nil {
+			return err
+		}
+		rev = st.Rev
+		switch g := st.GitHub; {
+		case g.Error != "":
+			return errors.New(g.Error)
+		case g.Code != "" && g.Code != code:
+			code = g.Code
+			fmt.Printf("Open %s and type %s\n", g.URL, g.Code)
+		case g.Code == "" && g.User != "":
+			fmt.Println("Signed in as", g.User)
+			return nil
+		}
+	}
 }
 
 // follow prints a job's progress until it ends.

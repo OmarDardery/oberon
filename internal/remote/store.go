@@ -19,7 +19,23 @@ func (s *Server) storeRoutes() {
 	s.mux.HandleFunc("GET /api/apps/{id}/icon", s.need(Remote, s.appIcon))
 	s.mux.HandleFunc("POST /api/store/install", s.need(Remote, s.storeInstall))
 	s.mux.HandleFunc("POST /api/store/remove", s.need(Remote, s.storeRemove))
-	s.mux.HandleFunc("POST /api/store/update", s.need(Remote, s.storeUpdate))
+	for _, action := range []string{"update", "look", "connect", "disconnect", "back", "signin", "signin-stop", "signout", "repos", "deploy-key"} {
+		s.mux.HandleFunc("POST /api/store/"+action, s.need(Remote, s.storeAsk(action)))
+	}
+	s.mux.HandleFunc("GET /api/env", s.need(Remote, func(w http.ResponseWriter, r *http.Request) {
+		vars, err := s.d.Vars()
+		if err != nil {
+			respond(w, err)
+			return
+		}
+		writeJSON(w, vars)
+	}))
+	s.mux.HandleFunc("POST /api/env", s.need(Remote, func(w http.ResponseWriter, r *http.Request) {
+		var b struct{ App, Name, Value, PIN string }
+		if readJSON(w, r, &b) {
+			respond(w, s.d.SetVar(r.Context(), b.App, b.Name, b.Value, b.PIN))
+		}
+	}))
 	s.mux.HandleFunc("POST /api/store/restart", s.need(Remote, s.simple(s.d.RestartSystem)))
 	s.mux.HandleFunc("POST /api/store/poweroff", s.need(Home, s.simple(s.d.PowerOff)))
 	// Only from the TV itself: a phone could cut itself off.
@@ -65,10 +81,20 @@ func (s *Server) storeRemove(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) storeUpdate(w http.ResponseWriter, r *http.Request) {
-	var b storeRequest
-	if readJSON(w, r, &b) {
-		respond(w, s.d.UpdateSystem(r.Context(), b.PIN))
+// storeAsk passes a request on to the service that has the rights. It checks
+// the PIN.
+func (s *Server) storeAsk(action string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var q store.Request
+		if !readJSON(w, r, &q) {
+			return
+		}
+		out, err := s.d.Ask(r.Context(), action, q)
+		if err != nil {
+			respond(w, err)
+			return
+		}
+		writeJSON(w, out)
 	}
 }
 

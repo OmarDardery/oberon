@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/OmarDardery/oberon/internal/apps"
 	"github.com/OmarDardery/oberon/internal/config"
+	"github.com/OmarDardery/oberon/internal/env"
 	"github.com/OmarDardery/oberon/internal/style"
 	"github.com/OmarDardery/oberon/internal/umbriel"
 	"github.com/OmarDardery/oberon/internal/wl"
@@ -53,6 +55,7 @@ type Daemon struct {
 	look *style.Manager
 	// store is nil when installing apps is turned off.
 	store *storeSide
+	vars  *env.Added
 	// ReadConfig reads the config again, with the installed apps.
 	ReadConfig func() (*config.Config, error)
 
@@ -146,6 +149,8 @@ func New(cfg *config.Config, log *slog.Logger, umb Compositor) *Daemon {
 		subs:   map[chan struct{}]struct{}{},
 	}
 	d.apps = apps.New(cfg, log, d.changed)
+	d.vars = &env.Added{Path: filepath.Join(cfg.StateDir, "env.json")}
+	d.apps.Env = d.envOf
 	d.store = newStoreSide(cfg)
 	for _, w := range cfg.Warnings {
 		log.Warn(w)

@@ -24,6 +24,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/OmarDardery/oberon/internal/github"
 	"github.com/OmarDardery/oberon/internal/store"
 )
 
@@ -42,11 +43,19 @@ type Installer struct {
 	KeyboardFile string
 	// Root is where the new system is mounted.
 	Root string
-	Log  *slog.Logger
+	// Access reads private repositories, and Sys runs Nix. State is where the
+	// new system's keys wait until there is a disk.
+	Access *github.Access
+	Sys    store.System
+	State  string
+	Log    *slog.Logger
 
 	mu  sync.Mutex
 	job Job
 	log tail
+
+	checking sync.Mutex
+	checked  *checked // the config from GitHub that passed
 }
 
 // Answers are what the person chose.
@@ -61,6 +70,8 @@ type Answers struct {
 	// person saw it on the page that asks.
 	Disk  string `json:"disk"`
 	Erase string `json:"erase"`
+	// Repo is set when the settings come from GitHub.
+	Repo *RepoChoice `json:"repo,omitempty"`
 }
 
 // Job is the installation's state.
@@ -96,6 +107,14 @@ func (in *Installer) check(a Answers) error {
 	}
 	if !has(zones, a.Timezone) {
 		return errors.New("choose a place for the clock")
+	}
+	if a.Repo != nil {
+		in.checking.Lock()
+		ok := in.checked != nil && in.checked.choice == *a.Repo
+		in.checking.Unlock()
+		if !ok {
+			return errors.New("check the config from GitHub again")
+		}
 	}
 	if !namePattern.MatchString(a.Name) || a.Name == "localhost" {
 		return errors.New("the TV’s name may have small letters, digits and dashes, up to 32")
@@ -201,14 +220,18 @@ func (in *Installer) install(ctx context.Context, a Answers, disk Disk) error {
 		return fmt.Errorf("preparing the disk didn’t work: %w", err)
 	}
 	in.phase("config")
-	if err := in.run(ctx, "", "nixos-generate-config", "--root", in.Root); err != nil {
+	if err := in.run(ctx, "", "nixos-generate-config", "--no-filesystems", "--root", in.Root); err != nil {
 		return fmt.Errorf("looking at this computer’s parts didn’t work: %w", err)
 	}
-	if err := in.writeConfig(a, disk, efi); err != nil {
+	if err := in.writeConfig(ctx, a, disk, efi); err != nil {
 		return err
 	}
 	in.phase("copy")
-	if err := in.run(ctx, "", "nixos-install", "--root", in.Root, "--flake", "path:"+filepath.Join(in.Root, "etc/nixos")+"#default",
+	env, err := in.repoEnv(ctx, a.Repo)
+	if err != nil {
+		return err
+	}
+	if err := in.runWith(ctx, env, "", "nixos-install", "--root", in.Root, "--flake", "path:"+filepath.Join(in.Root, "etc/nixos")+"#default",
 		"--no-root-passwd", "--no-channel-copy", "--option", "connect-timeout", "5", "--option", "extra-experimental-features", "nix-command flakes"); err != nil {
 		return fmt.Errorf("copying the system didn’t work: %w", err)
 	}
@@ -299,7 +322,7 @@ func partitions(ctx context.Context, disk string) ([]string, error) {
 }
 
 // writeConfig writes /etc/nixos on the new disk.
-func (in *Installer) writeConfig(a Answers, disk Disk, efi bool) error {
+func (in *Installer) writeConfig(ctx context.Context, a Answers, disk Disk, efi bool) error {
 	dir := filepath.Join(in.Root, "etc/nixos")
 	for _, name := range []string{"flake.nix", "flake.lock"} {
 		data, err := os.ReadFile(filepath.Join(in.Template, name))
@@ -310,13 +333,32 @@ func (in *Installer) writeConfig(a Answers, disk Disk, efi bool) error {
 			return err
 		}
 	}
-	text := Configuration(a, in.Release, efi, stablePath(disk.Path))
-	return os.WriteFile(filepath.Join(dir, "configuration.nix"), []byte(text), 0o644)
+	if err := os.WriteFile(filepath.Join(dir, "configuration.nix"), []byte(Configuration(a)), 0o644); err != nil {
+		return err
+	}
+	parts, err := partitions(ctx, disk.Path)
+	if err != nil {
+		return err
+	}
+	m := Machine{Release: in.Release, Root: stablePath(parts[1], "uuid")}
+	if efi {
+		m.Boot = stablePath(parts[0], "uuid")
+	} else {
+		m.Disk = stablePath(disk.Path, "id")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "machine.nix"), []byte(m.Text()), 0o644); err != nil {
+		return err
+	}
+	if a.Repo != nil {
+		return in.follow(dir)
+	}
+	return nil
 }
 
-// stablePath is a name for a disk that stays the same when others come and go.
-func stablePath(dev string) string {
-	links, _ := filepath.Glob("/dev/disk/by-id/*")
+// stablePath is a name for a disk or partition that stays the same when others
+// come and go: by "id" or by "uuid".
+func stablePath(dev, by string) string {
+	links, _ := filepath.Glob("/dev/disk/by-" + by + "/*")
 	for _, l := range links {
 		if t, err := filepath.EvalSymlinks(l); err == nil && t == dev && !strings.HasPrefix(filepath.Base(l), "wwn-") {
 			return l
@@ -326,7 +368,7 @@ func stablePath(dev string) string {
 }
 
 // Configuration is the text of configuration.nix.
-func Configuration(a Answers, release string, efi bool, disk string) string {
+func Configuration(a Answers) string {
 	layouts, options := layout(a.Keyboard)
 	var b strings.Builder
 	p := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
@@ -336,10 +378,12 @@ func Configuration(a Answers, release string, efi bool, disk string) string {
 	p("#")
 	p("# Every setting of NixOS works here: https://search.nixos.org/options")
 	p("# Oberon's own are in its README: https://github.com/OmarDardery/oberon")
+	p("#")
+	p("# Nothing in it is about this computer's parts; those are in machine.nix. So")
+	p("# this file can also go into a repository on GitHub: see “Your config on")
+	p("# GitHub” in https://github.com/OmarDardery/oberon/blob/main/docs/os.md")
 	p("{ pkgs, ... }:")
 	p("{")
-	p("  imports = [ ./hardware-configuration.nix ];")
-	p("")
 	p("  # Its name on the network. Phones open http://%s.local:8095", a.Name)
 	p("  networking.hostName = %s;", nixString(a.Name))
 	p("")
@@ -354,25 +398,63 @@ func Configuration(a Answers, release string, efi bool, disk string) string {
 	p("  # Apps can be here too, next to those from “Get apps” on the TV:")
 	p("  # programs.oberon.apps.vlc.package = pkgs.vlc;")
 	p("  # programs.oberon.apps.youtube = { name = \"YouTube\"; icon = \"play\"; url = \"https://www.youtube.com/tv\"; };")
+	p("}")
+	return b.String()
+}
+
+// Machine is what machine.nix says about a computer. Boot is set with EFI, and
+// Disk without.
+type Machine struct{ Release, Root, Boot, Disk string }
+
+// Text is machine.nix. It is used with configuration.nix, and with any config
+// from GitHub in its place, so it has the last word about the disks.
+func (m Machine) Text() string {
+	var b strings.Builder
+	p := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
+	p("# What belongs to this computer alone: its parts, its disk, how it starts, and a")
+	p("# user for repairs. The installer wrote this file; it is yours to edit. It is used")
+	p("# with configuration.nix, and also when the config comes from GitHub, where it")
+	p("# replaces what that says about these things.")
+	p("{ lib, ... }:")
+	p("{")
+	p("  imports = [ ./hardware-configuration.nix ];")
 	p("")
-	p("  # For logging in with a keyboard (Ctrl+Alt+F2) to change these files. The TV")
-	p("  # itself runs as the user “tv”, which can't.")
+	p("  fileSystems.\"/\" = lib.mkForce { device = %s; fsType = \"ext4\"; };", nixString(m.Root))
+	if m.Boot != "" {
+		p("  fileSystems.\"/boot\" = lib.mkForce {")
+		p("    device = %s;", nixString(m.Boot))
+		p("    fsType = \"vfat\";")
+		p("    options = [ \"umask=0077\" ];")
+		p("  };")
+		p("  boot.loader.systemd-boot.enable = lib.mkForce true;")
+		p("  boot.loader.efi.canTouchEfiVariables = lib.mkForce true;")
+		p("  boot.loader.efi.efiSysMountPoint = lib.mkForce \"/boot\";")
+		p("  boot.loader.grub.enable = lib.mkForce false;")
+	} else {
+		p("  boot.loader.grub.enable = lib.mkForce true;")
+		p("  boot.loader.grub.devices = lib.mkForce [ %s ];", nixString(m.Disk))
+		p("  boot.loader.grub.efiSupport = lib.mkForce false;")
+		p("  boot.loader.systemd-boot.enable = lib.mkForce false;")
+	}
+	p("")
+	p("  # For logging in with a keyboard (Ctrl+Alt+F2). The TV itself runs as another")
+	p("  # user, who can't change the system.")
 	p("  users.users.admin = {")
 	p("    isNormalUser = true;")
 	p("    extraGroups = [ \"wheel\" \"networkmanager\" ];")
 	p("  };")
 	p("")
-	p("  # How this computer starts.")
-	if efi {
-		p("  boot.loader.systemd-boot.enable = true;")
-		p("  boot.loader.efi.canTouchEfiVariables = true;")
-	} else {
-		p("  boot.loader.grub.enable = true;")
-		p("  boot.loader.grub.device = %s;", nixString(disk))
-	}
+	p("  # The service that installs apps, updates and syncs. Without it the TV couldn't")
+	p("  # take the next change.")
+	p("  programs.oberon.store = {")
+	p("    enable = lib.mkForce true;")
+	p("    flake = lib.mkForce \"/etc/nixos\";")
+	p("    configuration = lib.mkForce \"default\";")
+	p("    autoUpdate = lib.mkDefault true;")
+	p("  };")
 	p("")
 	p("  # The version this TV was installed with. Leave it, also after updates.")
-	p("  system.stateVersion = %s;", nixString(release))
+	p("  system.stateVersion = lib.mkDefault %s;", nixString(m.Release))
 	p("}")
 	return b.String()
 }
@@ -388,6 +470,9 @@ func (in *Installer) finish(ctx context.Context, a Answers) error {
 		return err
 	}
 	if err := store.NewPIN(filepath.Join(in.Root, "var/lib/oberon-store/pin.json")).Set(a.PIN); err != nil {
+		return err
+	}
+	if err := in.keepKeys(); err != nil {
 		return err
 	}
 	const saved = "etc/NetworkManager/system-connections"
@@ -425,8 +510,14 @@ func (in *Installer) UseKeyboard(keyboard string) error {
 // run runs a command and keeps its output for the log. The error is its last
 // line that says something.
 func (in *Installer) run(ctx context.Context, stdin, name string, args ...string) error {
+	return in.runWith(ctx, nil, stdin, name, args...)
+}
+
+// runWith is run with more environment variables, which stay out of the log.
+func (in *Installer) runWith(ctx context.Context, env []string, stdin, name string, args ...string) error {
 	in.Log.Info("run", "cmd", name+" "+strings.Join(args, " "))
 	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = append(os.Environ(), env...)
 	cmd.Stdin = strings.NewReader(stdin)
 	r, w := io.Pipe()
 	cmd.Stdout, cmd.Stderr = w, w

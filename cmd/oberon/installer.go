@@ -11,12 +11,16 @@ import (
 	"syscall"
 
 	"github.com/OmarDardery/oberon/internal/installer"
+	"github.com/OmarDardery/oberon/internal/store"
 )
 
 // runInstaller serves the page that installs Oberon, on the USB stick.
 func runInstaller(args []string) error {
 	fs := flag.NewFlagSet("installer", flag.ContinueOnError)
-	in := &installer.Installer{Root: "/mnt", Log: slog.New(slog.NewTextHandler(os.Stderr, nil))}
+	in := &installer.Installer{Root: "/mnt", State: "/run/oberon-installer", Log: slog.New(slog.NewTextHandler(os.Stderr, nil))}
+	in.Access = accessFlags(fs)
+	in.Access.Dir = in.State
+	in.Sys = &store.Nix{Configuration: "default"}
 	listen := fs.String("listen", "127.0.0.1:8096", "")
 	fs.StringVar(&in.Template, "template", "", "folder with the files of /etc/nixos that don't depend on the machine")
 	fs.StringVar(&in.Release, "release", "", "system.stateVersion")

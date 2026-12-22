@@ -7,7 +7,8 @@ import { iconSVG, esc, ICON_NAMES } from './icons.js';
 import { followTheme } from './theme.js';
 import { initStyle, styleChanged } from './style.js';
 import { appIcon } from './jobs.js';
-import { initStore, removeApp, storeChanged } from './store.js';
+import { ask, initStore, removeApp, storeChanged } from './store.js';
+import { initSystem, systemChanged } from './system.js';
 
 const $ = (id) => document.getElementById(id);
 let token = localStorage.getItem('oberon-token') || '';
@@ -232,6 +233,7 @@ function render() {
   followTheme(state.style);
   styleChanged(state.style);
   storeChanged(state);
+  systemChanged(state);
   $('tv-title').textContent = state.title || 'Oberon';
   const showing = state.apps.find((a) => a.showing);
   let now = showing ? showing.name : state.view === 'home' ? 'Home' : 'Something else';
@@ -711,6 +713,7 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
 
 initStyle({ api, toast, getToken: () => token });
 initStore({ api, toast, getToken: () => token, openApp: (id) => send({ t: 'open', id }) });
+initSystem({ api, ask, toast });
 
 // ---------- Boot ----------
 

@@ -121,6 +121,8 @@
     <button id="install" class="btn wide" hidden>Install the remote as an app</button>
     <p id="install-hint" class="muted small"></p>
     <div id="system" class="system" hidden>
+      <button id="repo-open" class="btn wide row-link"><span>Config from GitHub</span><span id="repo-now" class="val"></span><span aria-hidden="true">›</span></button>
+      <button id="env-open" class="btn wide row-link"><span>Environment variables</span><span class="val"></span><span aria-hidden="true">›</span></button>
       <p id="update-note" class="muted small"></p>
       <div class="pair">
         <button id="update" class="btn">Look for updates</button>
@@ -158,6 +160,31 @@
     </details>
     <button id="style-reset" class="btn wide" hidden>Reset to the NixOS settings</button>
     <p id="style-note" class="muted small"></p>
+  </div>
+
+  <!-- A config from GitHub: filled in by system.js -->
+  <div id="repo" class="sheet tall" hidden>
+    <div class="sheet-head">
+      <span>Config from GitHub</span>
+      <button class="icon-btn" id="repo-close" aria-label="Close">✕</button>
+    </div>
+    <div id="repo-body" class="stack"></div>
+  </div>
+
+  <!-- Environment variables: filled in by system.js -->
+  <div id="env" class="sheet tall" hidden>
+    <div class="sheet-head">
+      <span>Environment variables</span>
+      <button class="icon-btn" id="env-close" aria-label="Close">✕</button>
+    </div>
+    <p class="muted small">Settings that some apps read when they start. They stay on this TV and aren’t in its config. There, use programs.oberon.env, and environmentFiles for secrets.</p>
+    <ul id="vars" class="devices"></ul>
+    <form id="env-form" class="stack">
+      <select id="env-app" aria-label="For which app"></select>
+      <input id="env-name" type="text" placeholder="NAME" aria-label="Name" maxlength="128" autocapitalize="none" autocomplete="off" autocorrect="off" spellcheck="false">
+      <input id="env-value" type="text" placeholder="Value" aria-label="Value" autocapitalize="none" autocomplete="off" autocorrect="off" spellcheck="false">
+      <button class="btn wide primary">Set</button>
+    </form>
   </div>
 
   <!-- Keyboard sheet -->

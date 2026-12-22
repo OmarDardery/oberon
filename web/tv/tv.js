@@ -5,6 +5,7 @@
 // (the remote's Back) closes whatever is open.
 import { esc } from '../icons.js';
 import { appIcon, jobText, jobWatcher, storeIcon, tileFor } from '../jobs.js';
+import { qrSVG } from '../qr.js';
 import { followTheme, wallpaperURL } from '../theme.js';
 
 const $ = (id) => document.getElementById(id);
@@ -153,6 +154,8 @@ function render() {
     $('code-left').style.width = `${(left / 120000) * 100}%`;
   }
 
+  paintHub(state.store?.github);
+
   $('saver').hidden = !state.screensaver;
   $('remote-hint').textContent = state.remoteURLs?.length ? `Remote: ${state.remoteURLs[0]}` : '';
 
@@ -278,7 +281,10 @@ function choose(el) {
       return showMenu('Settings', [
         { label: 'Style', run: openStyleMenu },
         { label: 'Wi-Fi', run: openWiFi },
-        { label: 'Look for updates', run: () => askPIN('To update Oberon and your apps', (pin) => api('/api/store/update', { pin })) },
+        state.store.source
+          ? { label: 'Sync with GitHub', run: () => askPIN('To sync with GitHub', (pin) => api('/api/store/update', { pin })) }
+          : { label: 'Look for updates', run: () => askPIN('To update Oberon and your apps', (pin) => api('/api/store/update', { pin })) },
+        { label: 'Config from GitHub', run: openHubMenu },
         { label: 'Restart', run: () => power('Restart', 'restart') },
         { label: 'Turn off', run: () => power('Turn off', 'poweroff') },
         { label: 'Back', run: () => {} },
@@ -316,6 +322,37 @@ function openMenu(el) {
   items.push({ label: 'Cancel', run: () => {} });
   const from = a.shortcut ? 'A website added here' : a.installed ? 'Added on this TV' : 'From the Nix config';
   showMenu(a.name, items, 0, state.store ? `<p>${from}</p>` : '');
+}
+
+// Choosing a repository takes some typing, so that is in the remote.
+function openHubMenu() {
+  const { source: s, github: hub, back, failed } = state.store;
+  const items = [];
+  if (s) items.push({ label: 'Sync now', run: () => askPIN('To sync with GitHub', (pin) => api('/api/store/update', { pin })) });
+  if (back) items.push({ label: 'Go back to the version before', run: () => askPIN('To go back', (pin) => api('/api/store/back', { pin })) });
+  if (hub.canSignIn && !hub.user) items.push({ label: 'Sign in to GitHub', run: () => askPIN('To sign in to GitHub', async (pin) => { await api('/api/store/signin', { pin }); signing = pin; }) });
+  items.push({ label: 'Close', run: () => {} });
+  const from = s ? `<p>${esc(s.owner)}/${esc(s.name)}, commit ${esc(s.commit.slice(0, 7))}</p>` : '<p>This TV’s config is on its own disk. To take it from a repository on GitHub, open the remote on your phone: Settings, then Config from GitHub.</p>';
+  showMenu('Config from GitHub', items, 0, from + (hub.user ? `<p>Signed in as ${esc(hub.user)}</p>` : '') + (failed || hub.error ? `<p class="note">${esc(failed || hub.error)}</p>` : ''));
+}
+
+let signing = ''; // the PIN, while a code for GitHub is on the screen
+
+function paintHub(hub) {
+  if (signing && hub?.user) {
+    signing = '';
+    toast(`Signed in to GitHub as ${hub.user}.`, true);
+  } else if (signing && hub?.error) {
+    signing = '';
+    toast(hub.error);
+  }
+  const on = !!signing && !!hub?.code;
+  if (on && $('hub-code').textContent !== hub.code) {
+    $('hub-code').textContent = hub.code;
+    $('hub-url').textContent = hub.url.replace('https://', '');
+    $('hub-qr').innerHTML = qrSVG(hub.url, 'QR code for GitHub');
+  }
+  $('hub').hidden = !on;
 }
 
 // The wallpaper and the fine-tuning are in the remote's settings.
@@ -613,6 +650,15 @@ document.addEventListener('keydown', (e) => {
     // The code covers the screen; keys shouldn't press what's behind it.
     e.preventDefault();
     if (e.key === 'Escape') act('Couldn’t close the code', () => api('/api/pair/start', undefined, 'DELETE'));
+    return;
+  }
+  if (!$('hub').hidden) {
+    e.preventDefault();
+    if (e.key === 'Escape') {
+      act('Couldn’t cancel it', () => api('/api/store/signin-stop', { pin: signing }));
+      signing = '';
+      $('hub').hidden = true;
+    }
     return;
   }
   const dir = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' }[e.key];

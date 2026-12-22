@@ -9,6 +9,7 @@ import (
 	"net/http"
 
 	"github.com/OmarDardery/oberon/internal/network"
+	"github.com/OmarDardery/oberon/internal/store"
 	"github.com/OmarDardery/oberon/internal/style"
 	"github.com/OmarDardery/oberon/web"
 )
@@ -20,6 +21,7 @@ func (in *Installer) Handler() http.Handler {
 	page, _ := fs.Sub(web.FS, "installer")
 	fonts, _ := fs.Sub(web.FS, "fonts")
 	mux.Handle("GET /", http.FileServer(http.FS(page)))
+	mux.HandleFunc("GET /qr.js", func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, web.FS, "remote/qr.js") })
 	mux.Handle("GET /fonts/", http.StripPrefix("/fonts/", http.FileServer(http.FS(fonts))))
 	look, err := style.NewManager(style.Config{}, "")
 	mux.HandleFunc("GET /theme.css", func(w http.ResponseWriter, r *http.Request) {
@@ -39,6 +41,36 @@ func (in *Installer) Handler() http.Handler {
 	})
 	mux.HandleFunc("GET /api/network", network.Handle)
 	mux.HandleFunc("POST /api/network", network.Handle)
+	mux.HandleFunc("GET /api/github", func(w http.ResponseWriter, r *http.Request) { answer(w, in.Access.State(), nil) })
+	mux.HandleFunc("POST /api/github/{action}", func(w http.ResponseWriter, r *http.Request) {
+		var c RepoChoice
+		if !read(w, r, &c) {
+			return
+		}
+		var out any = struct{}{}
+		var err error
+		switch r.PathValue("action") {
+		case "signin":
+			err = in.Access.SignIn(r.Context())
+		case "stop":
+			in.Access.StopSignIn()
+		case "signout":
+			err = in.Access.SignOut()
+		case "repos":
+			out, err = in.Access.Repos(r.Context())
+		case "key":
+			out, err = in.Access.MakeKey(r.Context())
+		case "look":
+			out, err = store.Look(r.Context(), in.Sys, in.Access, c.Repo, c.Key)
+		case "check":
+			var host string
+			host, err = in.CheckRepo(r.Context(), c)
+			out = map[string]any{"host": host}
+		default:
+			err = errors.New("unknown request")
+		}
+		answer(w, out, err)
+	})
 	mux.HandleFunc("GET /api/job", func(w http.ResponseWriter, r *http.Request) { answer(w, in.Job(), nil) })
 	mux.HandleFunc("POST /api/keyboard", func(w http.ResponseWriter, r *http.Request) {
 		var b struct{ Keyboard string }

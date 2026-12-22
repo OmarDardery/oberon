@@ -231,3 +231,8 @@ kbd {
   .o1, .o2, .tile.opening, .job-bar.busy > div { animation: none; }
   .tile { transition: none; }
 }
+
+/* Signing in to GitHub: a picture for the phone's camera, and the code. */
+.hub { display: grid; grid-template-columns: auto 1fr; gap: 5vh; align-items: center; text-align: start; max-width: 120vh; }
+.hub .code { font-size: 8vh; letter-spacing: .06em; }
+.hub .qr { display: block; width: 38vh; border-radius: calc(1.6vh * var(--round)); }

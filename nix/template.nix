@@ -1,5 +1,5 @@
 # The files of /etc/nixos that are the same on every TV. The installer adds
-# configuration.nix and hardware-configuration.nix.
+# configuration.nix, machine.nix and hardware-configuration.nix.
 { lib, runCommand, writeText, self, lock, extra }:
 
 let
@@ -27,7 +27,8 @@ in
 runCommand "oberon-etc-nixos" { } ''
   mkdir $out
   cp ${writeText "flake.nix" ''
-    # Where this TV's system comes from. Its settings are in configuration.nix.
+    # Where this TV's system comes from. Its settings are in configuration.nix,
+    # and what belongs to this computer alone in machine.nix.
     {
       description = "Oberon TV";
 
@@ -36,7 +37,7 @@ runCommand "oberon-etc-nixos" { } ''
       outputs =
         { oberon, ... }:
         {
-          nixosConfigurations = oberon.lib.tv [ ./configuration.nix${lib.optionalString (extra != null) " \"\${oberon}/${extra}\""} ];
+          nixosConfigurations = oberon.lib.tv [ ./configuration.nix ./machine.nix${lib.optionalString (extra != null) " \"\${oberon}/${extra}\""} ];
         };
     }
   ''} $out/flake.nix
