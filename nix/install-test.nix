@@ -38,8 +38,7 @@ pkgs.testers.runNixOSTest {
         stick.send_chars("correct horse")
         press(stick, "ret")
         step("Disk")
-        # The second disk in the list.
-        press(stick, "down", "ret")
+        choose_disk()
         stick.screenshot("installer-disk-chosen")
         press(stick, "ret")
         step("Check")

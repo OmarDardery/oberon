@@ -34,7 +34,7 @@ rec {
       "${pkgs.qemu_test}/bin/qemu-system-x86_64 -machine q35,accel=kvm:tcg -cpu max -smp 4 -m 4096"
       "-vga none -device virtio-gpu-pci,xres=1280,yres=720"
       network
-      # The other disk comes first, so taking the first one would be noticed.
+      # The other disk is there to be left alone.
       "-drive id=other,file=$DISKS/other.qcow2,if=none -device ide-hd,bus=ide.0,drive=other,serial=OTHER,model=OtherDisk"
       "-drive id=target,file=$DISKS/target.qcow2,if=none,discard=unmap -device ide-hd,bus=ide.1,drive=target,serial=TARGET,model=TestDisk,bootindex=2"
     ]
@@ -96,6 +96,11 @@ rec {
         stick.wait_until_succeeds(f"{windows('nixos')} | grep 'Install Oberon: {name}'", timeout=timeout * slow)
         pause(2)
         stick.screenshot(f"installer-{name.lower()}")
+
+    # The kernel numbers the disks in the order it finds them, which changes.
+    def choose_disk():
+        names = [d["name"] for d in json.loads(stick.succeed("curl -s http://127.0.0.1:8096/api/disks"))]
+        press(stick, *["down"] * names.index("TestDisk"), "ret")
 
     def installed():
         started = time.monotonic()

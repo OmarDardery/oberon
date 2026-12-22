@@ -153,7 +153,9 @@ func (t Target) command(ctx context.Context, sub []string, extra ...string) *exe
 	if t.Nixpkgs != "" {
 		// "nixpkgs" stays what the profile remembers, so a later upgrade
 		// finds the nixpkgs of its time.
-		args = append(args, "--override-flake", "nixpkgs", "path:"+t.Nixpkgs)
+		// Without the empty registry Nix downloads its public one first, to
+		// look up a name it was just given.
+		args = append(args, "--override-flake", "nixpkgs", "path:"+t.Nixpkgs, "--option", "flake-registry", "")
 	}
 	if t.Unfree {
 		args = append(args, "--impure")

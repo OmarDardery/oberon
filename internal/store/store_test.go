@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 // fakeSys stands for a machine. Its systems are the text of the files they
 // were built from.
 type fakeSys struct {
+	mu            sync.Mutex // the state is read while a job runs
 	current, next string
 	built         string
 	preview       Preview
@@ -70,18 +72,32 @@ func (f *fakeSys) Apps(system string) (*config.Config, error) {
 	}
 	return c, nil
 }
-func (f *fakeSys) Installed() ([]profile.App, error) { return slices.Clone(f.apps), nil }
-func (f *fakeSys) AppsVersion() string               { return fmt.Sprint(f.apps) }
+func (f *fakeSys) Installed() ([]profile.App, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.apps), nil
+}
+func (f *fakeSys) AppsVersion() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return fmt.Sprint(f.apps)
+}
 func (f *fakeSys) AddApp(_ context.Context, t Target, priority int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	pkg := strings.TrimPrefix(t.What, "nixpkgs#")
 	f.apps = append(f.apps, profile.App{Name: profile.ID(pkg), Package: pkg, From: "path:" + t.Nixpkgs + "?x", Priority: priority})
 	return nil
 }
 func (f *fakeSys) RemoveApp(_ context.Context, name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.apps = slices.DeleteFunc(f.apps, func(a profile.App) bool { return a.Name == name })
 	return nil
 }
 func (f *fakeSys) UpgradeApps(_ context.Context, t Target, names []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	for i, a := range f.apps {
 		if slices.Contains(names, a.Name) {
 			f.apps[i].From = "path:" + t.Nixpkgs + "?x"
@@ -103,10 +119,25 @@ func (f *fakeSys) Newest(context.Context, string, []string) (string, error) {
 func (f *fakeSys) Online(context.Context) bool {
 	return f.online == nil || f.online(f.current)
 }
-func (f *fakeSys) Current() string                                { return f.current }
-func (f *fakeSys) Next() string                                   { return f.next }
-func (f *fakeSys) SetNext(_ context.Context, system string) error { f.next = system; return nil }
+func (f *fakeSys) Current() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.current
+}
+func (f *fakeSys) Next() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.next
+}
+func (f *fakeSys) SetNext(_ context.Context, system string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.next = system
+	return nil
+}
 func (f *fakeSys) Activate(_ context.Context, system string, boot bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.activated = append(f.activated, system)
 	if err := f.activateErr; err != nil {
 		f.activateErr = nil

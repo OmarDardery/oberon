@@ -309,7 +309,7 @@ func TestTypeManyNewCharacters(t *testing.T) {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(2 * time.Second)
-	for len(codes()) < len(text) && time.Now().Before(deadline) {
+	for (len(codes()) < len(text) || keymaps() < 3) && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	got := codes()
