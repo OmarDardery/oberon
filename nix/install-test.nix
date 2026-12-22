@@ -44,14 +44,8 @@ let
       "-drive if=pflash,format=raw,unit=1,file=$DISKS/vars.fd"
     ]
   );
-in
-pkgs.testers.runNixOSTest {
-  name = "oberon-install-${if efi then "efi" else "bios"}";
-  nodes = { };
-  globalTimeout = 4 * 3600; # for computers without KVM
-  passthru = { inherit iso; };
 
-  testScript = ''
+  script = ''
     import json, os, subprocess, time
 
     # Without KVM everything takes about ten times as long.
@@ -81,6 +75,7 @@ pkgs.testers.runNixOSTest {
 
     with subtest("The installer comes up"):
         stick = create_machine("""${machine true}""", name="stick")
+        made.append(stick)
         stick.start()
 
         def step(name, timeout=120):
@@ -134,6 +129,7 @@ pkgs.testers.runNixOSTest {
         stick.wait_for_shutdown()
 
     tv = create_machine("""${machine false}""", name="tv")
+    made.append(tv)
 
     def status_has(text, timeout=300):
         tv.wait_until_succeeds(f"{TV} oberon status | grep -E '{text}'", timeout=timeout * slow)
@@ -210,5 +206,22 @@ pkgs.testers.runNixOSTest {
         tv.fail(f"{TV} oberon status | grep galculator")
         tv.succeed("grep '\"note\": \"mine\"' /etc/nixos/apps.json", "grep 'By hand' /etc/nixos/configuration.nix")
         print(tv.succeed("cat /etc/nixos/apps.json"))
+  '';
+in
+pkgs.testers.runNixOSTest {
+  name = "oberon-install-${if efi then "efi" else "bios"}";
+  nodes = { };
+  globalTimeout = 4 * 3600; # for computers without KVM
+  passthru = { inherit iso; };
+
+  # The driver doesn't stop machines that a script makes, and then waits for
+  # them forever.
+  testScript = ''
+    made = []
+    try:
+    ${lib.concatMapStringsSep "\n" (line: "    " + line) (lib.splitString "\n" script)}
+    finally:
+        for machine in made:
+            machine.crash()
   '';
 }

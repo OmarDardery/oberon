@@ -48,11 +48,17 @@ export const js = async (expression) => {
   return r.result.value;
 };
 export const until = async (expression) => {
+  let why = '';
   for (let i = 0; i < 100; i++) {
-    if (await js(expression)) return;
+    // While a page loads, its elements aren't there yet.
+    try {
+      if (await js(expression)) return;
+    } catch (e) {
+      why = '\n' + e.message;
+    }
     await sleep(100);
   }
-  throw new Error('timed out: ' + expression);
+  throw new Error('timed out: ' + expression + why);
 };
 export const compose = (text) => cmd('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
 export const tap = async (selector) => {
