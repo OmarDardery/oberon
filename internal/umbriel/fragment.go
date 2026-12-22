@@ -3,11 +3,11 @@ package umbriel
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 
 	"github.com/OmarDardery/oberon/internal/config"
+	"github.com/OmarDardery/oberon/internal/file"
 )
 
 // Fragment renders the Umbriel config fragment for a config: the home
@@ -72,35 +72,23 @@ func render(output string, withHome bool, apps []config.App) (string, error) {
 // WriteFragments writes what the setup needs: the whole fragment to
 // FragmentPath, or, when that is "-" (the NixOS module built it already),
 // only the shortcut fragment to ShortcutFragmentPath.
-func WriteFragments(c *config.Config) (string, bool, error) {
-	if c.FragmentPath != "-" {
-		text, err := Fragment(c)
-		if err != nil {
-			return c.FragmentPath, false, err
-		}
-		wrote, err := writeIfChanged(c.FragmentPath, text)
-		return c.FragmentPath, wrote, err
+func WriteFragments(c *config.Config) (path string, wrote bool, err error) {
+	path, render := c.FragmentPath, Fragment
+	if path == "-" {
+		path, render = c.ShortcutFragmentPath(), ShortcutFragment
 	}
-	text, err := ShortcutFragment(c)
-	if err != nil {
-		return c.ShortcutFragmentPath(), false, err
+	text, err := render(c)
+	if err == nil {
+		wrote, err = writeIfChanged(path, text)
 	}
-	wrote, err := writeIfChanged(c.ShortcutFragmentPath(), text)
-	return c.ShortcutFragmentPath(), wrote, err
+	return path, wrote, err
 }
 
 func writeIfChanged(path, text string) (bool, error) {
 	if old, err := os.ReadFile(path); err == nil && string(old) == text {
 		return false, nil
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return false, err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(text), 0o644); err != nil {
-		return false, err
-	}
-	return true, os.Rename(tmp, path)
+	return true, file.Write(path, []byte(text), 0o644)
 }
 
 var safeAppID = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)

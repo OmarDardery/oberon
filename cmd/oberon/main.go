@@ -8,10 +8,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
-	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -24,6 +22,7 @@ import (
 	"github.com/OmarDardery/oberon/internal/config"
 	"github.com/OmarDardery/oberon/internal/daemon"
 	"github.com/OmarDardery/oberon/internal/remote"
+	"github.com/OmarDardery/oberon/internal/sock"
 	"github.com/OmarDardery/oberon/internal/style"
 	"github.com/OmarDardery/oberon/internal/umbriel"
 	"github.com/OmarDardery/oberon/internal/wl"
@@ -73,10 +72,8 @@ func main() {
 	switch cmd {
 	case "daemon":
 		err = runDaemon(args)
-	case "check":
-		err = runCheck(args)
-	case "fragment":
-		err = runFragment(args)
+	case "check", "fragment":
+		err = runFragment(cmd, args)
 	case "store":
 		err = runStore(args)
 	case "store-service":
@@ -113,8 +110,11 @@ func configPath(fs *flag.FlagSet, args []string) (string, error) {
 	return *p, nil
 }
 
-func runCheck(args []string) error {
-	path, err := configPath(flag.NewFlagSet("check", flag.ContinueOnError), args)
+// runFragment prints the Umbriel fragment, and for `check` also a summary of the
+// config. The NixOS module runs it at build time to put the fragment in
+// /etc/xdg/umbriel.
+func runFragment(cmd string, args []string) error {
+	path, err := configPath(flag.NewFlagSet(cmd, flag.ContinueOnError), args)
 	if err != nil {
 		return err
 	}
@@ -126,24 +126,8 @@ func runCheck(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("# %s is valid: %d apps, listening on %s\n# Fragment for %s:\n\n%s", path, len(cfg.Apps), cfg.Listen, cfg.FragmentPath, frag)
-	return nil
-}
-
-// runFragment prints only the Umbriel fragment. The NixOS module runs it at
-// build time to put the fragment in /etc/xdg/umbriel.
-func runFragment(args []string) error {
-	path, err := configPath(flag.NewFlagSet("fragment", flag.ContinueOnError), args)
-	if err != nil {
-		return err
-	}
-	cfg, err := config.Load(path)
-	if err != nil {
-		return err
-	}
-	frag, err := umbriel.Fragment(cfg)
-	if err != nil {
-		return err
+	if cmd == "check" {
+		fmt.Printf("# %s is valid: %d apps, listening on %s\n# Fragment for %s:\n\n", path, len(cfg.Apps), cfg.Listen, cfg.FragmentPath)
 	}
 	fmt.Print(frag)
 	return nil
@@ -357,96 +341,69 @@ func watchIdle(ctx context.Context, d *daemon.Daemon, in *wl.Input, log *slog.Lo
 	}
 }
 
+// clientArgs are the arguments that a command can't do without.
+var clientArgs = map[string]string{
+	"open": "APP", "restart": "APP", "stop": "APP", "key": "KEY", "combo": "COMBO", "text": "TEXT",
+	"screen": "wake|off|idle", "hold": "REASON SECONDS", "screensaver": "on|off", "unpair": "NAME|ID|--all",
+}
+
 // runClient sends one request to the daemon's local socket.
 func runClient(cmd string, args []string) error {
-	type req struct {
-		method, path string
-		body         any
+	badUsage := fmt.Errorf("usage: oberon %s %s", cmd, clientArgs[cmd])
+	if len(args) < len(strings.Fields(clientArgs[cmd])) {
+		return badUsage
 	}
-	need := func(n int, what string) error {
-		if len(args) < n {
-			return fmt.Errorf("usage: oberon %s %s", cmd, what)
-		}
-		return nil
-	}
-	var r req
+	method, path, body := "POST", "/api/"+cmd, any(struct{}{})
 	switch cmd {
+	case "home", "overview":
 	case "status":
-		r = req{"GET", "/api/state", nil}
+		method, path, body = "GET", "/api/state", nil
 	case "open", "restart", "stop":
-		if err := need(1, "APP"); err != nil {
-			return err
-		}
-		r = req{"POST", "/api/apps/" + args[0] + "/" + cmd, struct{}{}}
-	case "home":
-		r = req{"POST", "/api/home", struct{}{}}
-	case "overview":
-		r = req{"POST", "/api/overview", struct{}{}}
+		path = "/api/apps/" + args[0] + "/" + cmd
 	case "key":
-		if err := need(1, "KEY"); err != nil {
-			return err
-		}
-		r = req{"POST", "/api/key", map[string]string{"key": args[0]}}
+		body = map[string]string{"key": args[0]}
 	case "combo":
-		if err := need(1, "COMBO"); err != nil {
-			return err
-		}
-		r = req{"POST", "/api/key", map[string]string{"combo": args[0]}}
+		path, body = "/api/key", map[string]string{"combo": args[0]}
 	case "text":
-		if err := need(1, "TEXT"); err != nil {
-			return err
-		}
-		r = req{"POST", "/api/text", map[string]string{"text": strings.Join(args, " ")}}
+		body = map[string]string{"text": strings.Join(args, " ")}
 	case "screen":
-		if err := need(1, "wake|off|idle"); err != nil {
-			return err
-		}
-		r = req{"POST", "/api/screen", map[string]string{"action": args[0]}}
+		body = map[string]string{"action": args[0]}
 	case "hold":
-		if err := need(2, "REASON SECONDS"); err != nil {
-			return err
-		}
 		ttl, err := strconv.Atoi(args[1])
 		if err != nil {
 			return fmt.Errorf("seconds: %w", err)
 		}
-		r = req{"POST", "/api/screen/hold", map[string]any{"reason": args[0], "ttl": ttl}}
+		path, body = "/api/screen/hold", map[string]any{"reason": args[0], "ttl": ttl}
 	case "screensaver":
-		if err := need(1, "on|off"); err != nil {
-			return err
-		}
 		if args[0] != "on" && args[0] != "off" {
-			return errors.New("usage: oberon screensaver on|off")
+			return badUsage
 		}
-		r = req{"POST", "/api/screensaver", map[string]bool{"on": args[0] == "on"}}
+		body = map[string]bool{"on": args[0] == "on"}
 	case "style":
 		switch {
 		case len(args) == 0:
-			r = req{"GET", "/api/style", nil}
+			method, body = "GET", nil
 		case args[0] == "reset":
-			r = req{"DELETE", "/api/style", nil}
+			method, body = "DELETE", nil
 		default:
-			r = req{"PATCH", "/api/style", map[string]string{"style": args[0]}}
+			method, body = "PATCH", map[string]string{"style": args[0]}
 		}
 	case "pair":
-		r = req{"POST", "/api/pair/start", struct{}{}}
+		path = "/api/pair/start"
 	case "devices":
-		r = req{"GET", "/api/devices", nil}
+		method, body = "GET", nil
 	case "unpair":
-		if len(args) == 0 {
-			return errors.New("usage: oberon unpair NAME|ID|--all")
-		}
 		if args[0] != "--all" {
 			return unpairOne(strings.Join(args, " "))
 		}
-		r = req{"DELETE", "/api/pair?all=1", nil}
+		method, path, body = "DELETE", "/api/pair?all=1", nil
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		return fmt.Errorf("unknown command %q", cmd)
 	}
 
-	out, err := call(r.method, r.path, r.body)
-	if err != nil {
+	var out json.RawMessage
+	if err := call(method, path, body, &out); err != nil {
 		return err
 	}
 	switch cmd {
@@ -461,60 +418,29 @@ func runClient(cmd string, args []string) error {
 		_ = json.Unmarshal(out, &p)
 		fmt.Printf("Pairing code: %s (also on the TV, valid for 2 minutes)\n", p.Code)
 	case "devices", "unpair":
-		os.Stdout.Write(out)
+		fmt.Println(string(out))
 	}
 	return nil
 }
 
 // call sends one request to the daemon's local socket.
-func call(method, path string, reqBody any) ([]byte, error) {
-	sock, err := remote.SocketPath()
+func call(method, path string, body, out any) error {
+	socket, err := remote.SocketPath()
 	if err != nil {
-		return nil, err
+		return err
 	}
-	client := &http.Client{
-		Timeout: 30 * time.Second,
-		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, "unix", sock)
-		}},
-	}
-	var body io.Reader
-	if reqBody != nil {
-		b, _ := json.Marshal(reqBody)
-		body = strings.NewReader(string(b))
-	}
-	hr, _ := http.NewRequest(method, "http://oberon"+path, body)
-	hr.Header.Set("Content-Type", "application/json")
-	resp, err := client.Do(hr)
-	if err != nil {
-		return nil, fmt.Errorf("is the daemon running? %w", err)
-	}
-	defer resp.Body.Close()
-	out, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode >= 300 {
-		var e struct {
-			Error string `json:"error"`
-		}
-		if json.Unmarshal(out, &e) == nil && e.Error != "" {
-			return nil, errors.New(e.Error)
-		}
-		return nil, fmt.Errorf("%s: %s", resp.Status, out)
-	}
-	return out, nil
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return sock.NewClient(socket, "is the daemon running?").Do(ctx, method, path, body, out)
 }
 
 // unpairOne forgets the phones whose name or ID matches.
 func unpairOne(which string) error {
-	out, err := call("GET", "/api/devices", nil)
-	if err != nil {
-		return err
-	}
 	var devs []struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
 	}
-	if err := json.Unmarshal(out, &devs); err != nil {
+	if err := call("GET", "/api/devices", nil, &devs); err != nil {
 		return err
 	}
 	n := 0
@@ -522,7 +448,7 @@ func unpairOne(which string) error {
 		if d.ID != which && d.Name != which {
 			continue
 		}
-		if _, err := call("DELETE", "/api/devices/"+d.ID, nil); err != nil {
+		if err := call("DELETE", "/api/devices/"+d.ID, nil, nil); err != nil {
 			return err
 		}
 		fmt.Printf("forgot %s (%s)\n", d.Name, d.ID)

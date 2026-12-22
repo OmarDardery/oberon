@@ -38,7 +38,7 @@ func closed(c net.Conn) bool {
 }
 
 // Forgetting a phone cuts its open connections, whichever way it is
-// forgotten, and leaves other phones alone (review 2, M2).
+// forgotten, and leaves other phones alone.
 func TestForgettingAPhoneCutsItOff(t *testing.T) {
 	for name, forget := range map[string]func(e *env, tok string){
 		"itself":      func(e *env, tok string) { e.do("DELETE", "/api/pair", tok, nil) },
@@ -101,7 +101,7 @@ func TestForgettingOnePhoneKeepsOthers(t *testing.T) {
 	waitFor(t, func() bool { return e.in.last() == "type still here" })
 }
 
-// A drag cut off by a lost connection releases the button (review 2, M14).
+// A drag cut off by a lost connection releases the button.
 func TestLostConnectionReleasesTheButton(t *testing.T) {
 	e := setup(t)
 	c := e.openWS(e.pair())
@@ -111,7 +111,7 @@ func TestLostConnectionReleasesTheButton(t *testing.T) {
 	waitFor(t, func() bool { return e.in.last() == "button 272 false" })
 }
 
-// Back on the TV closes the pairing card (review 2, L7); a phone can't.
+// Back on the TV closes the pairing card; a phone can't.
 func TestCancelPairing(t *testing.T) {
 	e := setup(t)
 	tok := e.pair()

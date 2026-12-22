@@ -174,22 +174,33 @@ func (n *Nix) ref(dir string) string {
 	return "path:" + dir + "#nixosConfigurations." + strconv.Quote(n.Configuration)
 }
 
+// output runs a command with more environment variables, and returns what it
+// answers and what it says on the side.
+func output(cmd *exec.Cmd, env []string) (out []byte, log string, err error) {
+	cmd.Env = append(cmd.Environ(), env...)
+	var said bytes.Buffer
+	cmd.Stderr = &said
+	out, err = cmd.Output()
+	return out, said.String(), err
+}
+
+// nixError puts a failure of Nix into words. what says what didn't work.
+func nixError(log, what string) error {
+	if offline(log) {
+		return failf(log, "The TV can’t reach the internet.")
+	}
+	return failf(log, "%s: %s", what, lastError(log))
+}
+
 // Evaluate implements System.
 func (n *Nix) Evaluate(ctx context.Context, dir string, env []string) (Plan, error) {
 	var p Plan
-	cmd := nixCommand(ctx, "eval", "--json", "--no-write-lock-file", "--apply", planExpr, n.ref(dir))
-	cmd.Env = append(os.Environ(), env...)
-	var errOut bytes.Buffer
-	cmd.Stderr = &errOut
-	out, err := cmd.Output()
+	out, log, err := output(nixCommand(ctx, "eval", "--json", "--no-write-lock-file", "--apply", planExpr, n.ref(dir)), env)
+	if ctx.Err() != nil {
+		return p, ctx.Err()
+	}
 	if err != nil {
-		if ctx.Err() != nil {
-			return p, ctx.Err()
-		}
-		if offline(errOut.String()) {
-			return p, failf(errOut.String(), "The TV can’t reach the internet.")
-		}
-		return p, failf(errOut.String(), "The configuration has an error: %s", lastError(errOut.String()))
+		return p, nixError(log, "The configuration has an error")
 	}
 	return p, json.Unmarshal(out, &p)
 }
@@ -228,17 +239,14 @@ func bytesOf(num, unit string) int64 {
 
 // Preview implements System.
 func (n *Nix) Preview(ctx context.Context, t Target) (Preview, error) {
-	cmd := t.command(ctx, []string{"build", "--dry-run", "--json", "--no-link"})
-	var log bytes.Buffer
-	cmd.Stderr = &log
-	out, err := cmd.Output()
+	out, log, err := output(t.command(ctx, []string{"build", "--dry-run", "--json", "--no-link"}), nil)
 	if err != nil {
-		return Preview{}, failf(log.String(), "Nix couldn’t plan it: %s", lastError(log.String()))
+		return Preview{}, failf(log, "Nix couldn’t plan it: %s", lastError(log))
 	}
-	pre := parsePreview(log.String())
+	pre := parsePreview(log)
 	// With no cache in reach, Nix would build everything itself.
-	if unreachable(log.String()) && pre.Download == 0 && len(pre.Build) > 0 {
-		return pre, failf(log.String(), "The TV can’t reach the internet.")
+	if unreachable(log) && pre.Download == 0 && len(pre.Build) > 0 {
+		return pre, failf(log, "The TV can’t reach the internet.")
 	}
 	var built []struct {
 		Drv string `json:"drvPath"`
@@ -452,10 +460,7 @@ func (n *Nix) UpdateLock(ctx context.Context, dir string, env []string) error {
 	cmd.Env = append(os.Environ(), env...)
 	out, err := cmd.CombinedOutput()
 	if log, old := stale(string(out)); err != nil || old {
-		if offline(log) {
-			return failf(log, "The TV can’t reach the internet.")
-		}
-		return failf(log, "Looking for updates failed: %s", lastError(log))
+		return nixError(log, "Looking for updates failed")
 	}
 	return nil
 }
@@ -491,16 +496,9 @@ func (n *Nix) Newest(ctx context.Context, url string, env []string) (string, err
 
 // ask runs a Nix command that answers in JSON.
 func (n *Nix) ask(ctx context.Context, v any, env []string, args ...string) error {
-	cmd := nixCommand(ctx, args...)
-	cmd.Env = append(os.Environ(), env...)
-	var log bytes.Buffer
-	cmd.Stderr = &log
-	out, err := cmd.Output()
-	if log, old := stale(log.String()); err != nil || old {
-		if offline(log) {
-			return failf(log, "The TV can’t reach the internet.")
-		}
-		return failf(log, "Reading the repository failed: %s", lastError(log))
+	out, said, err := output(nixCommand(ctx, args...), env)
+	if log, old := stale(said); err != nil || old {
+		return nixError(log, "Reading the repository failed")
 	}
 	return json.Unmarshal(out, v)
 }

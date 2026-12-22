@@ -35,18 +35,12 @@ type Conn struct {
 	// Registry globals. The read loop adds to them whenever the compositor
 	// announces one (a new output, for example), so they need a lock.
 	gmu     sync.RWMutex
-	globals map[string]global
+	globals map[string]uint32 // interface -> name
 
 	// Handlers for events, by object ID. Only touched by the reader.
 	hmu      sync.Mutex
 	handlers map[uint32]func(opcode uint16, args []byte)
 	errc     chan error
-	closed   chan struct{}
-}
-
-type global struct {
-	name    uint32
-	version uint32
 }
 
 // SocketPath returns the compositor socket from WAYLAND_DISPLAY.
@@ -82,10 +76,9 @@ func newConn(uc *net.UnixConn) (*Conn, error) {
 	c := &Conn{
 		c:        uc,
 		nextID:   2,
-		globals:  map[string]global{},
+		globals:  map[string]uint32{},
 		handlers: map[uint32]func(uint16, []byte){},
 		errc:     make(chan error, 1),
-		closed:   make(chan struct{}),
 	}
 	c.handlers[displayID] = c.onDisplay
 	go c.readLoop()
@@ -98,14 +91,13 @@ func newConn(uc *net.UnixConn) (*Conn, error) {
 		r := reader{b: args}
 		name := r.uint()
 		iface := r.string()
-		ver := r.uint()
 		if r.err == nil {
 			c.gmu.Lock()
-			c.globals[iface] = global{name: name, version: ver}
+			c.globals[iface] = name
 			c.gmu.Unlock()
 		}
 	})
-	if err := c.send(displayID, 1, nil, newIDArg(registry)); err != nil {
+	if err := c.send(displayID, 1, newIDArg(registry)); err != nil {
 		uc.Close()
 		return nil, err
 	}
@@ -145,19 +137,18 @@ func (c *Conn) handle(id uint32, fn func(uint16, []byte)) {
 	c.hmu.Unlock()
 }
 
-// bind binds a global and returns the new object ID.
-func (c *Conn) bind(iface string, maxVersion uint32) (uint32, uint32, error) {
+// bind binds version 1 of a global and returns the new object ID.
+func (c *Conn) bind(iface string) (uint32, error) {
 	c.gmu.RLock()
-	g, ok := c.globals[iface]
+	name, ok := c.globals[iface]
 	c.gmu.RUnlock()
 	if !ok {
-		return 0, 0, fmt.Errorf("wl: compositor does not offer %s", iface)
+		return 0, fmt.Errorf("wl: compositor does not offer %s", iface)
 	}
-	v := min(g.version, maxVersion)
 	id := c.newID()
 	// wl_registry.bind(name: uint, id: new_id untyped) -> name, iface, version, id
-	err := c.send(c.registry, 0, nil, uintArg(g.name), stringArg(iface), uintArg(v), newIDArg(id))
-	return id, v, err
+	err := c.send(c.registry, 0, uintArg(name), stringArg(iface), uintArg(1), newIDArg(id))
+	return id, err
 }
 
 // RoundtripTimeout is how long Roundtrip waits for a stuck compositor before
@@ -173,7 +164,7 @@ func (c *Conn) Roundtrip() error {
 			close(done)
 		}
 	})
-	if err := c.send(displayID, 0, nil, newIDArg(cb)); err != nil {
+	if err := c.send(displayID, 0, newIDArg(cb)); err != nil {
 		return err
 	}
 	t := time.NewTimer(RoundtripTimeout)
@@ -216,7 +207,6 @@ func (c *Conn) fail(err error) {
 }
 
 func (c *Conn) readLoop() {
-	defer close(c.closed)
 	hdr := make([]byte, 8)
 	oob := make([]byte, syscall.CmsgSpace(4*28))
 	for {
@@ -279,15 +269,12 @@ func uintArg(v uint32) arg {
 	binary.LittleEndian.PutUint32(b, v)
 	return b
 }
-func intArg(v int32) arg     { return uintArg(uint32(v)) }
-func newIDArg(id uint32) arg { return uintArg(id) }
-func objectArg(id uint32) arg {
-	return uintArg(id)
-}
+func newIDArg(id uint32) arg  { return uintArg(id) }
+func objectArg(id uint32) arg { return uintArg(id) }
 
 // fixedArg encodes a wl_fixed (24.8 signed fixed point).
 func fixedArg(v float64) arg {
-	return intArg(int32(math.Round(v * 256)))
+	return uintArg(uint32(int32(math.Round(v * 256))))
 }
 
 func stringArg(s string) arg {
@@ -319,17 +306,17 @@ func encode(obj uint32, opcode uint16, args ...arg) (message, error) {
 	return msg, nil
 }
 
-// send writes one request. fds are sent with it as SCM_RIGHTS.
-func (c *Conn) send(obj uint32, opcode uint16, fds []int, args ...arg) error {
+// send writes one request.
+func (c *Conn) send(obj uint32, opcode uint16, args ...arg) error {
 	msg, err := encode(obj, opcode, args...)
 	if err != nil {
 		return err
 	}
-	return c.write(msg, fds)
+	return c.write(msg, nil)
 }
 
 // write sends one or more encoded requests in a single write, so the
-// compositor handles them in the same dispatch.
+// compositor handles them in the same dispatch. fds go with it as SCM_RIGHTS.
 func (c *Conn) write(msg []byte, fds []int) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()

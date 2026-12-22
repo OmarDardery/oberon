@@ -20,11 +20,8 @@ import (
 
 // Backup makes a backup file and a name for it.
 func (d *Daemon) Backup(ctx context.Context, pin, password string) ([]byte, string, error) {
-	if d.store == nil {
-		return nil, "", errNoStore
-	}
-	if err := d.store.client.CheckPIN(ctx, pin); err != nil {
-		return nil, "", storeError(err)
+	if err := d.checkPIN(ctx, pin); err != nil {
+		return nil, "", err
 	}
 	vars, err := d.vars.All()
 	if err != nil {
@@ -86,11 +83,8 @@ type RestoreApp struct {
 // of the file is checked before anything changes.
 func (d *Daemon) Restore(ctx context.Context, pin, password string, file []byte, look bool) (Restoring, error) {
 	var out Restoring
-	if d.store == nil {
-		return out, errNoStore
-	}
-	if err := d.store.client.CheckPIN(ctx, pin); err != nil {
-		return out, storeError(err)
+	if err := d.checkPIN(ctx, pin); err != nil {
+		return out, err
 	}
 	b, err := backup.Open(file, password)
 	if err != nil {
@@ -144,8 +138,8 @@ func (d *Daemon) Restore(ctx context.Context, pin, password string, file []byte,
 
 	// The apps first: they are refused while another change runs.
 	if len(packages) > 0 {
-		if err := d.store.client.Do(ctx, "restore", store.Request{Packages: packages, PIN: pin}, nil); err != nil {
-			return out, storeError(err)
+		if _, err := d.Ask(ctx, "restore", store.Request{Packages: packages, PIN: pin}); err != nil {
+			return out, err
 		}
 	}
 	if err := d.vars.Merge(b.Vars); err != nil {

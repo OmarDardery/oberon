@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"context"
 	"errors"
 	"io"
 	"mime"
@@ -19,25 +20,25 @@ func (s *Server) storeRoutes() {
 	s.mux.HandleFunc("GET /api/store", s.need(Remote, s.storeSearch))
 	s.mux.HandleFunc("GET /api/store/icon/{id}", s.need(Remote, s.storeIcon))
 	s.mux.HandleFunc("GET /api/apps/{id}/icon", s.need(Remote, s.appIcon))
-	s.mux.HandleFunc("POST /api/store/install", s.need(Remote, s.storeInstall))
-	s.mux.HandleFunc("POST /api/store/remove", s.need(Remote, s.storeRemove))
+	s.mux.HandleFunc("POST /api/store/install", s.need(Remote, asks(func(ctx context.Context, b struct {
+		Package, PIN string
+		Unfree       bool
+	}) error {
+		return s.d.Install(ctx, b.Package, b.Unfree, b.PIN)
+	})))
+	s.mux.HandleFunc("POST /api/store/remove", s.need(Remote, asks(func(ctx context.Context, b struct{ App, PIN string }) error {
+		return s.d.Uninstall(ctx, b.App, b.PIN)
+	})))
 	for _, action := range []string{"update", "look", "connect", "disconnect", "back", "signin", "signin-stop", "signout", "repos", "deploy-key"} {
 		s.mux.HandleFunc("POST /api/store/"+action, s.need(Remote, s.storeAsk(action)))
 	}
 	s.mux.HandleFunc("GET /api/env", s.need(Remote, func(w http.ResponseWriter, r *http.Request) {
 		vars, err := s.d.Vars()
-		if err != nil {
-			respond(w, err)
-			return
-		}
-		writeJSON(w, vars)
+		answer(w, vars, err)
 	}))
-	s.mux.HandleFunc("POST /api/env", s.need(Remote, func(w http.ResponseWriter, r *http.Request) {
-		var b struct{ App, Name, Value, PIN string }
-		if readJSON(w, r, &b) {
-			respond(w, s.d.SetVar(r.Context(), b.App, b.Name, b.Value, b.PIN))
-		}
-	}))
+	s.mux.HandleFunc("POST /api/env", s.need(Remote, asks(func(ctx context.Context, b struct{ App, Name, Value, PIN string }) error {
+		return s.d.SetVar(ctx, b.App, b.Name, b.Value, b.PIN)
+	})))
 	s.mux.HandleFunc("POST /api/backup", s.need(Remote, s.backup))
 	s.mux.HandleFunc("POST /api/backup/{action}", s.need(Remote, s.restore))
 	s.mux.HandleFunc("POST /api/store/restart", s.need(Remote, s.simple(s.d.RestartSystem)))
@@ -57,32 +58,7 @@ func (s *Server) storeSearch(w http.ResponseWriter, r *http.Request) {
 		query = query[:100]
 	}
 	list, total, err := s.d.StoreSearch(query, q.Get("category"), offset)
-	if err != nil {
-		respond(w, err)
-		return
-	}
-	writeJSON(w, map[string]any{"apps": list, "total": total, "categories": store.Categories()})
-}
-
-type storeRequest struct {
-	Package string `json:"package"`
-	App     string `json:"app"`
-	Unfree  bool   `json:"unfree"`
-	PIN     string `json:"pin"`
-}
-
-func (s *Server) storeInstall(w http.ResponseWriter, r *http.Request) {
-	var b storeRequest
-	if readJSON(w, r, &b) {
-		respond(w, s.d.Install(r.Context(), b.Package, b.Unfree, b.PIN))
-	}
-}
-
-func (s *Server) storeRemove(w http.ResponseWriter, r *http.Request) {
-	var b storeRequest
-	if readJSON(w, r, &b) {
-		respond(w, s.d.Uninstall(r.Context(), b.App, b.PIN))
-	}
+	answer(w, map[string]any{"apps": list, "total": total, "categories": store.Categories()}, err)
 }
 
 // storeAsk passes a request on to the service that has the rights. It checks
@@ -94,11 +70,7 @@ func (s *Server) storeAsk(action string) http.HandlerFunc {
 			return
 		}
 		out, err := s.d.Ask(r.Context(), action, q)
-		if err != nil {
-			respond(w, err)
-			return
-		}
-		writeJSON(w, out)
+		answer(w, out, err)
 	}
 }
 
@@ -143,11 +115,7 @@ func (s *Server) restore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out, err := s.d.Restore(r.Context(), r.PostFormValue("pin"), r.PostFormValue("password"), data, action == "look")
-	if err != nil {
-		respond(w, err)
-		return
-	}
-	writeJSON(w, out)
+	answer(w, out, err)
 }
 
 // storeIcon serves the picture of an app that can be installed.

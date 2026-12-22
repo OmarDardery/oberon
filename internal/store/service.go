@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/OmarDardery/oberon/internal/desktop"
+	"github.com/OmarDardery/oberon/internal/file"
 	"github.com/OmarDardery/oberon/internal/github"
 	"github.com/OmarDardery/oberon/internal/profile"
 	"github.com/OmarDardery/oberon/internal/source"
@@ -107,9 +108,6 @@ func (s *Service) Start() error {
 	}
 	return s.recover()
 }
-
-// PIN is the service's PIN.
-func (s *Service) PIN() *PIN { return s.pin }
 
 // Status returns the state. With since set to the last revision seen, it waits
 // for a change until ctx ends.
@@ -462,10 +460,7 @@ func put(path string, data []byte) error {
 		}
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	return writeFile(path, data, 0o644)
+	return file.Write(path, data, 0o644)
 }
 
 // managed are the files in the config folder that the service may change.
@@ -508,7 +503,7 @@ func (s *Service) change(ctx context.Context, c change) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := s.check(plan); err != nil {
+	if err := CheckPlan(plan, nil); err != nil {
 		return "", err
 	}
 	paths, err := s.fetch(ctx, Target{What: plan.Drv + "^out"}, "The system", false)
@@ -558,7 +553,7 @@ func (s *Service) apply(ctx context.Context, system string, before, after map[st
 	}
 	since := time.Now()
 	data, _ := json.Marshal(pending{System: system, Files: after})
-	if err := writeFile(s.pendingPath(), data, 0o600); err != nil {
+	if err := file.Write(s.pendingPath(), data, 0o600); err != nil {
 		return "", err
 	}
 	defer os.Remove(s.pendingPath())
@@ -590,7 +585,7 @@ func (s *Service) apply(ctx context.Context, system string, before, after map[st
 		files[f] = before[f]
 	}
 	if data, err := json.Marshal(last{System: old, Files: files, Time: since}); err == nil && old != system {
-		_ = writeFile(s.lastPath(), data, 0o600)
+		_ = file.Write(s.lastPath(), data, 0o600)
 	}
 	_ = os.Remove(s.heldPath())
 	return c.note, nil

@@ -10,10 +10,11 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"path/filepath"
 	"regexp"
 	"sync"
 	"time"
+
+	"github.com/OmarDardery/oberon/internal/file"
 )
 
 // The PIN keeps people who only have the remote from installing software. It
@@ -61,10 +62,7 @@ func (p *PIN) read() (pinFile, error) {
 
 func (p *PIN) write(f pinFile) error {
 	data, _ := json.Marshal(f)
-	if err := os.MkdirAll(filepath.Dir(p.path), 0o700); err != nil {
-		return err
-	}
-	return writeFile(p.path, data, 0o600)
+	return file.Write(p.path, data, 0o600)
 }
 
 // IsSet reports whether there is a PIN.

@@ -122,14 +122,12 @@ func setupWith(t *testing.T, more string) *env {
 	t.Cleanup(cancel)
 	go func() {
 		// Follow events only; don't start browsers in tests.
-		_ = umb.Subscribe(ctx, nil, func(e umbriel.Event) { injectEvent(d, e) })
+		_ = umb.Subscribe(ctx, nil, func(e umbriel.Event) { daemon.InjectEvent(d, e) })
 	}()
-	home, _ := d.ExchangeHomeBoot(d.NewHomeBoot())
+	boot, _ := d.NewHomeBoot()
+	home, _ := d.ExchangeHomeBoot(boot)
 	return &env{t: t, srv: srv, local: s.LocalHandler(), d: d, umb: umb, in: in, tokens: tokens, home: home}
 }
-
-// injectEvent feeds an event through the daemon's public path.
-func injectEvent(d *daemon.Daemon, e umbriel.Event) { daemon.InjectEvent(d, e) }
 
 func (e *env) do(method, path, token string, body any) (int, map[string]any) {
 	return e.doWith(method, path, token, body, nil)
@@ -239,7 +237,7 @@ func TestCrossSitePairingRefused(t *testing.T) {
 	}
 }
 
-// Wrong codes lock out the device that sent them, not everyone (review M3).
+// Wrong codes lock out the device that sent them, not everyone.
 func TestPairingLockout(t *testing.T) {
 	e := setup(t)
 	code, _ := e.startPairing()
@@ -259,7 +257,7 @@ func TestPairingLockout(t *testing.T) {
 	}
 }
 
-// Guesses while no code is showing don't count (review M3).
+// Guesses while no code is showing don't count.
 func TestGuessWithoutCodeNotCounted(t *testing.T) {
 	e := setup(t)
 	for i := 0; i < 3*MaxFailures; i++ {
@@ -278,22 +276,21 @@ func TestGlobalGuessLimit(t *testing.T) {
 	if _, _, _, err := tk.StartPairing(""); err != nil {
 		t.Fatal(err)
 	}
-	var err error
 	for i := 0; i < MaxGlobalFailures; i++ {
 		if i%MaxCodeFailures == 0 {
 			tk.StartPairing("")
 		}
-		_, err = tk.Pair("x", "", fmt.Sprintf("10.0.%d.1", i))
+		_, _ = tk.Pair("x", "", fmt.Sprintf("10.0.%d.1", i))
 	}
-	if _, _, _, err = tk.StartPairing(""); err != nil {
+	if _, _, _, err := tk.StartPairing(""); err != nil {
 		t.Fatal("the local socket should not be locked out:", err)
 	}
-	if _, err = tk.Pair("x", "", "10.9.9.9"); !errors.As(err, new(ErrLocked)) {
+	if _, err := tk.Pair("x", "", "10.9.9.9"); !errors.As(err, new(ErrLocked)) {
 		t.Fatalf("after %d guesses from many addresses: %v", MaxGlobalFailures, err)
 	}
 }
 
-// One device can't keep pulling the TV to the home screen (review M4), and
+// One device can't keep pulling the TV to the home screen, and
 // the app the code interrupted comes back when pairing ends.
 func TestPairStartLimitsAndReturns(t *testing.T) {
 	e := setup(t)
@@ -326,7 +323,7 @@ func TestPairStartLimitsAndReturns(t *testing.T) {
 	})
 }
 
-// A web page that rebinds its own name to this machine is refused (review H3).
+// A web page that rebinds its own name to this machine is refused.
 func TestHostCheck(t *testing.T) {
 	e := setup(t)
 	if st, _ := e.doWith("POST", "/api/pair/start", "", struct{}{}, map[string]string{"Host": "evil.example:8095", "Origin": "http://evil.example:8095"}); st != 421 {
@@ -364,7 +361,7 @@ func TestAllowedHostsFromConfig(t *testing.T) {
 }
 
 // A paired phone can't send compositor shortcuts unless the config allows
-// it; the local socket can (review H2).
+// it; the local socket can.
 func TestRemoteComboLimits(t *testing.T) {
 	e := setup(t)
 	tok := e.pair()
@@ -402,11 +399,10 @@ func TestRemoteComboAllowedByConfig(t *testing.T) {
 	}
 }
 
-// The home screen's boot token works once, and only from this machine
-// (review M1).
+// The home screen's boot token works once, and only from this machine.
 func TestHomeSession(t *testing.T) {
 	e := setup(t)
-	boot := e.d.NewHomeBoot()
+	boot, _ := e.d.NewHomeBoot()
 	if st, _ := e.doWith("POST", "/api/home/session", "", map[string]string{"boot": boot}, map[string]string{"X-Real-IP": "192.168.1.9"}); st != 403 {
 		t.Fatalf("session through the proxy: %d", st)
 	}
@@ -432,7 +428,7 @@ func TestHomeSession(t *testing.T) {
 	}
 }
 
-// Errors carry the right status (review L3).
+// Errors carry the right status.
 func TestErrorStatus(t *testing.T) {
 	e := setup(t)
 	tok := e.pair()
@@ -447,7 +443,7 @@ func TestErrorStatus(t *testing.T) {
 	}
 }
 
-// Phones can list paired devices and forget one (review L4).
+// Phones can list paired devices and forget one.
 func TestDevices(t *testing.T) {
 	e := setup(t)
 	a := e.pairAs("Phone A\u202e", "10.0.0.1")
@@ -594,14 +590,14 @@ func TestWebSocketInput(t *testing.T) {
 	if op, msg := readFrame(); op != 1 || !strings.Contains(msg, "compositor shortcut") {
 		t.Fatalf("super combo over ws: %d %s", op, msg)
 	}
-	// Opening an unknown app answers with an error (review M7).
+	// Opening an unknown app answers with an error.
 	send(`{"t":"open","id":"nope"}`)
 	if op, msg := readFrame(); op != 1 || !strings.Contains(msg, `"id":"nope"`) || !strings.Contains(msg, "error") {
 		t.Fatalf("open reply: %d %s", op, msg)
 	}
 }
 
-// The server pings an idle socket (review M8).
+// The server pings an idle socket.
 func TestWebSocketPing(t *testing.T) {
 	old := wsPingEvery
 	wsPingEvery = 50 * time.Millisecond

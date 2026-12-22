@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/OmarDardery/oberon/internal/file"
 	"github.com/OmarDardery/oberon/internal/network"
 	"github.com/OmarDardery/oberon/internal/source"
 	"github.com/OmarDardery/oberon/internal/store"
@@ -125,19 +126,21 @@ func (in *Installer) follow(dir string) error {
 
 // keepKeys takes the sign-in and the keys along to the new system.
 func (in *Installer) keepKeys() error {
-	to := filepath.Join(in.Root, "var/lib/oberon-store")
-	if err := os.MkdirAll(to, 0o700); err != nil {
-		return err
-	}
-	for _, name := range []string{"github.json", "deploy-key", "deploy-key.pub"} {
-		data, err := os.ReadFile(filepath.Join(in.State, name))
+	return keep(filepath.Join(in.Root, "var/lib/oberon-store"),
+		filepath.Join(in.State, "github.json"), filepath.Join(in.State, "deploy-key"), filepath.Join(in.State, "deploy-key.pub"))
+}
+
+// keep copies private files into a folder. Those that aren't there are left out.
+func keep(dir string, files ...string) error {
+	for _, f := range files {
+		data, err := os.ReadFile(f)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(to, name), data, 0o600); err != nil {
+		if err := file.Write(filepath.Join(dir, filepath.Base(f)), data, 0o600); err != nil {
 			return err
 		}
 	}

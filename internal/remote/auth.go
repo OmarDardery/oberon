@@ -10,11 +10,13 @@ import (
 	"fmt"
 	"math/big"
 	"os"
-	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
+
+	"github.com/OmarDardery/oberon/internal/file"
 )
 
 // Tokens stores paired phones. Only SHA-256 hashes of tokens are kept.
@@ -270,21 +272,7 @@ func (e TokenEntry) ID() string { return e.Hash[:12] }
 
 // RevokeID removes the device with an ID from List.
 func (t *Tokens) RevokeID(id string) (int, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	before := len(t.entries)
-	kept := t.entries[:0]
-	for _, e := range t.entries {
-		if len(id) < 12 || !strings.HasPrefix(e.Hash, id) {
-			kept = append(kept, e)
-		}
-	}
-	t.entries = kept
-	n := before - len(t.entries)
-	if n == 0 {
-		return 0, nil
-	}
-	return n, t.saveLocked()
+	return t.revoke(func(e TokenEntry) bool { return e.ID() == id })
 }
 
 // IDFor returns the ID of a token's device.
@@ -304,44 +292,37 @@ func (t *Tokens) CancelPairing() {
 	t.code = ""
 }
 
-// Revoke removes one token, or all with token == "".
-func (t *Tokens) Revoke(token string) (int, error) {
+// Revoke removes one token.
+func (t *Tokens) Revoke(token string) (int, error) { return t.RevokeID(t.IDFor(token)) }
+
+// RevokeAll removes every device.
+func (t *Tokens) RevokeAll() (int, error) {
+	return t.revoke(func(TokenEntry) bool { return true })
+}
+
+func (t *Tokens) revoke(which func(TokenEntry) bool) (int, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	before := len(t.entries)
-	if token == "" {
-		t.entries = nil
-	} else {
-		h := hash(token)
-		kept := t.entries[:0]
-		for _, e := range t.entries {
-			if e.Hash != h {
-				kept = append(kept, e)
-			}
-		}
-		t.entries = kept
+	t.entries = slices.DeleteFunc(t.entries, which)
+	n := before - len(t.entries)
+	if n == 0 {
+		return 0, nil
 	}
-	return before - len(t.entries), t.saveLocked()
+	return n, t.saveLocked()
 }
 
 // List returns the paired devices.
 func (t *Tokens) List() []TokenEntry {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return append([]TokenEntry(nil), t.entries...)
+	return slices.Clone(t.entries)
 }
 
 func (t *Tokens) saveLocked() error {
-	if err := os.MkdirAll(filepath.Dir(t.path), 0o700); err != nil {
-		return err
-	}
 	data, err := json.MarshalIndent(t.entries, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp := t.path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, t.path)
+	return file.Write(t.path, data, 0o600)
 }

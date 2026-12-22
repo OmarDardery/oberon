@@ -16,7 +16,7 @@ import (
 )
 
 // ownWallpaper is Oberon's own picture: a moon passing an ice giant. It is
-// drawn by tools/wallpaper, so it carries no one else's licence.
+// drawn by a program of Oberon's own, so it carries no one else's licence.
 //
 //go:embed wallpaper.jpg
 var ownWallpaper []byte

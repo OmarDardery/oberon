@@ -6,11 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/OmarDardery/oberon/internal/file"
 )
 
 // Config is the style part of Oberon's config file.
@@ -19,15 +22,12 @@ type Config struct {
 	Style string
 	// Styles tunes each look, by ID.
 	Styles map[string]Tuning
-	// Image is the wallpaper: a PNG or JPEG file, OwnImage, or empty for none.
+	// Image is the wallpaper: a PNG or JPEG file, ImageOwn, or empty for none.
 	Image string
 	// Dim lays more of the background colour over the wallpaper than
 	// readable text needs, in percent.
 	Dim int
 }
-
-// OwnImage as the wallpaper means Oberon's own picture.
-const OwnImage = "oberon"
 
 // Check reports what is wrong with the config.
 func (c Config) Check() error {
@@ -43,8 +43,8 @@ func (c Config) Check() error {
 			errs = append(errs, fmt.Errorf("styles.%s: %w", id, err))
 		}
 	}
-	if c.Image != "" && c.Image != OwnImage && !filepath.IsAbs(c.Image) {
-		errs = append(errs, fmt.Errorf("wallpaper.image: %q is neither a full path nor %q", c.Image, OwnImage))
+	if c.Image != "" && c.Image != ImageOwn && !filepath.IsAbs(c.Image) {
+		errs = append(errs, fmt.Errorf("wallpaper.image: %q is neither a full path nor %q", c.Image, ImageOwn))
 	}
 	if c.Dim < 0 || c.Dim > 100 {
 		errs = append(errs, errors.New("wallpaper.dim must be from 0 to 100"))
@@ -52,10 +52,10 @@ func (c Config) Check() error {
 	return errors.Join(errs...)
 }
 
-// Choices for the wallpaper in an override.
+// Choices for the wallpaper.
 const (
 	ImageNone   = "none"
-	ImageOwn    = OwnImage
+	ImageOwn    = "oberon" // Oberon's own picture, also in the config
 	ImageUpload = "upload"
 	// ImageConfig is the config's own file. It is only reported, never saved.
 	ImageConfig = "config"
@@ -102,7 +102,7 @@ func NewManager(cfg Config, dir string) (*Manager, error) {
 	m := &Manager{cfg: cfg, dir: dir, pics: map[string]*picture{}}
 	var errs []error
 	m.pics[ImageOwn] = ownPicture()
-	if cfg.Image != "" && cfg.Image != OwnImage {
+	if cfg.Image != "" && cfg.Image != ImageOwn {
 		if p, err := readFile(cfg.Image); err != nil {
 			errs = append(errs, fmt.Errorf("wallpaper %s: %w", cfg.Image, err))
 		} else {
@@ -152,7 +152,7 @@ func (m *Manager) uploadPath() string { return filepath.Join(m.dir, "wallpaper")
 // configChoice is the wallpaper the config asks for.
 func (m *Manager) configChoice() string {
 	switch {
-	case m.cfg.Image == OwnImage:
+	case m.cfg.Image == ImageOwn:
 		return ImageOwn
 	case m.pics[ImageConfig] != nil:
 		return ImageConfig
@@ -377,9 +377,7 @@ func (m *Manager) Apply(c Change) error {
 		if _, ok := Find(next.Style); !ok && next.Style != "" {
 			return fmt.Errorf("no style %q; use one of %s", next.Style, strings.Join(IDs(), ", "))
 		}
-		if next.Style == m.cfg.Style {
-			next.Style = ""
-		}
+		next.Style = unless(next.Style, m.cfg.Style)
 	}
 	if t := c.Tune; t != nil {
 		id := t.For
@@ -392,9 +390,7 @@ func (m *Manager) Apply(c Change) error {
 		base := m.configured(id)
 		tune := next.Styles[id]
 		colors := map[string]string{}
-		for k, v := range tune.Colors {
-			colors[k] = v
-		}
+		maps.Copy(colors, tune.Colors)
 		for k, f := range t.Colors {
 			v := strings.ToUpper(value(f))
 			if v == "" || v == base.Colors[k] {
@@ -406,29 +402,21 @@ func (m *Manager) Apply(c Change) error {
 		tune.Colors = colors
 		if t.Roundness.Set {
 			tune.Roundness = t.Roundness.Value
-			if tune.Roundness != nil && *tune.Roundness == base.Roundness {
+			if value(t.Roundness) == base.Roundness {
 				tune.Roundness = nil
 			}
 		}
 		if t.HeadingFont.Set {
-			tune.HeadingFont = value(t.HeadingFont)
-			if tune.HeadingFont == base.HeadingFont {
-				tune.HeadingFont = ""
-			}
+			tune.HeadingFont = unless(value(t.HeadingFont), base.HeadingFont)
 		}
 		if t.BodyFont.Set {
-			tune.BodyFont = value(t.BodyFont)
-			if tune.BodyFont == base.BodyFont {
-				tune.BodyFont = ""
-			}
+			tune.BodyFont = unless(value(t.BodyFont), base.BodyFont)
 		}
 		if err := tune.Check(); err != nil {
 			return err
 		}
 		styles := map[string]Tuning{}
-		for k, v := range next.Styles {
-			styles[k] = v
-		}
+		maps.Copy(styles, next.Styles)
 		if styles[id] = tune; tune.empty() {
 			delete(styles, id)
 		}
@@ -455,6 +443,14 @@ func (m *Manager) Apply(c Change) error {
 	return m.save(next)
 }
 
+// unless is v, or "" when that is what the config has.
+func unless(v, config string) string {
+	if v == config {
+		return ""
+	}
+	return v
+}
+
 func value[T any](f Field[T]) T {
 	var zero T
 	if f.Value == nil {
@@ -471,7 +467,7 @@ func (m *Manager) Upload(data []byte) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if err := writeFile(m.uploadPath(), data); err != nil {
+	if err := file.Write(m.uploadPath(), data, 0o600); err != nil {
 		return err
 	}
 	m.pics[ImageUpload] = p
@@ -527,7 +523,7 @@ func (m *Manager) Import(over json.RawMessage, wallpaper []byte, dry bool) error
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if p != nil {
-		if err := writeFile(m.uploadPath(), wallpaper); err != nil {
+		if err := file.Write(m.uploadPath(), wallpaper, 0o600); err != nil {
 			return err
 		}
 		m.pics[ImageUpload] = p
@@ -546,21 +542,11 @@ func (m *Manager) save(o overrides) error {
 		if err != nil {
 			return err
 		}
-		if err := writeFile(m.path(), data); err != nil {
+		if err := file.Write(m.path(), data, 0o600); err != nil {
 			return err
 		}
 	}
 	m.over = o
 	m.refresh()
 	return nil
-}
-
-func writeFile(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	if err := os.WriteFile(path+".tmp", data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(path+".tmp", path)
 }

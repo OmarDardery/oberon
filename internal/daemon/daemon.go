@@ -66,7 +66,6 @@ type Daemon struct {
 	windows     []umbriel.Window
 	workspaces  []umbriel.Workspace
 	outputs     []umbriel.Output
-	theme       *umbriel.Theme
 	placed      map[string]int // window ID -> placement tries
 	holds       map[string]time.Time
 	screensaver bool
@@ -168,17 +167,6 @@ func randomToken() string {
 	return hex.EncodeToString(tok)
 }
 
-// newHomeBoot is NewHomeBoot that also returns a channel closed once the
-// page has loaded and swapped the token.
-func (d *Daemon) newHomeBoot() (string, <-chan struct{}) {
-	d.tokMu.Lock()
-	defer d.tokMu.Unlock()
-	d.homeBoot = randomToken()
-	d.homeToken = "" // the page that had it is gone
-	d.homeReady = make(chan struct{})
-	return d.homeBoot, d.homeReady
-}
-
 // Config returns the config.
 func (d *Daemon) Config() *config.Config { return d.cfg }
 
@@ -191,10 +179,15 @@ func (d *Daemon) HomeToken() string {
 }
 
 // NewHomeBoot makes a one-time boot token for a new home screen browser. It
-// goes in the page's URL fragment, so it is on the browser's command line.
-func (d *Daemon) NewHomeBoot() string {
-	boot, _ := d.newHomeBoot()
-	return boot
+// goes in the page's URL fragment, so it is on the browser's command line. The
+// channel closes once the page has loaded and swapped the token.
+func (d *Daemon) NewHomeBoot() (string, <-chan struct{}) {
+	d.tokMu.Lock()
+	defer d.tokMu.Unlock()
+	d.homeBoot = randomToken()
+	d.homeToken = "" // the page that had it is gone
+	d.homeReady = make(chan struct{})
+	return d.homeBoot, d.homeReady
 }
 
 // ExchangeHomeBoot swaps a boot token for a new session token. The boot
@@ -276,7 +269,7 @@ var umbrielGrace = 10 * time.Second
 // returns an error when Umbriel is gone or was replaced by a new process, and
 // nil when ctx ends.
 func (d *Daemon) follow(ctx context.Context) error {
-	families := []string{"windows", "workspaces", "outputs", "theme", "overview"}
+	families := []string{"windows", "workspaces", "outputs", "overview"}
 	lastOK := time.Now()
 	for {
 		got := false
@@ -375,11 +368,6 @@ func (d *Daemon) onEvent(ev umbriel.Event) {
 		if json.Unmarshal(ev.Data, &o) == nil {
 			d.outputs = o
 		}
-	case "theme":
-		var t umbriel.Theme
-		if json.Unmarshal(ev.Data, &t) == nil {
-			d.theme = &t
-		}
 	case "overview":
 		var o struct {
 			Open bool `json:"open"`
@@ -423,21 +411,22 @@ func (d *Daemon) misplacedLocked() []umbriel.Window {
 		if owner == "" {
 			continue
 		}
-		want := config.HomeWorkspace
-		if owner != "home" {
-			a, _ := d.cfg.App(owner)
-			want = a.Workspace()
-		}
-		if names[w.Workspace] == want {
-			continue
-		}
-		if d.placed[w.ID] >= 3 {
+		if names[w.Workspace] == d.workspaceOf(owner) || d.placed[w.ID] >= 3 {
 			continue
 		}
 		d.placed[w.ID]++
 		out = append(out, w)
 	}
 	return out
+}
+
+// workspaceOf is the workspace for the windows of an app, or of "home".
+func (d *Daemon) workspaceOf(owner string) string {
+	if owner == "home" {
+		return config.HomeWorkspace
+	}
+	a, _ := d.cfg.App(owner)
+	return a.Workspace()
 }
 
 // ownerLocked returns the app that owns a window, cached per window: finding
@@ -482,11 +471,7 @@ func (d *Daemon) place(w umbriel.Window) {
 	d.mu.Lock()
 	owner := d.ownerLocked(w)
 	d.mu.Unlock()
-	want := config.HomeWorkspace
-	if owner != "home" {
-		a, _ := d.cfg.App(owner)
-		want = a.Workspace()
-	}
+	want := d.workspaceOf(owner)
 	d.log.Info("moving window to its workspace", "window", w.ID, "app_id", w.AppID, "workspace", want)
 	if err := d.umb.Action(ctx, "window-focus", map[string]any{"window": w.ID}); err != nil {
 		d.log.Warn("focus window", "err", err)
@@ -549,7 +534,7 @@ func (d *Daemon) superviseHome(ctx context.Context) {
 		d.mu.Lock()
 		url := d.homeURL
 		d.mu.Unlock()
-		boot, ready := d.newHomeBoot()
+		boot, ready := d.NewHomeBoot()
 		args := apps.BrowserCommand(d.cfg, config.HomeAppID, url+"#boot="+boot, d.cfg.StateDir+"/profiles/home")
 		started := time.Now()
 		if err := d.startHome(args); err != nil {
@@ -587,7 +572,7 @@ func (d *Daemon) superviseHome(ctx context.Context) {
 }
 
 func (d *Daemon) startHome(args []string) error {
-	if err := mkdirAll(d.cfg.StateDir + "/profiles/home"); err != nil {
+	if err := os.MkdirAll(d.cfg.StateDir+"/profiles/home", 0o700); err != nil {
 		return err
 	}
 	return d.apps.Start("home", args, nil)
@@ -674,26 +659,19 @@ func (d *Daemon) Open(ctx context.Context, id string) error {
 	if err := d.apps.StartApp(id); err != nil {
 		return err
 	}
-	// Wait up to 15 s for its window.
-	deadline := time.Now().Add(15 * time.Second)
 	var w umbriel.Window
-	for {
-		if !d.navIs(nav) {
-			return nil
-		}
-		var found bool
+	var found bool
+	d.waitFor(ctx, 15*time.Second, func() bool {
 		w, found = d.windowFor(id)
-		if found {
-			break
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("%s started but no window appeared within 15 s", a.Name)
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(150 * time.Millisecond):
-		}
+		return found || !d.navIs(nav)
+	})
+	switch {
+	case !d.navIs(nav):
+		return nil
+	case !found && ctx.Err() != nil:
+		return ctx.Err()
+	case !found:
+		return fmt.Errorf("%s started but no window appeared within 15 s", a.Name)
 	}
 	d.endScreensaverFor(id)
 	if err := d.switchTo(ctx, a.Workspace()); err != nil {
@@ -824,10 +802,6 @@ func (d *Daemon) Overview(ctx context.Context) error {
 	return d.umb.Action(ctx, "overview-toggle", map[string]any{"mode": "spread"})
 }
 
-// RemoteKeys are the keys the remote's buttons send.
-var RemoteKeys = []string{"up", "down", "left", "right", "select", "back", "home", "playpause",
-	"backspace", "enter", "tab", "escape", "space", "volup", "voldown", "mute", "next", "previous", "menu"}
-
 // Key handles one remote key. On a dark screen or the screensaver, the first
 // key only wakes the TV: whatever it would press can't be seen. Home, volume
 // and media keys still do their job.
@@ -953,10 +927,9 @@ func (d *Daemon) Text(ctx context.Context, text string) error {
 
 // Pointer is one touchpad event from the remote.
 type Pointer struct {
-	Type   string  `json:"t"` // move, click, rclick, mclick, down, up, scroll, scrollend
-	DX     float64 `json:"dx"`
-	DY     float64 `json:"dy"`
-	Button string  `json:"b"`
+	Type string  `json:"t"` // move, click, rclick, down, up, scroll, scrollend
+	DX   float64 `json:"dx"`
+	DY   float64 `json:"dy"`
 }
 
 // PointerEvent applies one touchpad event.
@@ -981,8 +954,6 @@ func (d *Daemon) PointerEvent(ctx context.Context, p Pointer) error {
 		return in.Click(wl.BtnLeft)
 	case "rclick":
 		return in.Click(wl.BtnRight)
-	case "mclick":
-		return in.Click(wl.BtnMiddle)
 	case "down":
 		return in.Button(wl.BtnLeft, true)
 	case "up":
@@ -1127,20 +1098,6 @@ func (d *Daemon) heldLocked(now time.Time) bool {
 	return false
 }
 
-// Holds lists active holds.
-func (d *Daemon) Holds() map[string]time.Time {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	out := map[string]time.Time{}
-	now := time.Now()
-	for r, t := range d.holds {
-		if t.After(now) {
-			out[r] = t
-		}
-	}
-	return out
-}
-
 // Screensaver turns the screensaver on or off.
 func (d *Daemon) Screensaver(ctx context.Context, on bool) error {
 	d.mu.Lock()
@@ -1179,13 +1136,14 @@ func (d *Daemon) Screensaver(ctx context.Context, on bool) error {
 
 func (d *Daemon) endScreensaverFor(id string) {
 	d.mu.Lock()
-	if d.screensaver && id != d.cfg.Screensaver.App {
+	ends := d.screensaver && id != d.cfg.Screensaver.App
+	if ends {
 		d.screensaver = false
-		d.mu.Unlock()
-		d.changed()
-		return
 	}
 	d.mu.Unlock()
+	if ends {
+		d.changed()
+	}
 }
 
 // StartPairing shows a 6-digit code on the home screen until expires. If
@@ -1377,7 +1335,6 @@ type State struct {
 	Pairing     *PairingState     `json:"pairing"`
 	Keyboard    bool              `json:"keyboard"`
 	Pointer     bool              `json:"pointer"`
-	Theme       *umbriel.Theme    `json:"theme"`
 	// Style is the look the pages use; its colours are in /theme.css.
 	Style      style.State `json:"style"`
 	Connected  bool        `json:"connected"`
@@ -1412,7 +1369,6 @@ func (d *Daemon) Snapshot(withCode bool) State {
 		Screensaver: d.screensaver,
 		Keyboard:    in != nil,
 		Pointer:     in != nil && in.HasPointer(),
-		Theme:       d.theme,
 		Style:       look,
 		Connected:   d.workspaces != nil,
 		HomeLoaded:  loaded,
@@ -1442,8 +1398,6 @@ func (d *Daemon) Snapshot(withCode bool) State {
 	}
 	return s
 }
-
-func mkdirAll(p string) error { return os.MkdirAll(p, 0o700) }
 
 // InjectEvent feeds an Umbriel event to the daemon, for tests.
 func InjectEvent(d *Daemon, ev umbriel.Event) { d.onEvent(ev) }

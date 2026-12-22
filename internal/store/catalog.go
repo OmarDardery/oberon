@@ -139,9 +139,6 @@ func newCatalog(list []CatalogApp, system string) *Catalog {
 // Get returns one app.
 func (c *Catalog) Get(id string) (CatalogApp, bool) { a, ok := c.byID[id]; return a, ok }
 
-// Len is the number of apps.
-func (c *Catalog) Len() int { return len(c.apps) }
-
 // Search finds apps by words and category, the best match first. Without
 // either it returns the apps that suit a TV. It also returns how many there
 // are in all.

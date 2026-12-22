@@ -22,7 +22,8 @@ func TestPhonePage(t *testing.T) {
 		t.Skip("OBERON_CHROMIUM is not set")
 	}
 	e := setup(t)
-	step := runPage(t, e, chromium, "page.mjs", e.pair(), e.d.NewHomeBoot())
+	boot, _ := e.d.NewHomeBoot()
+	step := runPage(t, e, chromium, "page.mjs", e.pair(), boot)
 	step("ready")
 	step("website")
 	if _, ok := e.d.Config().App("web-youtube-com"); !ok {

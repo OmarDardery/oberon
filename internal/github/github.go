@@ -11,6 +11,7 @@
 package github
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -27,6 +28,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/OmarDardery/oberon/internal/file"
 )
 
 // Access is one computer's access to GitHub.
@@ -120,19 +123,7 @@ func (a *Access) load() (*token, error) {
 
 func (a *Access) save(t token) error {
 	data, _ := json.Marshal(t)
-	if err := os.MkdirAll(a.Dir, 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(a.Dir, ".github.*") // 0600
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	_, err = tmp.Write(data)
-	if err := errors.Join(err, tmp.Sync(), tmp.Close()); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), a.tokenPath())
+	return file.Write(a.tokenPath(), data, 0o600)
 }
 
 // State returns the state.
@@ -236,7 +227,7 @@ func (a *Access) SignIn(ctx context.Context) error {
 		return err
 	}
 	if d.UserCode == "" || d.DeviceCode == "" {
-		return fmt.Errorf("GitHub gave no code: %s", or(d.Description, d.Error))
+		return fmt.Errorf("GitHub gave no code: %s", cmp.Or(d.Description, d.Error))
 	}
 	expires := a.now().Add(time.Duration(d.ExpiresIn) * time.Second)
 	wait, stop := context.WithDeadline(context.Background(), expires)
@@ -260,13 +251,6 @@ func (a *Access) SignIn(ctx context.Context) error {
 		a.set(State{})
 	}()
 	return nil
-}
-
-func or(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }
 
 func (a *Access) await(ctx context.Context, d answer) error {
@@ -305,7 +289,7 @@ func (a *Access) await(ctx context.Context, d answer) error {
 		case "device_flow_disabled", "incorrect_client_credentials":
 			return errors.New("the GitHub App of this TV isn’t set up for signing in with a code")
 		default:
-			return fmt.Errorf("GitHub said no: %s", or(r.Description, r.Error))
+			return fmt.Errorf("GitHub said no: %s", cmp.Or(r.Description, r.Error))
 		}
 	}
 }

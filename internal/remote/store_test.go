@@ -210,7 +210,8 @@ func TestStorePages(t *testing.T) {
 		t.Skip("OBERON_CHROMIUM is not set")
 	}
 	e, f := setupStore(t, os.Getenv("OBERON_ICONS"))
-	step := runPage(t, e, chromium, "store.mjs", e.pair(), e.d.NewHomeBoot())
+	boot, _ := e.d.NewHomeBoot()
+	step := runPage(t, e, chromium, "store.mjs", e.pair(), boot)
 	job := func(j store.Job) { f.set(func(st *store.Status) { st.Job = &j }) }
 
 	step("wrong pin")
@@ -273,7 +274,8 @@ func TestSystemPages(t *testing.T) {
 	src := &source.Following{Repo: source.Repo{Owner: "omar", Name: "tv"}, Output: "nixosConfigurations.living-room", Commit: commit, Date: 1798000000}
 
 	downloads := t.TempDir()
-	step := runPage(t, e, chromium, "system.mjs", e.pair(), e.d.NewHomeBoot(), downloads)
+	boot, _ := e.d.NewHomeBoot()
+	step := runPage(t, e, chromium, "system.mjs", e.pair(), boot, downloads)
 	expect := func(name, want string) {
 		t.Helper()
 		step(name)

@@ -26,8 +26,6 @@ type Disk struct {
 	Windows bool `json:"windows,omitempty"`
 	// No says why this disk can't be used.
 	No string `json:"no,omitempty"`
-
-	serial string
 }
 
 // Part is one partition.
@@ -55,7 +53,6 @@ type blockDevice struct {
 	Rotational bool          `json:"rota"`
 	FSType     string        `json:"fstype"`
 	Label      string        `json:"label"`
-	PartLabel  string        `json:"partlabel"`
 	PartType   string        `json:"parttypename"`
 	UUID       string        `json:"uuid"`
 	Mounts     []*string     `json:"mountpoints"`
@@ -64,7 +61,7 @@ type blockDevice struct {
 
 var lsblk = func(ctx context.Context) ([]byte, error) {
 	return exec.CommandContext(ctx, "lsblk", "--json", "--bytes", "--output",
-		"NAME,PATH,TYPE,SIZE,MODEL,VENDOR,SERIAL,WWN,TRAN,RO,RM,ROTA,FSTYPE,LABEL,PARTLABEL,PARTTYPENAME,UUID,MOUNTPOINTS").Output()
+		"NAME,PATH,TYPE,SIZE,MODEL,VENDOR,SERIAL,WWN,TRAN,RO,RM,ROTA,FSTYPE,LABEL,PARTTYPENAME,UUID,MOUNTPOINTS").Output()
 }
 
 // Disks lists the disks, also those that can't be used, so that nobody
@@ -136,7 +133,7 @@ func mounted(b blockDevice) bool {
 }
 
 func describe(b blockDevice) Disk {
-	d := Disk{Path: b.Path, Size: b.Size, Holds: []Part{}, serial: strings.TrimSpace(b.Serial)}
+	d := Disk{Path: b.Path, Size: b.Size, Holds: []Part{}}
 	model := strings.Join(strings.Fields(b.Model), " ")
 	vendor := strings.Join(strings.Fields(b.Vendor), " ")
 	switch {

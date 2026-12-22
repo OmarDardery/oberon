@@ -28,17 +28,13 @@ func (s *Server) setStyle(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &c) {
 		return
 	}
-	s.styled(w, r, s.d.SetStyle(c))
+	s.styled(w, s.d.SetStyle(c))
 }
 
-func (s *Server) resetStyle(w http.ResponseWriter, r *http.Request) { s.styled(w, r, s.d.ResetStyle()) }
+func (s *Server) resetStyle(w http.ResponseWriter, r *http.Request) { s.styled(w, s.d.ResetStyle()) }
 
-func (s *Server) styled(w http.ResponseWriter, r *http.Request, err error) {
-	if err != nil {
-		respond(w, err)
-		return
-	}
-	s.style(w, r)
+func (s *Server) styled(w http.ResponseWriter, err error) {
+	answer(w, s.d.Look().Settings(), err)
 }
 
 // wallpaper serves the picture in use, or a small version with ?small=1. It
@@ -62,5 +58,5 @@ func (s *Server) setWallpaper(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusRequestEntityTooLarge, fmt.Errorf("the picture is larger than %d MB", style.MaxWallpaperBytes>>20))
 		return
 	}
-	s.styled(w, r, s.d.SetWallpaper(data))
+	s.styled(w, s.d.SetWallpaper(data))
 }

@@ -78,7 +78,7 @@ func (s *syncBuf) String() string {
 }
 
 // What an app prints reaches the log with its name, also from a child that
-// outlives the app's first process, and never blocks the app (review 2, M12).
+// outlives the app's first process, and never blocks the app.
 func TestAppOutputIsLogged(t *testing.T) {
 	m := New(&config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 	out := &syncBuf{}

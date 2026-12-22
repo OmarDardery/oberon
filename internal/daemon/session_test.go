@@ -25,7 +25,7 @@ type goneUmb struct {
 func (g *goneUmb) Subscribe(context.Context, []string, func(umbriel.Event)) error { return g.err }
 
 // The daemon stops when its compositor is gone, so that a fresh one starts
-// with the next session (review 2, M3).
+// with the next session.
 func TestRunEndsWithTheCompositor(t *testing.T) {
 	old := umbrielGrace
 	umbrielGrace = 200 * time.Millisecond
@@ -50,7 +50,7 @@ func TestRunEndsWithTheCompositor(t *testing.T) {
 }
 
 // The TV starts on the home workspace without waiting for the browser, whose
-// window then gets the keyboard (review 2, M10).
+// window then gets the keyboard.
 func TestHomeShowsAtOnceAndGetsFocus(t *testing.T) {
 	d, umb := newTest(t, "")
 	d.showHomeAtStart(context.Background())
@@ -67,7 +67,7 @@ func TestHomeShowsAtOnceAndGetsFocus(t *testing.T) {
 	}
 }
 
-// Boot apps start one by one, after the home page (review 2, M11).
+// Boot apps start one by one, after the home page.
 func TestBootAppsStartInTurn(t *testing.T) {
 	cfg, err := config.Parse([]byte(`{"fragmentPath":"-","stateDir":"` + t.TempDir() + `","apps":{
 		"a":{"command":["sleep","30"],"startOnBoot":true,"order":1},
@@ -85,7 +85,8 @@ func TestBootAppsStartInTurn(t *testing.T) {
 	if d.apps.Running("a") {
 		t.Fatal("started before the home page loaded")
 	}
-	d.ExchangeHomeBoot(d.NewHomeBoot())
+	boot, _ := d.NewHomeBoot()
+	d.ExchangeHomeBoot(boot)
 	eventually(t, func() bool { return d.apps.Running("a") })
 	time.Sleep(200 * time.Millisecond)
 	if d.apps.Running("b") {
@@ -114,7 +115,7 @@ func eventually(t *testing.T, cond func() bool) {
 	}
 }
 
-// Home addresses get http, everything else https (review 2, M16).
+// Home addresses get http, everything else https.
 func TestCheckURLScheme(t *testing.T) {
 	for in, want := range map[string]string{
 		"192.168.1.240:3000":    "http://192.168.1.240:3000",
@@ -142,7 +143,7 @@ func TestCheckURLScheme(t *testing.T) {
 }
 
 // A saved website survives an app in the config taking its ID, and their
-// workspaces never share a name (review 2, L14).
+// workspaces never share a name.
 func TestShortcutIDTakenByConfig(t *testing.T) {
 	dir := t.TempDir()
 	data, _ := json.Marshal([]shortcut{{ID: "web-x", Name: "X", URL: "https://x.example"}})
@@ -167,7 +168,7 @@ func TestShortcutIDTakenByConfig(t *testing.T) {
 }
 
 // A web app that stays blank gets a new browser, a few times at most, and an
-// app that isn't a website never does (review 2, M11).
+// app that isn't a website never does.
 func TestBlankPageIsRestarted(t *testing.T) {
 	cfg, err := config.Parse([]byte(`{"fragmentPath":"-","stateDir":"` + t.TempDir() + `","apps":{
 		"web":{"url":"http://x/"}, "term":{"command":["true"]}}}`))

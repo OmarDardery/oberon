@@ -8,7 +8,6 @@ package installer
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -129,12 +129,7 @@ func (in *Installer) check(a Answers) error {
 }
 
 func has(list []Choice, id string) bool {
-	for _, c := range list {
-		if c.ID == id {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(list, func(c Choice) bool { return c.ID == id })
 }
 
 // Start checks the answers and starts the installation.
@@ -477,17 +472,8 @@ func (in *Installer) finish(ctx context.Context, a Answers) error {
 	}
 	const saved = "etc/NetworkManager/system-connections"
 	files, _ := filepath.Glob("/" + saved + "/*.nmconnection")
-	for _, f := range files {
-		data, err := os.ReadFile(f)
-		if err != nil {
-			return err
-		}
-		if err := os.MkdirAll(filepath.Join(in.Root, saved), 0o700); err != nil {
-			return err
-		}
-		if err := os.WriteFile(filepath.Join(in.Root, saved, filepath.Base(f)), data, 0o600); err != nil {
-			return err
-		}
+	if err := keep(filepath.Join(in.Root, saved), files...); err != nil {
+		return err
 	}
 	syscall.Sync()
 	return in.run(ctx, "", "umount", "-R", in.Root)
@@ -565,11 +551,7 @@ func (t *tail) add(l string) {
 }
 
 func (t *tail) String() string {
-	var b bytes.Buffer
-	for _, l := range t.lines[max(0, len(t.lines)-40):] {
-		b.WriteString(l + "\n")
-	}
-	return b.String()
+	return strings.Join(t.lines[max(0, len(t.lines)-40):], "\n")
 }
 
 // firmware exists when the computer started the modern way, with EFI.

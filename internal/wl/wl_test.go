@@ -285,7 +285,7 @@ func drainFake(fc *fakeCompositor, keyboard uint32) (codes func() []uint32, keym
 }
 
 // TestTypeManyNewCharacters types more new characters than one keymap holds:
-// every key must get a real keycode (review M9).
+// every key must get a real keycode.
 func TestTypeManyNewCharacters(t *testing.T) {
 	fc, client := newFake(t, ifaceSeat, ifaceKeyboardManager)
 	c, err := newConn(client)
@@ -348,7 +348,7 @@ func TestEnsureRefusesTooMany(t *testing.T) {
 }
 
 // TestGlobalsWhileAnnounced reads globals while the compositor announces new
-// ones; -race catches an unlocked map (review M10).
+// ones; -race catches an unlocked map.
 func TestGlobalsWhileAnnounced(t *testing.T) {
 	fc, client := newFake(t, ifaceSeat)
 	go func() {
@@ -379,7 +379,7 @@ func TestGlobalsWhileAnnounced(t *testing.T) {
 }
 
 // TestRoundtripTimeout: a compositor that stops answering ends the
-// connection instead of blocking input forever (review L1).
+// connection instead of blocking input forever.
 func TestRoundtripTimeout(t *testing.T) {
 	old := RoundtripTimeout
 	RoundtripTimeout = 200 * time.Millisecond

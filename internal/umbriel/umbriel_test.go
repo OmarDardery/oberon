@@ -42,12 +42,10 @@ func fakeUmbriel(t *testing.T, handle func(req map[string]any) string) string {
 	return path
 }
 
-func TestDoAndAction(t *testing.T) {
+func TestAction(t *testing.T) {
 	var got map[string]any
 	path := fakeUmbriel(t, func(req map[string]any) string {
 		switch req["cmd"] {
-		case "windows":
-			return `{"ok":[{"id":"w1","app_id":"oberon.tv","pid":42,"workspace":"ws-3","fullscreen":true}]}`
 		case "action":
 			got = req
 			if req["action"] == "bogus" {
@@ -59,22 +57,16 @@ func TestDoAndAction(t *testing.T) {
 	})
 	c := &Client{Path: path, Timeout: time.Second}
 	ctx := context.Background()
-	w, err := c.Windows(ctx)
-	if err != nil || len(w) != 1 || w[0].PID != 42 || !w[0].Fullscreen || w[0].Workspace != "ws-3" {
-		t.Fatalf("windows: %+v %v", w, err)
-	}
 	if err := c.SwitchWorkspace(ctx, "home"); err != nil {
 		t.Fatal(err)
 	}
 	if got["action"] != "workspace-switch" || got["workspace"] != "home" || got["create"] != true {
 		t.Fatalf("request %v", got)
 	}
-	err = c.Action(ctx, "bogus", nil)
-	var re *RequestError
-	if err == nil || !strings.Contains(err.Error(), "unknown action") {
+	err := c.Action(ctx, "bogus", nil)
+	if !errors.As(err, new(*RequestError)) || !strings.Contains(err.Error(), "unknown action") {
 		t.Fatalf("want error, got %v", err)
 	}
-	_ = re
 }
 
 func TestSubscribe(t *testing.T) {
@@ -86,12 +78,12 @@ func TestSubscribe(t *testing.T) {
 		defer c.Close()
 		bufio.NewReader(c).ReadBytes('\n')
 		c.Write([]byte(`{"event":"workspaces","data":[{"id":"1","name":"home","active":true}]}` + "\n"))
-		c.Write([]byte(`{"event":"theme","data":{"accent_primary":"#7AA3FFFF"}}` + "\n"))
+		c.Write([]byte(`{"event":"overview","data":{"open":true}}` + "\n"))
 	}()
 	c := &Client{Path: path}
 	var events []Event
-	err := c.Subscribe(context.Background(), []string{"workspaces", "theme"}, func(e Event) { events = append(events, e) })
-	if err == nil || len(events) != 2 || events[1].Family != "theme" {
+	err := c.Subscribe(context.Background(), []string{"workspaces", "overview"}, func(e Event) { events = append(events, e) })
+	if err == nil || len(events) != 2 || events[1].Family != "overview" {
 		t.Fatalf("events %v err %v", events, err)
 	}
 }

@@ -62,7 +62,7 @@ func (f *fakeUmb) has(want string) bool {
 	return strings.Contains(strings.Join(f.log(), "\n"), want)
 }
 
-// The power button works during a print (review 2, M7).
+// The power button works during a print.
 func TestPowerButtonIgnoresHolds(t *testing.T) {
 	d, umb, _ := idleTest(t, "")
 	d.Hold("printing", time.Minute)
@@ -74,7 +74,7 @@ func TestPowerButtonIgnoresHolds(t *testing.T) {
 	}
 }
 
-// A hold delays the idle timer's screen off, it doesn't cancel it (review 2, M8).
+// A hold delays the idle timer's screen off, it doesn't cancel it.
 func TestScreenGoesOffWhenHoldEnds(t *testing.T) {
 	d, umb, _ := idleTest(t, "")
 	ctx, now := context.Background(), time.Now()
@@ -125,7 +125,7 @@ func TestDimCommandDuringHold(t *testing.T) {
 	}
 }
 
-// What a phone does without a key press counts as activity (review 2, M6).
+// What a phone does without a key press counts as activity.
 func TestPhoneActivityRestartsIdleTimers(t *testing.T) {
 	d, umb, _ := idleTest(t, "")
 	ctx := context.Background()
@@ -172,7 +172,7 @@ func TestIdleNeedsQuiet(t *testing.T) {
 	}
 }
 
-// Opening a tile or going home on a dark TV turns it on (review 2, H5).
+// Opening a tile or going home on a dark TV turns it on.
 func TestOpenAndHomeWakeTheScreen(t *testing.T) {
 	ctx := context.Background()
 	for name, fn := range map[string]func(*Daemon) error{
@@ -200,7 +200,7 @@ func TestOpenAndHomeWakeTheScreen(t *testing.T) {
 	}
 }
 
-// The first key on a dark screen or the screensaver only wakes (review 2, L1).
+// The first key on a dark screen or the screensaver only wakes.
 func TestFirstKeyOnlyWakes(t *testing.T) {
 	ctx := context.Background()
 	d, _, in := idleTest(t, "")
@@ -238,7 +238,7 @@ func TestFirstKeyOnlyWakes(t *testing.T) {
 	}
 }
 
-// Umbriel reports no focused workspace while the screen is off (review 2, M13).
+// Umbriel reports no focused workspace while the screen is off.
 func TestViewWhileScreenIsOff(t *testing.T) {
 	d, _, _ := idleTest(t, "")
 	event(d, "workspaces", `[
@@ -250,7 +250,7 @@ func TestViewWhileScreenIsOff(t *testing.T) {
 	}
 }
 
-// Back and Home leave the overview (review 2, M4).
+// Back and Home leave the overview.
 func TestOverview(t *testing.T) {
 	ctx := context.Background()
 	d, umb, in := idleTest(t, "")
@@ -283,7 +283,7 @@ func TestOverview(t *testing.T) {
 	}
 }
 
-// Home pressed while an app starts wins over the app (review 2, L2).
+// Home pressed while an app starts wins over the app.
 func TestHomeCancelsPendingOpen(t *testing.T) {
 	d, umb := newTest(t, "")
 	show(d, "home")
@@ -300,7 +300,7 @@ func TestHomeCancelsPendingOpen(t *testing.T) {
 	}
 }
 
-// Pairing from the screensaver returns to the app it covered (review 2, L3).
+// Pairing from the screensaver returns to the app it covered.
 func TestPairFromScreensaverReturns(t *testing.T) {
 	ctx := context.Background()
 	d, umb, _ := idleTest(t, "")

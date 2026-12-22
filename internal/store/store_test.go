@@ -17,6 +17,7 @@ import (
 
 	"github.com/OmarDardery/oberon/internal/config"
 	"github.com/OmarDardery/oberon/internal/profile"
+	"github.com/OmarDardery/oberon/internal/sock"
 	"github.com/OmarDardery/oberon/internal/source"
 )
 
@@ -191,7 +192,7 @@ func wait(t *testing.T, s *Service) Job {
 	}
 }
 
-func file(t *testing.T, s *Service, name string) string {
+func configFile(t *testing.T, s *Service, name string) string {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(s.Flake, name))
 	if err != nil {
@@ -231,7 +232,7 @@ func TestInstallAndRemove(t *testing.T) {
 	if _, err := s.Remove("vlc"); !errors.Is(err, ErrUnknown) {
 		t.Fatal(err)
 	}
-	if file(t, s, "configuration.nix") != "mine" || file(t, s, "flake.lock") != "old" {
+	if configFile(t, s, "configuration.nix") != "mine" || configFile(t, s, "flake.lock") != "old" {
 		t.Fatal("the config changed")
 	}
 }
@@ -293,7 +294,7 @@ func TestFailedUpdateChangesNothing(t *testing.T) {
 		if j := wait(t, s); j.Phase != "failed" || !strings.Contains(j.Error, tc.want) {
 			t.Errorf("%s: %+v", name, j)
 		}
-		if got := file(t, s, "flake.lock"); (got != "old" && got != "edited") || sys.current != "mine|old" || sys.next != "mine|old" {
+		if got := configFile(t, s, "flake.lock"); (got != "old" && got != "edited") || sys.current != "mine|old" || sys.next != "mine|old" {
 			t.Errorf("%s: something changed: %q %q", name, sys.next, got)
 		}
 		if _, err := os.Stat(s.pendingPath()); err == nil {
@@ -334,7 +335,7 @@ func TestUpdate(t *testing.T) {
 	if j := wait(t, s); j.Phase != "done" || !strings.Contains(j.Note, "Restart") {
 		t.Fatalf("%+v", j)
 	}
-	if file(t, s, "flake.lock") != "new" || !s.Status(context.Background(), 0).Restart || sys.current == sys.next {
+	if configFile(t, s, "flake.lock") != "new" || !s.Status(context.Background(), 0).Restart || sys.current == sys.next {
 		t.Fatalf("%q %q", sys.current, sys.next)
 	}
 	if sys.apps[0].From != "path:/nix/store/two-source?x" {
@@ -378,7 +379,7 @@ func TestPowerCut(t *testing.T) {
 		if err := s.Start(); err != nil {
 			t.Fatal(err)
 		}
-		if got := file(t, s, "flake.lock"); strings.Contains(got, "new") != reached {
+		if got := configFile(t, s, "flake.lock"); strings.Contains(got, "new") != reached {
 			t.Errorf("reached %v: %s", reached, got)
 		}
 	}
@@ -442,7 +443,7 @@ func TestSocket(t *testing.T) {
 	if st, err := c.Status(ctx, 0); err != nil || !st.PinSet {
 		t.Fatalf("%+v %v", st, err)
 	}
-	var e *StatusError
+	var e *sock.StatusError
 	if _, err := false, c.Do(ctx, "install", Request{Package: "vlc", PIN: "0000"}, nil); !errors.As(err, &e) || e.Code != 403 {
 		t.Errorf("wrong PIN: %v", err)
 	}
@@ -488,8 +489,8 @@ these 3 paths will be fetched (10.5 MiB download, 1.0 GiB unpacked):
 
 func TestCatalog(t *testing.T) {
 	c := NewCatalog("x86_64-linux")
-	if c.Len() < 1000 {
-		t.Fatalf("only %d apps", c.Len())
+	if len(c.apps) < 1000 {
+		t.Fatalf("only %d apps", len(c.apps))
 	}
 	top := func(q, cat string) string {
 		list, _ := c.Search(q, cat, 0, 5)

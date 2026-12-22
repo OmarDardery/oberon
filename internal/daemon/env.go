@@ -43,14 +43,11 @@ func (d *Daemon) Vars() ([]env.Var, error) {
 // value removes it. It takes the PIN, because a variable can make an app load
 // other code.
 func (d *Daemon) SetVar(ctx context.Context, app, name, value, pin string) error {
-	if d.store == nil {
-		return errNoStore
-	}
 	if _, ok := d.cfg.App(app); app != "" && !ok && value != "" {
 		return noApp(app)
 	}
-	if err := d.store.client.CheckPIN(ctx, pin); err != nil {
-		return storeError(err)
+	if err := d.checkPIN(ctx, pin); err != nil {
+		return err
 	}
 	if err := d.vars.Set(app, name, value); err != nil {
 		return errorf(ErrInvalid, "%s", err)

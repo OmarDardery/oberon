@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OmarDardery/oberon/internal/file"
 	"github.com/OmarDardery/oberon/internal/github"
 	"github.com/OmarDardery/oberon/internal/source"
 )
@@ -329,18 +330,15 @@ func (s *Service) Back() (Job, error) {
 		}
 		if now, _ := s.following(); left != nil && (now == nil || now.Commit != left.Commit) {
 			// Or the next automatic sync would bring it straight back.
-			err = writeFile(s.heldPath(), []byte(left.Commit), 0o600)
+			err = file.Write(s.heldPath(), []byte(left.Commit), 0o600)
 		}
 		return note, err
 	})
 }
 
-// check refuses a system that this computer couldn't start, or that would take
-// the TV and this service away.
-func (s *Service) check(p Plan) error { return CheckPlan(p, nil) }
-
-// CheckPlan checks the plan of a config that wasn't written for this computer.
-// ours are devices that the caller takes care of.
+// CheckPlan refuses a system that this computer couldn't start, or that would
+// take the TV and this service away. ours are devices that the caller takes care
+// of.
 func CheckPlan(p Plan, ours []string) error {
 	if !p.Oberon {
 		return failf("", "This config would take the TV’s screen away: it has no Oberon in it, or has it or its app store turned off. Import oberon.nixosModules.default and set programs.oberon.enable = true.")

@@ -59,7 +59,7 @@ func TestLook(t *testing.T) {
 
 func TestConnectSyncAndDisconnect(t *testing.T) {
 	s, sys := connected(t)
-	if sys.current != "nixosConfigurations.tv at one" || file(t, s, "local/flake.nix") != "my flake" || file(t, s, "local/flake.lock") != "old" || file(t, s, "machine.nix") != "my disks" {
+	if sys.current != "nixosConfigurations.tv at one" || configFile(t, s, "local/flake.nix") != "my flake" || configFile(t, s, "local/flake.lock") != "old" || configFile(t, s, "machine.nix") != "my disks" {
 		t.Fatal(sys.current)
 	}
 	st := s.Status(t.Context(), 0)
@@ -89,7 +89,7 @@ func TestConnectSyncAndDisconnect(t *testing.T) {
 	if _, err := s.Disconnect(); err != nil {
 		t.Fatal(err)
 	}
-	if j := wait(t, s); j.Phase != "done" || sys.current != "mine|old" || file(t, s, "flake.nix") != "my flake" || s.Status(t.Context(), 0).Source != nil {
+	if j := wait(t, s); j.Phase != "done" || sys.current != "mine|old" || configFile(t, s, "flake.nix") != "my flake" || s.Status(t.Context(), 0).Source != nil {
 		t.Fatalf("%+v %q", j, sys.current)
 	}
 	if _, err := os.Stat(s.Flake + "/local/flake.nix"); err == nil {
@@ -118,7 +118,7 @@ func TestConnectRefuses(t *testing.T) {
 			tc.prepare(s, sys)
 			s.Connect("me/tv", false, "nixosConfigurations.tv", "one")
 			failed(t, s, tc.want)
-			if file(t, s, "flake.nix") != "my flake" || sys.next != "mine|old" || len(sys.activated) != 0 {
+			if configFile(t, s, "flake.nix") != "my flake" || sys.next != "mine|old" || len(sys.activated) != 0 {
 				t.Error("something changed")
 			}
 		})
@@ -136,10 +136,10 @@ func TestUnconfirmedSyncIsUndone(t *testing.T) {
 	s, sys := connected(t)
 	sys.commit = "two"
 	sys.online = func(system string) bool { return !strings.HasSuffix(system, "two") }
-	lock := file(t, s, "flake.lock")
+	lock := configFile(t, s, "flake.lock")
 	s.Update(false)
 	failed(t, s, "couldn’t reach the internet any more")
-	if !strings.HasSuffix(sys.current, "one") || sys.current != sys.next || file(t, s, "flake.lock") != lock || s.Status(t.Context(), 0).Failed == "" {
+	if !strings.HasSuffix(sys.current, "one") || sys.current != sys.next || configFile(t, s, "flake.lock") != lock || s.Status(t.Context(), 0).Failed == "" {
 		t.Fatal(sys.current, sys.next)
 	}
 	// Offline before means nothing about the config.

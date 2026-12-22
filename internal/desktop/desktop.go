@@ -22,7 +22,6 @@ type Entry struct {
 	Exec       []string // without field codes such as %U
 	Icon       string   // a name, or a full path
 	Categories []string
-	WMClass    string
 	NoDisplay  bool
 	Terminal   bool
 	OnlyShowIn []string
@@ -65,8 +64,6 @@ func Parse(text string) (Entry, error) {
 			e.Icon = unescape(value)
 		case "Categories":
 			e.Categories = list(value)
-		case "StartupWMClass":
-			e.WMClass = unescape(value)
 		case "NoDisplay", "Hidden":
 			e.NoDisplay = e.NoDisplay || value == "true"
 		case "Terminal":

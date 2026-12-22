@@ -214,7 +214,7 @@ func (s *Server) level(r *http.Request) Level {
 	return None
 }
 
-func (s *Server) need(l Level, h func(http.ResponseWriter, *http.Request)) http.HandlerFunc {
+func (s *Server) need(l Level, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		got := s.level(r)
 		if got < l {
@@ -255,11 +255,11 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/home", s.need(Remote, s.simple(s.d.UserHome)))
 	s.mux.HandleFunc("POST /api/overview", s.need(Remote, s.simple(s.d.Overview)))
 	s.mux.HandleFunc("POST /api/key", s.need(Remote, s.key))
-	s.mux.HandleFunc("POST /api/text", s.need(Remote, s.text))
-	s.mux.HandleFunc("POST /api/pointer", s.need(Remote, s.pointer))
+	s.mux.HandleFunc("POST /api/text", s.need(Remote, asks(s.text)))
+	s.mux.HandleFunc("POST /api/pointer", s.need(Remote, asks(s.d.PointerEvent)))
 	s.mux.HandleFunc("POST /api/screen", s.need(Remote, s.screen))
 	s.mux.HandleFunc("POST /api/screen/hold", s.need(Local, s.hold))
-	s.mux.HandleFunc("POST /api/screensaver", s.need(Local, s.screensaver))
+	s.mux.HandleFunc("POST /api/screensaver", s.need(Local, asks(s.screensaver)))
 	s.mux.HandleFunc("POST /api/pair/start", s.pairStart)
 	s.mux.HandleFunc("DELETE /api/pair/start", s.need(Home, s.pairCancel))
 	s.mux.HandleFunc("POST /api/pair", s.pair)
@@ -331,7 +331,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 
 // wsMessage is one message on the input WebSocket.
 type wsMessage struct {
-	T    string  `json:"t"` // key, combo, text, move, click, rclick, mclick, down, up, scroll, scrollend, home, open
+	T    string  `json:"t"` // key, combo, text, move, click, rclick, down, up, scroll, scrollend, home, open
 	Key  string  `json:"k,omitempty"`
 	Text string  `json:"s,omitempty"`
 	DX   float64 `json:"dx,omitempty"`
@@ -491,7 +491,7 @@ func (s *Server) removeShortcut(w http.ResponseWriter, r *http.Request) {
 	respond(w, s.d.RemoveShortcut(r.Context(), r.PathValue("id")))
 }
 
-func (s *Server) simple(fn func(context.Context) error) func(http.ResponseWriter, *http.Request) {
+func (s *Server) simple(fn func(context.Context) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) { respond(w, fn(r.Context())) }
 }
 
@@ -510,22 +510,8 @@ func (s *Server) key(w http.ResponseWriter, r *http.Request) {
 	respond(w, s.d.Key(r.Context(), body.Key))
 }
 
-func (s *Server) text(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Text string `json:"text"`
-	}
-	if !readJSON(w, r, &body) {
-		return
-	}
-	respond(w, s.d.Text(r.Context(), body.Text))
-}
-
-func (s *Server) pointer(w http.ResponseWriter, r *http.Request) {
-	var p daemon.Pointer
-	if !readJSON(w, r, &p) {
-		return
-	}
-	respond(w, s.d.PointerEvent(r.Context(), p))
+func (s *Server) text(ctx context.Context, body struct{ Text string }) error {
+	return s.d.Text(ctx, body.Text)
 }
 
 func (s *Server) screen(w http.ResponseWriter, r *http.Request) {
@@ -571,14 +557,8 @@ func (s *Server) hold(w http.ResponseWriter, r *http.Request) {
 	respond(w, nil)
 }
 
-func (s *Server) screensaver(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		On bool `json:"on"`
-	}
-	if !readJSON(w, r, &body) {
-		return
-	}
-	respond(w, s.d.Screensaver(r.Context(), body.On))
+func (s *Server) screensaver(ctx context.Context, body struct{ On bool }) error {
+	return s.d.Screensaver(ctx, body.On)
 }
 
 // sameOrigin rejects browser requests sent from another site. Requests
@@ -658,28 +638,19 @@ func (s *Server) pair(w http.ResponseWriter, r *http.Request) {
 
 // unpair revokes the caller's own token; on the local socket, ?all=1 revokes all.
 func (s *Server) unpair(w http.ResponseWriter, r *http.Request) {
-	if s.level(r) == Local {
-		if r.URL.Query().Get("all") == "" {
-			writeErr(w, http.StatusBadRequest, errors.New("use ?all=1 to revoke every device"))
-			return
-		}
-		n, err := s.tokens.Revoke("")
-		s.dropForgotten()
-		if err != nil {
-			respond(w, err)
-			return
-		}
-		writeJSON(w, map[string]int{"revoked": n})
+	var n int
+	var err error
+	switch {
+	case s.level(r) != Local:
+		n, err = s.tokens.Revoke(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+	case r.URL.Query().Get("all") == "":
+		writeErr(w, http.StatusBadRequest, errors.New("use ?all=1 to revoke every device"))
 		return
+	default:
+		n, err = s.tokens.RevokeAll()
 	}
-	tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-	n, err := s.tokens.Revoke(tok)
 	s.dropForgotten()
-	if err != nil {
-		respond(w, err)
-		return
-	}
-	writeJSON(w, map[string]int{"revoked": n})
+	answer(w, map[string]int{"revoked": n}, err)
 }
 
 // devices lists paired phones. "this" marks the caller's own.
@@ -705,15 +676,11 @@ func (s *Server) devices(w http.ResponseWriter, r *http.Request) {
 func (s *Server) forgetDevice(w http.ResponseWriter, r *http.Request) {
 	n, err := s.tokens.RevokeID(r.PathValue("id"))
 	s.dropForgotten()
-	if err != nil {
-		respond(w, err)
-		return
-	}
 	if n == 0 {
 		writeErr(w, http.StatusNotFound, errors.New("no such device"))
 		return
 	}
-	writeJSON(w, map[string]int{"revoked": n})
+	answer(w, map[string]int{"revoked": n}, err)
 }
 
 // homeSession swaps the home screen's one-time boot token for its session
@@ -746,7 +713,21 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	return true
 }
 
-func respond(w http.ResponseWriter, err error) {
+// asks answers a request with what fn does with its JSON body.
+func asks[T any](fn func(context.Context, T) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var body T
+		if readJSON(w, r, &body) {
+			respond(w, fn(r.Context(), body))
+		}
+	}
+}
+
+// respond says how an action went.
+func respond(w http.ResponseWriter, err error) { answer(w, map[string]bool{"ok": true}, err) }
+
+// answer sends v, or the error with its status code.
+func answer(w http.ResponseWriter, v any, err error) {
 	if err != nil {
 		code := http.StatusBadGateway
 		switch {
@@ -762,7 +743,7 @@ func respond(w http.ResponseWriter, err error) {
 		writeErr(w, code, err)
 		return
 	}
-	writeJSON(w, map[string]bool{"ok": true})
+	writeJSON(w, v)
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

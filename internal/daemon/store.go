@@ -9,6 +9,7 @@ import (
 
 	"github.com/OmarDardery/oberon/internal/config"
 	"github.com/OmarDardery/oberon/internal/profile"
+	"github.com/OmarDardery/oberon/internal/sock"
 	"github.com/OmarDardery/oberon/internal/store"
 	"github.com/OmarDardery/oberon/internal/umbriel"
 )
@@ -139,17 +140,12 @@ func (d *Daemon) StoreIcon(id string) string {
 
 // Install asks the service to install an app from the catalog.
 func (d *Daemon) Install(ctx context.Context, pkg string, unfree bool, pin string) error {
-	if d.store == nil {
-		return errNoStore
-	}
-	return storeError(d.store.client.Do(ctx, "install", store.Request{Package: pkg, Unfree: unfree, PIN: pin}, nil))
+	_, err := d.Ask(ctx, "install", store.Request{Package: pkg, Unfree: unfree, PIN: pin})
+	return err
 }
 
 // Uninstall stops an installed app and asks the service to remove it.
 func (d *Daemon) Uninstall(ctx context.Context, id, pin string) error {
-	if d.store == nil {
-		return errNoStore
-	}
 	a, ok := d.cfg.App(id)
 	if !ok {
 		return noApp(id)
@@ -157,7 +153,8 @@ func (d *Daemon) Uninstall(ctx context.Context, id, pin string) error {
 	if a.Installed == "" {
 		return errorf(ErrInvalid, "%s comes from the Nix config; remove it there", a.Name)
 	}
-	return storeError(d.store.client.Do(ctx, "remove", store.Request{Package: a.Installed, PIN: pin}, nil))
+	_, err := d.Ask(ctx, "remove", store.Request{Package: a.Installed, PIN: pin})
+	return err
 }
 
 // Ask passes a request about the system and its config on to the service, and
@@ -171,21 +168,26 @@ func (d *Daemon) Ask(ctx context.Context, action string, q store.Request) (json.
 	return out, storeError(err)
 }
 
+// checkPIN is for what the daemon keeps behind the PIN itself.
+func (d *Daemon) checkPIN(ctx context.Context, pin string) error {
+	_, err := d.Ask(ctx, "pin", store.Request{PIN: pin})
+	return err
+}
+
 // RestartSystem restarts the machine.
-func (d *Daemon) RestartSystem(ctx context.Context) error { return d.power(ctx, false) }
+func (d *Daemon) RestartSystem(ctx context.Context) error {
+	_, err := d.Ask(ctx, "restart", store.Request{})
+	return err
+}
 
 // PowerOff turns the machine off.
-func (d *Daemon) PowerOff(ctx context.Context) error { return d.power(ctx, true) }
-
-func (d *Daemon) power(ctx context.Context, off bool) error {
-	if d.store == nil {
-		return errNoStore
-	}
-	return storeError(d.store.client.Restart(ctx, off))
+func (d *Daemon) PowerOff(ctx context.Context) error {
+	_, err := d.Ask(ctx, "poweroff", store.Request{})
+	return err
 }
 
 func storeError(err error) error {
-	var e *store.StatusError
+	var e *sock.StatusError
 	if errors.As(err, &e) {
 		kind := ErrInvalid
 		switch e.Code {

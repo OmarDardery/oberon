@@ -3,8 +3,9 @@ package wl
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -28,9 +29,8 @@ const (
 
 // Linux evdev button codes.
 const (
-	BtnLeft   = 0x110
-	BtnRight  = 0x111
-	BtnMiddle = 0x112
+	BtnLeft  = 0x110
+	BtnRight = 0x111
 )
 
 // NamedKeys maps Oberon's key names to XKB keysym names.
@@ -85,14 +85,14 @@ func NewInput(path string) (*Input, error) {
 
 func (in *Input) setup() error {
 	c := in.conn
-	seat, _, err := c.bind(ifaceSeat, 1)
+	seat, err := c.bind(ifaceSeat)
 	if err != nil {
 		return err
 	}
 	c.handle(seat, func(uint16, []byte) {}) // capabilities, name: not needed
 	in.seat = seat
 
-	kbm, _, err := c.bind(ifaceKeyboardManager, 1)
+	kbm, err := c.bind(ifaceKeyboardManager)
 	if err != nil {
 		return err
 	}
@@ -100,7 +100,7 @@ func (in *Input) setup() error {
 	for _, m := range modifierKeys {
 		in.addSym(m.sym)
 	}
-	for _, name := range sortedValues(NamedKeys) {
+	for _, name := range slices.Sorted(maps.Values(NamedKeys)) {
 		in.addSym(name)
 	}
 	for r := rune(0x21); r < 0x7f; r++ {
@@ -119,13 +119,13 @@ func (in *Input) setup() error {
 	}
 
 	if c.Has(ifacePointerManager) {
-		pm, _, err := c.bind(ifacePointerManager, 1)
+		pm, err := c.bind(ifacePointerManager)
 		if err != nil {
 			return err
 		}
 		in.pointer = c.newID()
 		// create_virtual_pointer(seat, id)
-		if err := c.send(pm, 0, nil, objectArg(seat), newIDArg(in.pointer)); err != nil {
+		if err := c.send(pm, 0, objectArg(seat), newIDArg(in.pointer)); err != nil {
 			return err
 		}
 	}
@@ -148,14 +148,12 @@ func (in *Input) now() uint32 { return uint32(time.Since(in.start).Milliseconds(
 // keysyms, so "U0076" is the same keysym as "v" and shortcuts still work.
 func RuneSym(r rune) string { return fmt.Sprintf("U%04X", r) }
 
-func (in *Input) addSym(name string) (code int, added bool) {
-	if code, ok := in.index[name]; ok {
-		return code, false
+func (in *Input) addSym(name string) {
+	if _, ok := in.index[name]; ok {
+		return
 	}
 	in.syms = append(in.syms, name)
-	code = len(in.syms)
-	in.index[name] = code
-	return code, true
+	in.index[name] = len(in.syms)
 }
 
 // maxCode keeps XKB keycodes (evdev+8) at or under 255 for Xwayland clients.
@@ -279,12 +277,12 @@ func (in *Input) key(code int, pressed bool) error {
 		state = 1
 	}
 	// key(time, key, state)
-	return in.conn.send(in.keyboard, 1, nil, uintArg(in.now()), uintArg(uint32(code)), uintArg(state))
+	return in.conn.send(in.keyboard, 1, uintArg(in.now()), uintArg(uint32(code)), uintArg(state))
 }
 
 func (in *Input) modifiers(mask uint32) error {
 	// modifiers(depressed, latched, locked, group)
-	return in.conn.send(in.keyboard, 2, nil, uintArg(mask), uintArg(0), uintArg(0), uintArg(0))
+	return in.conn.send(in.keyboard, 2, uintArg(mask), uintArg(0), uintArg(0), uintArg(0))
 }
 
 // Tap presses and releases a key with modifiers held. key is a name from
@@ -370,12 +368,12 @@ func (in *Input) Move(dx, dy float64) error {
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	return errors.Join(
-		in.conn.send(in.pointer, 0, nil, uintArg(in.now()), fixedArg(dx), fixedArg(dy)),
+		in.conn.send(in.pointer, 0, uintArg(in.now()), fixedArg(dx), fixedArg(dy)),
 		in.frame(),
 	)
 }
 
-// Click presses and releases a button (BtnLeft, BtnRight, BtnMiddle).
+// Click presses and releases a button (BtnLeft, BtnRight).
 func (in *Input) Click(button uint32) error {
 	return errors.Join(in.Button(button, true), in.Button(button, false))
 }
@@ -392,7 +390,7 @@ func (in *Input) Button(button uint32, pressed bool) error {
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	return errors.Join(
-		in.conn.send(in.pointer, 2, nil, uintArg(in.now()), uintArg(button), uintArg(state)),
+		in.conn.send(in.pointer, 2, uintArg(in.now()), uintArg(button), uintArg(state)),
 		in.frame(),
 	)
 }
@@ -406,12 +404,12 @@ func (in *Input) Scroll(dx, dy float64) error {
 	defer in.mu.Unlock()
 	t := in.now()
 	// axis_source(finger = 1)
-	err := in.conn.send(in.pointer, 5, nil, uintArg(1))
+	err := in.conn.send(in.pointer, 5, uintArg(1))
 	if dy != 0 {
-		err = errors.Join(err, in.conn.send(in.pointer, 3, nil, uintArg(t), uintArg(0), fixedArg(dy)))
+		err = errors.Join(err, in.conn.send(in.pointer, 3, uintArg(t), uintArg(0), fixedArg(dy)))
 	}
 	if dx != 0 {
-		err = errors.Join(err, in.conn.send(in.pointer, 3, nil, uintArg(t), uintArg(1), fixedArg(dx)))
+		err = errors.Join(err, in.conn.send(in.pointer, 3, uintArg(t), uintArg(1), fixedArg(dx)))
 	}
 	return errors.Join(err, in.frame())
 }
@@ -425,25 +423,16 @@ func (in *Input) ScrollStop() error {
 	defer in.mu.Unlock()
 	t := in.now()
 	return errors.Join(
-		in.conn.send(in.pointer, 5, nil, uintArg(1)),
-		in.conn.send(in.pointer, 6, nil, uintArg(t), uintArg(0)),
-		in.conn.send(in.pointer, 6, nil, uintArg(t), uintArg(1)),
+		in.conn.send(in.pointer, 5, uintArg(1)),
+		in.conn.send(in.pointer, 6, uintArg(t), uintArg(0)),
+		in.conn.send(in.pointer, 6, uintArg(t), uintArg(1)),
 		in.frame(),
 	)
 }
 
-func (in *Input) frame() error { return in.conn.send(in.pointer, 4, nil) }
+func (in *Input) frame() error { return in.conn.send(in.pointer, 4) }
 
 var errNoPointer = errors.New("wl: the compositor offers no virtual pointer")
-
-func sortedValues(m map[string]string) []string {
-	out := make([]string, 0, len(m))
-	for _, v := range m {
-		out = append(out, v)
-	}
-	sort.Strings(out)
-	return out
-}
 
 const ifaceIdleNotifier = "ext_idle_notifier_v1"
 
@@ -457,7 +446,7 @@ func (in *Input) WatchIdle(timeout time.Duration, onIdle, onResume func()) error
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	if in.idleNotifier == 0 {
-		id, _, err := c.bind(ifaceIdleNotifier, 1)
+		id, err := c.bind(ifaceIdleNotifier)
 		if err != nil {
 			return err
 		}
@@ -474,7 +463,7 @@ func (in *Input) WatchIdle(timeout time.Duration, onIdle, onResume func()) error
 	})
 	ms := uint32(min(timeout.Milliseconds(), int64(^uint32(0))))
 	// get_idle_notification(id, timeout, seat)
-	return c.send(in.idleNotifier, 1, nil, newIDArg(n), uintArg(ms), objectArg(in.seat))
+	return c.send(in.idleNotifier, 1, newIDArg(n), uintArg(ms), objectArg(in.seat))
 }
 
 // HasIdle reports whether the compositor offers ext_idle_notifier_v1.

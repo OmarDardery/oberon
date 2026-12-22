@@ -3,15 +3,17 @@
 package network
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -122,20 +124,15 @@ func parseNetworks(out string) []Network {
 		}
 		best[n.SSID] = n
 	}
-	list := make([]Network, 0, len(best))
-	for _, n := range best {
-		list = append(list, n)
-	}
-	sort.Slice(list, func(i, j int) bool {
-		if list[i].InUse != list[j].InUse {
-			return list[i].InUse
+	return slices.SortedFunc(maps.Values(best), func(a, b Network) int {
+		if a.InUse != b.InUse {
+			if a.InUse {
+				return -1
+			}
+			return 1
 		}
-		if list[i].Signal != list[j].Signal {
-			return list[i].Signal > list[j].Signal
-		}
-		return list[i].SSID < list[j].SSID
+		return cmp.Or(cmp.Compare(b.Signal, a.Signal), cmp.Compare(a.SSID, b.SSID))
 	})
-	return list
 }
 
 // Join connects to a Wi-Fi network and remembers it.

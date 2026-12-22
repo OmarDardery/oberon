@@ -224,7 +224,7 @@ func TestHomeBootOnce(t *testing.T) {
 	if d.HomeToken() != "" {
 		t.Fatal("home token before the page asked for one")
 	}
-	boot := d.NewHomeBoot()
+	boot, _ := d.NewHomeBoot()
 	tok, ok := d.ExchangeHomeBoot(boot)
 	if !ok || tok == "" || d.HomeToken() != tok {
 		t.Fatal("exchange failed")

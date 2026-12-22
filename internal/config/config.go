@@ -3,6 +3,7 @@
 package config
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,13 +12,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 
 	"github.com/OmarDardery/oberon/internal/desktop"
 	"github.com/OmarDardery/oberon/internal/profile"
 	"github.com/OmarDardery/oberon/internal/style"
+	"github.com/OmarDardery/oberon/internal/wl"
 )
 
 // Config is the whole daemon config.
@@ -409,13 +410,7 @@ func (c *Config) AddInstalled() error {
 		if c.Apps[base].Package != "" && c.Apps[base].Installed == "" {
 			continue
 		}
-		id := base
-		for n := 2; ; n++ {
-			if _, taken := c.Apps[id]; !taken {
-				break
-			}
-			id = fmt.Sprintf("%s-%d", base, n)
-		}
+		id := freeID(c.Apps, base)
 		err := errors.New("it has no files")
 		for _, path := range p.Paths {
 			a := App{ID: id, Package: path, Installed: p.Package, Program: p.Package[strings.LastIndex(p.Package, ".")+1:]}
@@ -446,20 +441,12 @@ func (c *Config) Reload(next *Config) ([]string, error) {
 	if c.rest() != next.rest() {
 		return nil, ErrRestart
 	}
-	apps := map[string]App{}
-	for id, a := range next.Apps {
-		apps[id] = a
-	}
+	apps := maps.Clone(next.Apps)
 	var changed []string
 	for id, a := range c.Apps {
 		if a.Shortcut {
 			// A new app may have taken the ID; keep the website.
-			for base, n := id, 2; ; n++ {
-				if _, taken := apps[a.ID]; !taken {
-					break
-				}
-				a.ID = fmt.Sprintf("%s-%d", base, n)
-			}
+			a.ID = freeID(apps, id)
 			apps[a.ID] = a
 			if a.ID != id {
 				changed = append(changed, id)
@@ -491,6 +478,23 @@ func (c *Config) App(id string) (App, bool) {
 	defer c.mu.RUnlock()
 	a, ok := c.Apps[id]
 	return a, ok
+}
+
+// FreeID is base, or base-2, base-3 and so on when an app has that ID.
+func (c *Config) FreeID(base string) string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return freeID(c.Apps, base)
+}
+
+func freeID(apps map[string]App, base string) string {
+	id := base
+	for n := 2; ; n++ {
+		if _, taken := apps[id]; !taken {
+			return id
+		}
+		id = fmt.Sprintf("%s-%d", base, n)
+	}
 }
 
 // AddShortcut adds a website shortcut. Its ID must be free.
@@ -541,26 +545,9 @@ func (c *Config) Sorted() []App {
 	for _, a := range c.Apps {
 		out = append(out, a)
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Order != out[j].Order {
-			return out[i].Order < out[j].Order
-		}
-		if out[i].Name != out[j].Name {
-			return out[i].Name < out[j].Name
-		}
-		return out[i].ID < out[j].ID
+	slices.SortFunc(out, func(a, b App) int {
+		return cmp.Or(cmp.Compare(a.Order, b.Order), cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID))
 	})
-	return out
-}
-
-// Visible returns the apps shown on the home screen, in order.
-func (c *Config) Visible() []App {
-	var out []App
-	for _, a := range c.Sorted() {
-		if !a.Hidden {
-			out = append(out, a)
-		}
-	}
 	return out
 }
 
@@ -575,16 +562,7 @@ func xdgDir(env, fallback string) string {
 // Combo is a key with modifiers, for example "ctrl+v".
 type Combo struct {
 	Mods []string // "ctrl", "alt", "shift", "super"
-	Key  string   // a name from KeyNames
-}
-
-// KeyNames are the named keys a combo can end in, besides single characters.
-var KeyNames = map[string]bool{
-	"up": true, "down": true, "left": true, "right": true,
-	"enter": true, "escape": true, "backspace": true, "tab": true, "space": true,
-	"delete": true, "home": true, "end": true, "pageup": true, "pagedown": true,
-	"f5": true, "f11": true,
-	"playpause": true, "next": true, "previous": true, "menu": true,
+	Key  string   // a name from wl.NamedKeys, or one character
 }
 
 // ParseCombo parses "alt+left", "escape" or "ctrl+v".
@@ -593,7 +571,7 @@ func ParseCombo(s string) (Combo, error) {
 	var c Combo
 	for i, p := range parts {
 		if i == len(parts)-1 {
-			if !KeyNames[p] && len([]rune(p)) != 1 {
+			if _, named := wl.NamedKeys[p]; !named && len([]rune(p)) != 1 {
 				return c, fmt.Errorf("unknown key %q", p)
 			}
 			c.Key = p

@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/OmarDardery/oberon/internal/config"
+	"github.com/OmarDardery/oberon/internal/file"
 	"github.com/OmarDardery/oberon/internal/umbriel"
 )
 
@@ -43,14 +44,8 @@ func LoadShortcuts(cfg *config.Config) error {
 	for i, s := range list {
 		off := false
 		// An app in the config may have taken the ID since; keep the site.
-		for base, n := s.ID, 2; ; n++ {
-			if _, taken := cfg.App(s.ID); !taken {
-				break
-			}
-			s.ID = fmt.Sprintf("%s-%d", base, n)
-		}
 		errs = append(errs, cfg.AddShortcut(config.App{
-			ID: s.ID, Name: s.Name, URL: s.URL, Icon: s.Icon,
+			ID: cfg.FreeID(s.ID), Name: s.Name, URL: s.URL, Icon: s.Icon,
 			Order: 1000 + i, StartOnBoot: &off,
 		}))
 	}
@@ -120,13 +115,7 @@ func (d *Daemon) AddShortcut(name, rawURL, icon string) (string, error) {
 	if len(base) > 28 {
 		base = strings.TrimRight(base[:28], "-")
 	}
-	id := base
-	for i := 2; ; i++ {
-		if _, taken := d.cfg.App(id); !taken {
-			break
-		}
-		id = fmt.Sprintf("%s-%d", base, i)
-	}
+	id := d.cfg.FreeID(base)
 	off := false
 	order := 1000 + len(d.cfg.Sorted())
 	if err := d.cfg.AddShortcut(config.App{ID: id, Name: name, URL: u, Icon: icon, Order: order, StartOnBoot: &off}); err != nil {
@@ -172,14 +161,7 @@ func (d *Daemon) saveShortcuts() error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(d.cfg.StateDir, 0o700); err != nil {
-		return err
-	}
-	tmp := d.cfg.ShortcutsPath() + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, d.cfg.ShortcutsPath()); err != nil {
+	if err := file.Write(d.cfg.ShortcutsPath(), data, 0o600); err != nil {
 		return err
 	}
 	if _, _, err := umbriel.WriteFragments(d.cfg); err != nil {

@@ -17,7 +17,6 @@ Comment=Edit\stext
 Exec="/opt/my app/edit" --title="A \\"b\\"" --pct=50%% %U
 Icon=org.example.Editor
 Categories=Utility;TextEditor;
-StartupWMClass=editor
 
 [Desktop Action new]
 Name=New window
@@ -27,7 +26,7 @@ Exec=edit --new
 		t.Fatal(err)
 	}
 	want := []string{"/opt/my app/edit", `--title=A "b"`, "--pct=50%"}
-	if e.Name != "Text Editor" || e.Comment != "Edit text" || !slices.Equal(e.Exec, want) || e.WMClass != "editor" || len(e.Categories) != 2 {
+	if e.Name != "Text Editor" || e.Comment != "Edit text" || !slices.Equal(e.Exec, want) || len(e.Categories) != 2 {
 		t.Fatalf("%+v", e)
 	}
 	for _, bad := range []string{"", "[Desktop Entry]\nType=Link\nName=x", "[Desktop Entry]\nExec=\"open"} {
