@@ -2,7 +2,10 @@ package style
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -11,6 +14,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"sync"
@@ -427,5 +431,51 @@ func mustJSON(t *testing.T, s string, v any) {
 	t.Helper()
 	if err := json.Unmarshal([]byte(s), v); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestChangesMoveIntoTheConfig(t *testing.T) {
+	dir := t.TempDir()
+	m, err := NewManager(Config{Styles: map[string]Tuning{"claude": {BodyFont: "Geist Mono"}}}, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c Change
+	if err := json.Unmarshal([]byte(`{"style":"claude","tune":{"for":"claude","colors":{"accent":"#e0a040"},"roundness":30,"bodyFont":"Newsreader"},"dim":20}`), &c); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(m.Apply(c), m.Upload(ownWallpaper)); err != nil {
+		t.Fatal(err)
+	}
+	list, picture, mime := m.Changes()
+	want := []Setting{{"style", "claude", false}, {"styles.claude.colors.accent", "#E0A040", false}, {"styles.claude.roundness", 30, false},
+		{"styles.claude.bodyFont", "Newsreader", true}, {"wallpaper.image", File{}, false}, {"wallpaper.dim", 20, false}}
+	if !reflect.DeepEqual(list, want) || !bytes.Equal(picture, ownWallpaper) || mime != "image/jpeg" {
+		t.Errorf("%+v %d %s", list, len(picture), mime)
+	}
+	css := m.CSS()
+
+	// The exported config brings it all, with the picture made anew.
+	round, sum := 30, sha256.Sum256(ownWallpaper)
+	image := filepath.Join(t.TempDir(), "made.jpg")
+	os.WriteFile(image, ownWallpaper, 0o600)
+	cfg := Config{Style: "claude", Styles: map[string]Tuning{"claude": {Colors: map[string]string{"accent": "#E0A040"}, Roundness: &round, BodyFont: "Newsreader"}},
+		Image: image, ImageSHA256: hex.EncodeToString(sum[:]), Dim: 20}
+	if m, err = NewManager(cfg, dir); err != nil {
+		t.Fatal(err)
+	}
+	if m.State().Overridden || m.CSS() != css {
+		t.Error("the changes still hide the config, or it looks different")
+	}
+	// A config that doesn't work is undone, and then they are needed again.
+	if old, _ := NewManager(Config{}, dir); old.State().ID != "claude" {
+		t.Error("the changes were lost before the config was kept")
+	}
+	if err := m.Settle(); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Style = "vercel"
+	if m, _ = NewManager(cfg, dir); m.State().ID != "vercel" {
+		t.Error("an old change hides what the config says now")
 	}
 }

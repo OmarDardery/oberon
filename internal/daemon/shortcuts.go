@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/OmarDardery/oberon/internal/config"
@@ -29,27 +30,60 @@ type shortcut struct {
 
 // LoadShortcuts adds saved shortcuts to the config's app list.
 func LoadShortcuts(cfg *config.Config) error {
-	data, err := os.ReadFile(cfg.ShortcutsPath())
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
+	list, err := readShortcuts(cfg)
 	if err != nil {
 		return err
 	}
-	var list []shortcut
-	if err := json.Unmarshal(data, &list); err != nil {
-		return fmt.Errorf("%s: %w", cfg.ShortcutsPath(), err)
-	}
 	var errs []error
+	order := 1000 // after the config's apps, in the order they were added
+	for _, a := range cfg.Sorted() {
+		order = max(order, a.Order+1)
+	}
 	for i, s := range list {
+		if cfg.HasSite(s.URL) {
+			continue // see settle
+		}
 		off := false
 		// An app in the config may have taken the ID since; keep the site.
 		errs = append(errs, cfg.AddShortcut(config.App{
 			ID: cfg.FreeID(s.ID), Name: s.Name, URL: s.URL, Icon: s.Icon,
-			Order: 1000 + i, StartOnBoot: &off,
+			Order: order + i, StartOnBoot: &off,
 		}))
 	}
 	return errors.Join(errs...)
+}
+
+func readShortcuts(cfg *config.Config) ([]shortcut, error) {
+	data, err := os.ReadFile(cfg.ShortcutsPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var list []shortcut
+	if err := json.Unmarshal(data, &list); err != nil {
+		return nil, fmt.Errorf("%s: %w", cfg.ShortcutsPath(), err)
+	}
+	return list, nil
+}
+
+// settle forgets the websites and style settings that the config has taken
+// over, for example after an export. Until then they are only hidden, because
+// a new config that doesn't work is undone.
+func (d *Daemon) settle() {
+	if d.settled.Swap(true) {
+		return
+	}
+	if err := d.look.Settle(); err != nil {
+		d.log.Warn("save the style", "err", err)
+	}
+	list, _ := readShortcuts(d.cfg)
+	if slices.ContainsFunc(list, func(s shortcut) bool { return d.cfg.HasSite(s.URL) }) {
+		if err := d.saveShortcuts(); err != nil {
+			d.log.Warn("save the websites", "err", err)
+		}
+	}
 }
 
 var slugRe = regexp.MustCompile(`[^a-z0-9]+`)
@@ -117,7 +151,10 @@ func (d *Daemon) AddShortcut(name, rawURL, icon string) (string, error) {
 	}
 	id := d.cfg.FreeID(base)
 	off := false
-	order := 1000 + len(d.cfg.Sorted())
+	order := 1000
+	for _, a := range d.cfg.Sorted() {
+		order = max(order, a.Order+1)
+	}
 	if err := d.cfg.AddShortcut(config.App{ID: id, Name: name, URL: u, Icon: icon, Order: order, StartOnBoot: &off}); err != nil {
 		return "", err
 	}

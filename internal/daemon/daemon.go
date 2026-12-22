@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/OmarDardery/oberon/internal/apps"
@@ -56,6 +57,8 @@ type Daemon struct {
 	// store is nil when installing apps is turned off.
 	store *storeSide
 	vars  *env.Added
+	// settled is false until what the config has taken over is forgotten here.
+	settled atomic.Bool
 	// ReadConfig reads the config again, with the installed apps.
 	ReadConfig func() (*config.Config, error)
 
@@ -157,6 +160,9 @@ func New(cfg *config.Config, log *slog.Logger, umb Compositor) *Daemon {
 	var err error
 	if d.look, err = style.NewManager(cfg.StyleConfig(), cfg.StateDir); err != nil {
 		log.Warn("some style settings were left out", "err", err)
+	}
+	if d.store == nil {
+		d.settle()
 	}
 	return d
 }

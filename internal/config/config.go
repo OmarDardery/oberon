@@ -99,6 +99,8 @@ type Store struct {
 	// Nixpkgs is the nixpkgs this system was built from. Installed apps come
 	// from the same one.
 	Nixpkgs string `json:"nixpkgs"`
+	// Flake is the folder with the flake.nix of this system.
+	Flake string `json:"flake"`
 	// Profile is the Nix profile that the service installs apps into.
 	Profile string `json:"profile"`
 }
@@ -108,6 +110,8 @@ type Wallpaper struct {
 	// Image is the full path of a PNG or JPEG file, or "oberon" for the
 	// picture that comes with Oberon. Empty means no wallpaper.
 	Image string `json:"image"`
+	// SHA256 is that of the file in the config that Image was made from.
+	SHA256 string `json:"sha256"`
 	// Dim is the least the picture is dimmed, in percent. Oberon dims it
 	// as far as readable text needs anyway.
 	Dim int `json:"dim"`
@@ -115,7 +119,7 @@ type Wallpaper struct {
 
 // StyleConfig is the style part of the config.
 func (c *Config) StyleConfig() style.Config {
-	return style.Config{Style: c.Style, Styles: c.Styles, Image: c.Wallpaper.Image, Dim: c.Wallpaper.Dim}
+	return style.Config{Style: c.Style, Styles: c.Styles, Image: c.Wallpaper.Image, ImageSHA256: c.Wallpaper.SHA256, Dim: c.Wallpaper.Dim}
 }
 
 // Screensaver config.
@@ -445,6 +449,10 @@ func (c *Config) Reload(next *Config) ([]string, error) {
 	var changed []string
 	for id, a := range c.Apps {
 		if a.Shortcut {
+			if sameSite(apps, a.URL) {
+				changed = append(changed, id) // the config brings it now
+				continue
+			}
 			// A new app may have taken the ID; keep the website.
 			a.ID = freeID(apps, id)
 			apps[a.ID] = a
@@ -461,6 +469,23 @@ func (c *Config) Reload(next *Config) ([]string, error) {
 	c.Apps = apps
 	c.Warnings = next.Warnings
 	return changed, nil
+}
+
+func sameSite(apps map[string]App, url string) bool {
+	for _, a := range apps {
+		if a.URL == url && !a.Shortcut {
+			return true
+		}
+	}
+	return false
+}
+
+// HasSite reports whether the config itself has a website. One that was also
+// added on the TV would be there twice.
+func (c *Config) HasSite(url string) bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return sameSite(c.Apps, url)
 }
 
 // rest is everything but the apps, for comparing.

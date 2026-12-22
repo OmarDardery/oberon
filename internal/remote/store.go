@@ -39,6 +39,13 @@ func (s *Server) storeRoutes() {
 	s.mux.HandleFunc("POST /api/env", s.need(Remote, asks(func(ctx context.Context, b struct{ App, Name, Value, PIN string }) error {
 		return s.d.SetVar(ctx, b.App, b.Name, b.Value, b.PIN)
 	})))
+	s.mux.HandleFunc("POST /api/export", s.need(Remote, func(w http.ResponseWriter, r *http.Request) {
+		var b struct{ PIN string }
+		if readJSON(w, r, &b) {
+			out, err := s.d.ExportConfig(r.Context(), b.PIN)
+			answer(w, out, err)
+		}
+	}))
 	s.mux.HandleFunc("POST /api/backup", s.need(Remote, s.backup))
 	s.mux.HandleFunc("POST /api/backup/{action}", s.need(Remote, s.restore))
 	s.mux.HandleFunc("POST /api/store/restart", s.need(Remote, s.simple(s.d.RestartSystem)))

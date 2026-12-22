@@ -26,13 +26,19 @@ await shot('phone-settings');
 await click('#repo-open');
 await has('Choose a repository');
 await shot('phone-repo-0-off');
+await cmd('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads });
+await act('export');
+await until(shown('pin'));
+await js(`document.getElementById('pin-in').value = '1234'`);
+await shot('phone-export-0');
+await go();
+await has('Make a repository on GitHub');
+await shot('phone-export-1-whole');
+await done('exported whole');
 await act('choose');
 await has('Sign in to GitHub');
 await shot('phone-repo-1-choose');
 await act('signin');
-await until(shown('pin'));
-await js(`document.getElementById('pin-in').value = '1234'`);
-await go();
 await done('sign in');
 await has('WDJB-MJHT');
 await shot('phone-repo-2-code');
@@ -78,9 +84,18 @@ await go();
 await until(`!document.querySelector('#vars code')`);
 await done('variable removed');
 
-// The backup.
-await cmd('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads });
+// What was added since the config comes from GitHub.
 await click('#env-close');
+await done('added');
+await click('#repo-open');
+await act('export');
+await go();
+await has('Variables stay on this TV');
+await shot('phone-export-2-part');
+await done('exported part');
+await click('#repo-close');
+
+// The backup.
 await click('#backup-open');
 const fill = (id, v) => js(`document.getElementById(${JSON.stringify(id)}).value = ${JSON.stringify(v)}`);
 await done('backup');
@@ -128,7 +143,7 @@ const item = async (t) => {
   await js(`[...document.querySelectorAll('.menu-item')].find((b) => b.textContent === ${JSON.stringify(t)}).click()`);
 };
 await shot('tv-settings');
-await item('Config from GitHub');
+await item('Setup on GitHub');
 await has('omar/tv, commit 2222222', '#menu-text');
 await shot('tv-repo');
 await item('Sign in to GitHub');

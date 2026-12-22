@@ -152,8 +152,9 @@ in
           example = "Iv23liAbCdEfGhIjKlMn";
           description = ''
             Client ID of the GitHub App that people sign in to, so the TV can read
-            a private repository. It is public. Without it, the TV offers a key to
-            add to the repository instead. docs/os.md says how to register one.
+            a private repository. It is public. The default is Oberon's own; docs/github.md
+            says how to register another. With "", the TV only offers a key to add
+            to the repository.
           '';
         };
         app = mkOption {

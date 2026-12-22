@@ -286,7 +286,7 @@ function choose(el) {
         state.store.source
           ? { label: 'Sync with GitHub', run: syncNow }
           : { label: 'Look for updates', run: () => change('To update Oberon and your apps', 'update') },
-        { label: 'Config from GitHub', run: openHubMenu },
+        { label: 'Setup on GitHub', run: openHubMenu },
         { label: 'Restart', run: () => power('Restart', 'restart') },
         { label: 'Turn off', run: () => power('Turn off', 'poweroff') },
         { label: 'Back', run: () => {} },
@@ -334,8 +334,8 @@ function openHubMenu() {
   if (back) items.push({ label: 'Go back to the version before', run: () => change('To go back', 'back') });
   if (hub.canSignIn && !hub.user) items.push({ label: 'Sign in to GitHub', run: () => askPIN('To sign in to GitHub', async (pin) => { await api('/api/store/signin', { pin }); signing = pin; }) });
   items.push({ label: 'Close', run: () => {} });
-  const from = s ? `<p>${esc(s.owner)}/${esc(s.name)}, commit ${esc(s.commit.slice(0, 7))}</p>` : '<p>This TV’s config is on its own disk. To take it from a repository on GitHub, open the remote on your phone: Settings, then Config from GitHub.</p>';
-  showMenu('Config from GitHub', items, 0, from + (hub.user ? `<p>Signed in as ${esc(hub.user)}</p>` : '') + (failed || hub.error ? `<p class="note">${esc(failed || hub.error)}</p>` : ''));
+  const from = s ? `<p>${esc(s.owner)}/${esc(s.name)}, commit ${esc(s.commit.slice(0, 7))}</p>` : '<p>This TV’s config is on its own disk. To take it from a repository on GitHub, open the remote on your phone: Settings, then Setup on GitHub.</p>';
+  showMenu('Setup on GitHub', items, 0, from + (hub.user ? `<p>Signed in as ${esc(hub.user)}</p>` : '') + (failed || hub.error ? `<p class="note">${esc(failed || hub.error)}</p>` : ''));
 }
 
 let signing = ''; // the PIN, while a code for GitHub is on the screen

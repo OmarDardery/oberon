@@ -57,6 +57,9 @@ func (d *Daemon) FollowStore(ctx context.Context) {
 		d.mu.Unlock()
 		if err == nil {
 			d.followApps(ctx, st.Apps)
+			if st.Job == nil || st.Job.Over() {
+				d.settle()
+			}
 		}
 		if !same {
 			d.changed()
@@ -227,6 +230,10 @@ func (d *Daemon) Reload(ctx context.Context, next *config.Config) error {
 		d.log.Error("write Umbriel fragment", "err", err)
 	}
 	d.log.Info("reloaded the apps", "changed", changed)
+	d.settled.Store(false)
+	if d.store == nil {
+		d.settle()
+	}
 	d.changed()
 	return nil
 }

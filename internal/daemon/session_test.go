@@ -167,6 +167,47 @@ func TestShortcutIDTakenByConfig(t *testing.T) {
 	}
 }
 
+// A website that went into the config with an export isn't there twice, and is
+// forgotten here only when the new config stays.
+func TestWebsiteMovesIntoTheConfig(t *testing.T) {
+	dir := t.TempDir()
+	load := func(apps string) *Daemon {
+		t.Helper()
+		cfg, err := config.Parse([]byte(`{"fragmentPath":"-","stateDir":"` + dir + `","store":{"socket":"/none"},"apps":{` + apps + `}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := LoadShortcuts(cfg); err != nil {
+			t.Fatal(err)
+		}
+		return New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), &fakeUmb{})
+	}
+	d := load("")
+	for _, n := range []string{"x", "y"} {
+		if _, err := d.AddShortcut(n, "https://"+n+".example", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const x = `"web-x":{"url":"https://x.example","order":1000}`
+	next, _ := config.Parse([]byte(`{"fragmentPath":"-","stateDir":"` + dir + `","store":{"socket":"/none"},"apps":{` + x + `}}`))
+	if err := d.Reload(t.Context(), next); err != nil {
+		t.Fatal(err)
+	}
+	for name, d := range map[string]*Daemon{"reloaded": d, "started": load(x)} {
+		list := d.cfg.Sorted()
+		if len(list) != 2 || list[0].ID != "web-x" || list[0].Shortcut || list[1].ID != "web-y" || list[1].Order <= 1000 {
+			t.Errorf("%s: %+v", name, list)
+		}
+	}
+	if d := load(""); len(d.cfg.Sorted()) != 2 {
+		t.Error("the website was lost before the config was kept")
+	}
+	load(x).settle()
+	if d := load(""); len(d.cfg.Sorted()) != 1 {
+		t.Error("the website is back after it left the config")
+	}
+}
+
 // A web app that stays blank gets a new browser, a few times at most, and an
 // app that isn't a website never does.
 func TestBlankPageIsRestarted(t *testing.T) {

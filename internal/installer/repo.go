@@ -8,6 +8,7 @@ import (
 
 	"github.com/OmarDardery/oberon/internal/file"
 	"github.com/OmarDardery/oberon/internal/network"
+	"github.com/OmarDardery/oberon/internal/nixexport"
 	"github.com/OmarDardery/oberon/internal/source"
 	"github.com/OmarDardery/oberon/internal/store"
 )
@@ -72,7 +73,7 @@ func (in *Installer) CheckRepo(ctx context.Context, c RepoChoice) (string, error
 	}
 	for name, text := range map[string]string{
 		"flake.nix": source.Flake(r, c.Output), "machine.nix": m.Text(),
-		"hardware-configuration.nix": "{ lib, ... }: { nixpkgs.hostPlatform = lib.mkDefault " + nixString(store.Platform()) + "; }\n",
+		"hardware-configuration.nix": "{ lib, ... }: { nixpkgs.hostPlatform = lib.mkDefault " + nixexport.String(store.Platform()) + "; }\n",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
 			return "", err

@@ -9,10 +9,11 @@ const $ = (id) => document.getElementById(id);
 let api;
 let toast;
 let state = null;
-let view = 'start'; // of the GitHub sheet: start, choose, key or found
+let view = 'start'; // of the GitHub sheet: start, choose, key, found or exported
 let useKey = false; // read the repository with the TV's key
 let typed = '';
 let looked = null;
+let made = null; // the export
 let output = '';
 let repos = null; // null until GitHub said which there are
 let asked = false; // or somebody was asked for the PIN and gave none
@@ -45,7 +46,7 @@ const quiet = (title, text, send) => ask({ title, text, ok: 'Continue', quiet: t
 
 const appName = (id) => state.apps.find((a) => a.id === id)?.name || id;
 
-const button = (what, text, more = '') => `<button class="btn wide${more}" data-do="${what}"${running(state.store.job) && !/^(copy|close)/.test(what) ? ' disabled' : ''}>${text}</button>`;
+const button = (what, text, more = '') => `<button class="btn wide${more}" data-do="${what}"${running(state.store.job) && !/^(copy|close|export|save|start)/.test(what) ? ' disabled' : ''}>${text}</button>`;
 const copyBox = (text) => `<div class="copy"><code>${esc(text)}</code><button class="btn" data-copy="${esc(text)}">Copy</button></div>`;
 const label = (o) => o.replace('nixosConfigurations.', '').replace(/^nixosModules\.(.*)/, 'the module “$1”');
 
@@ -59,6 +60,7 @@ function draw(now = '') {
   if (view === 'choose') parts.push(...choose(st.github));
   else if (view === 'key') parts.push(...key(st.github));
   else if (view === 'found' && looked) parts.push(...found());
+  else if (view === 'exported' && made) parts.push(...exported(src));
   else if (src) {
     parts.push(
       `<div class="card"><b>${esc(src.owner)}/${esc(src.name)}</b><span>${src.ref ? `branch ${esc(src.ref)}, ` : ''}${esc(label(src.output || ''))}</span><span>Commit ${esc(commit(src))}</span></div>`,
@@ -67,11 +69,14 @@ function draw(now = '') {
       st.back && button('back', 'Go back to the version before'),
       button('choose', 'Use another repository or sign-in'),
       st.local && button('disconnect', 'Stop using GitHub'),
-      '<p class="muted small">Apps from “Get apps” and variables from this remote stay on this TV. They aren’t in the repository.</p>',
+      '<p class="muted small">Apps, websites and the look that you add on the TV or here aren’t in the repository until you export them.</p>',
+      button('export', 'Export what you added'),
     );
   } else {
     parts.push(
-      '<p class="muted">Keep the TV’s NixOS config in a repository on GitHub, and the TV follows it. The repository can stay private.</p>',
+      '<p class="muted">You don’t need this to use the TV. It keeps the TV’s setup in a repository on GitHub, and the TV follows what is there. The repository can stay private.</p>',
+      '<p class="muted small">No repository yet? The export writes one from this TV: its apps, websites, look and settings. You don’t have to know Nix.</p>',
+      button('export', 'Export this TV’s setup'),
       button('choose', 'Choose a repository', ' primary'),
       st.back && button('back', 'Go back to the version before'),
     );
@@ -128,6 +133,32 @@ function found() {
   ];
 }
 
+function exported(src) {
+  const name = src && `<a href="https://github.com/${esc(src.owner)}/${esc(src.name)}" target="_blank" rel="noopener">${esc(src.owner)}/${esc(src.name)}</a>`;
+  const steps = made.whole
+    ? ['Unzip the file.', '<a href="https://github.com/new" target="_blank" rel="noopener">Make a repository on GitHub</a>. Private is fine. Choose “uploading an existing file” there and add the files.', 'Come back here and choose the repository.']
+    : ['Unzip the file.', made.adds
+      ? `In ${name || 'your config'}, put ${esc(made.files.join(' and '))} in the place of the old one. What was in it is still there.`
+      : `Put ${esc(made.files.join(' and '))} into ${name || 'the folder of your config'}, and name ./tv.nix where your configuration.nix is named.`, src ? 'Sync now.' : 'Rebuild.'];
+  return [
+    `<div class="card"><b>${esc(made.name)}</b><span>${esc(made.files.join(', '))}</span></div>`,
+    ...made.notes.map((n) => `<div class="warn"><p>${esc(n)}</p></div>`),
+    `<ol class="muted">${steps.map((s) => `<li>${s}</li>`).join('')}</ol>`,
+    made.whole && button('choose', 'Choose the repository', ' primary'),
+    src && button('sync', 'Sync now', ' primary'),
+    button('save', 'Save the file again'),
+    button('start', 'Back'),
+  ];
+}
+
+function save(name, blob) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60e3);
+}
+
 async function look(name) {
   typed = name;
   await quiet('Read a repository', `The TV reads ${name} and changes nothing.`, async (pin) => {
@@ -155,6 +186,15 @@ function loadRepos() {
 
 const DO = {
   start: () => show('start'),
+  export: () => ask({
+    title: 'Export the setup?', text: 'You get a zip with a few small files. Passwords, variables and the Wi-Fi aren’t in it.', ok: 'Export',
+    send: async (pin) => {
+      made = await api('/api/export', { pin });
+      show('exported');
+      DO.save();
+    },
+  }),
+  save: () => save(made.name, new Blob([Uint8Array.from(atob(made.zip), (c) => c.charCodeAt(0))], { type: 'application/zip' })),
   choose() {
     show('choose');
     if (state.store.github.user && !useKey) loadRepos();
@@ -162,7 +202,7 @@ const DO = {
   repos: loadRepos,
   sync: update,
   back: () => ask({ title: 'Go back?', text: 'The TV switches to the config and the system from before the newest change. Doing it twice undoes it.', ok: 'Go back', send: post('back') }),
-  disconnect: () => ask({ title: 'Stop using GitHub?', text: 'The TV goes back to the config on its own disk, the one it had before. The repository stays as it is.', ok: 'Stop using it', send: post('disconnect') }),
+  disconnect: () => ask({ title: 'Stop using GitHub?', text: 'The TV goes back to the config on its own disk, the one it had before. Apps and websites that are only in the repository leave the TV. The repository stays as it is.', ok: 'Stop using it', send: post('disconnect') }),
   signin: () => quiet('Sign in to GitHub', 'You get a code to type on GitHub.', post('signin')),
   'signin-stop': () => quiet('Cancel signing in', '', post('signin-stop')),
   signout: () => ask({ title: 'Sign out of GitHub?', text: 'The TV forgets the sign-in and can’t sync a private repository any more. To take the app’s access away too, remove it on GitHub.', ok: 'Sign out', send: async (pin) => { await post('signout')(pin); repos = null; asked = false; } }),
@@ -286,11 +326,7 @@ $('export').onsubmit = (e) => {
     title: 'Export a backup?', text: 'It holds the variables with their values, locked with the password that you typed.', ok: 'Export',
     send: async (pin) => {
       const res = await api('/api/backup', { pin, password });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(await res.blob());
-      a.download = res.headers.get('Content-Disposition').match(/filename="?([^";]+)/)[1];
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 60e3);
+      save(res.headers.get('Content-Disposition').match(/filename="?([^";]+)/)[1], await res.blob());
       $('export').reset();
       toast('Exported. Keep the file and its password.', 6000);
     },
@@ -316,7 +352,7 @@ $('import').onsubmit = (e) => {
 function showBackup(b) {
   const list = (title, items) => items.length ? `<h4>${title}</h4><ul>${items.map((i) => `<li>${i}</li>`).join('')}</ul>` : '';
   const news = b.vars.length || b.sites.length || b.style || b.apps.some((a) => !a.have && !a.gone);
-  $('import-what').innerHTML = `<div class="card"><b>${esc(b.host)}</b><span>${esc(new Date(b.made).toLocaleString())}</span>${b.repo ? `<span>Its config came from ${esc(b.repo)}. That isn’t in the file; choose it under Config from GitHub.</span>` : ''}</div>`
+  $('import-what').innerHTML = `<div class="card"><b>${esc(b.host)}</b><span>${esc(new Date(b.made).toLocaleString())}</span>${b.repo ? `<span>Its config came from ${esc(b.repo)}. That isn’t in the file; choose it under Setup on GitHub.</span>` : ''}</div>`
     + list('Variables', b.vars.map((v) => `<code>${esc(v.name)}</code>${v.app ? ` for ${esc(appName(v.app))}` : ''}${v.replaces ? ', <b>replaces the one here</b>' : ''}`))
     + list('Apps', b.apps.map((a) => esc(a.name) + (a.gone ? ', not in nixpkgs any more' : a.have ? ', already here' : a.unfree ? ', proprietary; importing accepts its licence' : '')))
     + list('Websites', b.sites.map(esc))

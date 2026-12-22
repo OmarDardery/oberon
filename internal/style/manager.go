@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -24,6 +25,8 @@ type Config struct {
 	Styles map[string]Tuning
 	// Image is the wallpaper: a PNG or JPEG file, ImageOwn, or empty for none.
 	Image string
+	// ImageSHA256 is that of the file which Image was made from, if known.
+	ImageSHA256 string
 	// Dim lays more of the background colour over the wallpaper than
 	// readable text needs, in percent.
 	Dim int
@@ -81,8 +84,10 @@ type Manager struct {
 
 	mu   sync.Mutex
 	over overrides
-	pics map[string]*picture // by choice: ImageConfig, ImageOwn, ImageUpload
-	cur  current
+	// stale means that the file still has some that the config has too.
+	stale bool
+	pics  map[string]*picture // by choice: ImageConfig, ImageOwn, ImageUpload
+	cur   current
 }
 
 // current is what the pages get.
@@ -121,7 +126,8 @@ func NewManager(cfg Config, dir string) (*Manager, error) {
 		} else if err := (Config{Style: o.Style, Styles: o.Styles}).Check(); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", m.path(), err))
 		} else {
-			m.over = o
+			m.over = m.without(o)
+			m.stale = !reflect.DeepEqual(m.over, o)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		errs = append(errs, err)

@@ -1,8 +1,11 @@
 package remote
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -14,6 +17,7 @@ import (
 	"time"
 
 	"github.com/OmarDardery/oberon/internal/config"
+	"github.com/OmarDardery/oberon/internal/daemon"
 	"github.com/OmarDardery/oberon/internal/github"
 	"github.com/OmarDardery/oberon/internal/source"
 	"github.com/OmarDardery/oberon/internal/store"
@@ -100,7 +104,7 @@ func jsonString(v any) string { b, _ := json.Marshal(v); return string(b) }
 
 func setupStore(t *testing.T, icons string) (*env, *fakeStore) {
 	f, sock := startFakeStore(t)
-	e := setupWith(t, `"store":{"socket":`+jsonString(sock)+`,"system":"x86_64-linux","profile":`+jsonString(t.TempDir())+`,"icons":`+jsonString(icons)+`},`)
+	e := setupWith(t, `"store":{"socket":`+jsonString(sock)+`,"system":"x86_64-linux","profile":`+jsonString(t.TempDir())+`,"flake":`+jsonString(t.TempDir())+`,"icons":`+jsonString(icons)+`},`)
 	e.d.ReadConfig = func() (*config.Config, error) {
 		raw, _ := json.Marshal(e.d.Config())
 		var m map[string]any
@@ -253,6 +257,64 @@ func TestStorePages(t *testing.T) {
 
 // TestSystemPages connects a private repository on the phone page, syncs, goes
 // back, sets a variable, and signs in on the TV page. See TestPhonePage.
+// installed is what the installer writes, see nix/template.nix.
+const installed = "# From the installer.\n{\n  inputs.oberon.url = \"github:OmarDardery/oberon\";\n  outputs = { oberon, ... }: { nixosConfigurations = oberon.lib.tv [ ./configuration.nix ./machine.nix ]; };\n}\n"
+
+func TestExportAPI(t *testing.T) {
+	e, f := setupStore(t, "")
+	tok := e.pair()
+	addVLC(t, e, f, redSVG)
+	if _, err := e.d.AddShortcut("News", "https://news.example", ""); err != nil {
+		t.Fatal(err)
+	}
+	e.d.SetVar(t.Context(), "", "API_KEY", "s3cret", "1234")
+	if st, _ := e.do("POST", "/api/export", tok, map[string]any{"pin": "0000"}); st != 403 {
+		t.Error("wrong PIN:", st)
+	}
+	export := func() (daemon.ConfigExport, map[string]string) {
+		t.Helper()
+		st, body := e.do("POST", "/api/export", tok, map[string]any{"pin": "1234"})
+		if st != 200 {
+			t.Fatal(st, body)
+		}
+		var x daemon.ConfigExport
+		json.Unmarshal([]byte(jsonString(body)), &x)
+		z, err := zip.NewReader(bytes.NewReader(x.Zip), int64(len(x.Zip)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files := map[string]string{}
+		for _, f := range z.File {
+			r, _ := f.Open()
+			data, _ := io.ReadAll(r)
+			files[f.Name] = string(data)
+		}
+		return x, files
+	}
+
+	// A config that somebody wrote: the export is a part for it.
+	flake := e.d.Config().Store.Flake
+	os.WriteFile(flake+"/flake.nix", []byte("{\n  outputs = _: { };\n}\n"), 0o644)
+	x, files := export()
+	if x.Whole || len(files) != 1 || !strings.Contains(files["tv.nix"], "apps.vlc.package = pkgs.vlc;") || !strings.Contains(files["tv.nix"], `url = "https://news.example";`) {
+		t.Errorf("%+v %v", x, files)
+	}
+	if strings.Contains(jsonString(files), "s3cret") || !strings.Contains(strings.Join(x.Notes, " "), "API_KEY") {
+		t.Error("the variable:", x.Notes)
+	}
+
+	// A TV from the installer: a repository of its own.
+	os.WriteFile(flake+"/flake.nix", []byte(installed), 0o644)
+	os.WriteFile(flake+"/configuration.nix", []byte("{\n  imports = [ ./more.nix ];\n  networking.wireless.networks.home.psk = \"wifi\";\n}\n"), 0o644)
+	x, files = export()
+	if !x.Whole || len(files) != 3 || !strings.Contains(files["flake.nix"], "./tv.nix ]") {
+		t.Errorf("%+v %v", x, files)
+	}
+	if notes := strings.Join(x.Notes, " "); !strings.Contains(notes, "more.nix") || !strings.Contains(notes, "line 3") {
+		t.Error("the notes:", notes)
+	}
+}
+
 func TestSystemPages(t *testing.T) {
 	chromium := os.Getenv("OBERON_CHROMIUM")
 	if chromium == "" {
@@ -273,6 +335,8 @@ func TestSystemPages(t *testing.T) {
 	hub(can)
 	src := &source.Following{Repo: source.Repo{Owner: "omar", Name: "tv"}, Output: "nixosConfigurations.living-room", Commit: commit, Date: 1798000000}
 
+	os.WriteFile(e.d.Config().Store.Flake+"/flake.nix", []byte(installed), 0o644)
+	os.WriteFile(e.d.Config().Store.Flake+"/configuration.nix", []byte("{ }\n"), 0o644)
 	downloads := t.TempDir()
 	boot, _ := e.d.NewHomeBoot()
 	step := runPage(t, e, chromium, "system.mjs", e.pair(), boot, downloads)
@@ -286,6 +350,10 @@ func TestSystemPages(t *testing.T) {
 		f.got = nil
 		f.mu.Unlock()
 	}
+	expect("exported whole", "pin ")
+	zips := func() []string { z, _ := filepath.Glob(filepath.Join(downloads, "*.zip")); return z }
+	waitFor(t, func() bool { return len(zips()) == 1 })
+	os.Remove(zips()[0])
 	expect("sign in", "signin ")
 	hub(code)
 	expect("code", "")
@@ -321,6 +389,9 @@ func TestSystemPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	addVLC(t, e, f, redSVG)
+	step("added")
+	expect("exported part", "pin , pin ") // the first is the variable's
+	waitFor(t, func() bool { return len(zips()) == 1 })
 	step("backup")
 	step("exported")
 	files, _ := filepath.Glob(filepath.Join(downloads, "*.age"))

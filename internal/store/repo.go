@@ -152,7 +152,7 @@ func (s *Service) Connect(repo string, key bool, output, commit string) (Job, er
 					return failf("", "%s is a Git repository itself, so the TV leaves its files alone. Pull there instead.", s.Flake)
 				}
 				if _, err := os.Stat(filepath.Join(dir, "machine.nix")); err != nil {
-					return failf("", "Put what belongs only to this computer, such as its disks, into %s/machine.nix first. See docs/os.md.", s.Flake)
+					return failf("", "Put what belongs only to this computer, such as its disks, into %s/machine.nix first. See docs/github.md.", s.Flake)
 				}
 				if old, err := source.Read(dir); err != nil || old == nil {
 					// The way back to the config on this computer.

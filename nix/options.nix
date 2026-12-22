@@ -63,7 +63,8 @@ let
           '';
         };
         package = mkOption {
-          type = types.nullOr types.package;
+          # The same package may be named twice, in tv.nix and by hand.
+          type = types.nullOr (types.package // { merge = lib.mergeEqualOption; });
           default = null;
           example = lib.literalExpression "pkgs.vlc";
           description = ''
@@ -380,11 +381,13 @@ in
       lib.recursiveUpdate (dropNulls {
         inherit (cfg) title browser publicURL allowedHosts style styles env;
         envFiles = cfg.environmentFiles;
-        store = if (cfg.store.enable or false) then { inherit (cfg.store) socket icons system nixpkgs profile; } else null;
+        store = if (cfg.store.enable or false) then { inherit (cfg.store) socket icons system nixpkgs profile flake; } else null;
         # The daemon restarts for a new config when one of these changed.
         build = "${cfg.package} ${toString cfg.extraPackages}";
         wallpaper = {
           image = wallpaperFile cfg.wallpaper.image;
+          # Tells the daemon when a picture sent from the phone is in the config now.
+          sha256 = if builtins.isPath cfg.wallpaper.image then builtins.hashFile "sha256" cfg.wallpaper.image else null;
           inherit (cfg.wallpaper) dim;
         };
         remote = { inherit (cfg.remote) compositorKeys; };

@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/OmarDardery/oberon/internal/github"
+	"github.com/OmarDardery/oberon/internal/nixexport"
 	"github.com/OmarDardery/oberon/internal/store"
 )
 
@@ -372,22 +373,22 @@ func Configuration(a Answers) string {
 	p("#   sudo nixos-rebuild switch --flake /etc/nixos#default")
 	p("#")
 	p("# Every setting of NixOS works here: https://search.nixos.org/options")
-	p("# Oberon's own are in its README: https://github.com/OmarDardery/oberon")
+	p("# Oberon's own: https://github.com/OmarDardery/oberon/blob/main/docs/nixos.md")
 	p("#")
 	p("# Nothing in it is about this computer's parts; those are in machine.nix. So")
-	p("# this file can also go into a repository on GitHub: see “Your config on")
-	p("# GitHub” in https://github.com/OmarDardery/oberon/blob/main/docs/os.md")
+	p("# this file can also go into a repository on GitHub. The remote exports it")
+	p("# together with what you add on the TV: Settings, then Setup on GitHub.")
 	p("{ pkgs, ... }:")
 	p("{")
 	p("  # Its name on the network. Phones open http://%s.local:8095", a.Name)
-	p("  networking.hostName = %s;", nixString(a.Name))
+	p("  networking.hostName = %s;", nixexport.String(a.Name))
 	p("")
-	p("  time.timeZone = %s;", nixString(a.Timezone))
-	p("  i18n.defaultLocale = %s;", nixString(a.Locale))
-	p("  services.xserver.xkb.layout = %s;", nixString(layouts))
+	p("  time.timeZone = %s;", nixexport.String(a.Timezone))
+	p("  i18n.defaultLocale = %s;", nixexport.String(a.Locale))
+	p("  services.xserver.xkb.layout = %s;", nixexport.String(layouts))
 	if options != "" {
 		p("  # Alt+Shift switches between the two.")
-		p("  services.xserver.xkb.options = %s;", nixString(options))
+		p("  services.xserver.xkb.options = %s;", nixexport.String(options))
 	}
 	p("")
 	p("  # Apps can be here too, next to those from “Get apps” on the TV:")
@@ -414,10 +415,10 @@ func (m Machine) Text() string {
 	p("{")
 	p("  imports = [ ./hardware-configuration.nix ];")
 	p("")
-	p("  fileSystems.\"/\" = lib.mkForce { device = %s; fsType = \"ext4\"; };", nixString(m.Root))
+	p("  fileSystems.\"/\" = lib.mkForce { device = %s; fsType = \"ext4\"; };", nixexport.String(m.Root))
 	if m.Boot != "" {
 		p("  fileSystems.\"/boot\" = lib.mkForce {")
-		p("    device = %s;", nixString(m.Boot))
+		p("    device = %s;", nixexport.String(m.Boot))
 		p("    fsType = \"vfat\";")
 		p("    options = [ \"umask=0077\" ];")
 		p("  };")
@@ -427,7 +428,7 @@ func (m Machine) Text() string {
 		p("  boot.loader.grub.enable = lib.mkForce false;")
 	} else {
 		p("  boot.loader.grub.enable = lib.mkForce true;")
-		p("  boot.loader.grub.devices = lib.mkForce [ %s ];", nixString(m.Disk))
+		p("  boot.loader.grub.devices = lib.mkForce [ %s ];", nixexport.String(m.Disk))
 		p("  boot.loader.grub.efiSupport = lib.mkForce false;")
 		p("  boot.loader.systemd-boot.enable = lib.mkForce false;")
 	}
@@ -449,13 +450,9 @@ func (m Machine) Text() string {
 	p("  };")
 	p("")
 	p("  # The version this TV was installed with. Leave it, also after updates.")
-	p("  system.stateVersion = lib.mkDefault %s;", nixString(m.Release))
+	p("  system.stateVersion = lib.mkDefault %s;", nixexport.String(m.Release))
 	p("}")
 	return b.String()
-}
-
-func nixString(s string) string {
-	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "${", `\${`, "\n", `\n`).Replace(s) + `"`
 }
 
 // finish sets the password and the PIN, and takes the Wi-Fi along.
