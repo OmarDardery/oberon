@@ -106,6 +106,8 @@ pkgs.testers.runNixOSTest {
   };
 
   testScript = vm.testScript ''
+    import contextlib
+
     github.start()
     github.wait_for_unit("fake-github.service")
     github.succeed(
