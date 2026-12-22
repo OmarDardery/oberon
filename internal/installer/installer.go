@@ -386,7 +386,8 @@ func nixString(s string) string {
 
 // finish sets the password and the PIN, and takes the Wi-Fi along.
 func (in *Installer) finish(ctx context.Context, a Answers) error {
-	if err := in.run(ctx, "admin:"+a.Password+"\n", "nixos-enter", "--root", in.Root, "--command", "chpasswd"); err != nil {
+	// By its full path: the new system's programs aren't on this one's PATH.
+	if err := in.run(ctx, "admin:"+a.Password+"\n", "nixos-enter", "--root", in.Root, "--command", "/nix/var/nix/profiles/system/sw/bin/chpasswd"); err != nil {
 		return err
 	}
 	if err := store.NewPIN(filepath.Join(in.Root, "var/lib/oberon-store/pin.json")).Set(a.PIN); err != nil {
