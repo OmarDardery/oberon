@@ -70,6 +70,9 @@ in
   nix.settings = {
     experimental-features = [ "nix-command" "flakes" ];
     auto-optimise-store = mkDefault true;
+    # Nix would rather make small files again than fetch them, for which it
+    # needs a compiler and more. The stick has the files, but not those tools.
+    always-allow-substitutes = true;
     # Umbriel ready made, from its developers. Without it the TV compiles it
     # itself after an update.
     extra-substituters = [ "https://noctalia.cachix.org" ];
@@ -87,11 +90,15 @@ in
   # What this system was built from, so building it again needs no download.
   system.extraDependencies = sources;
 
-  # Left out for size: manuals to read offline, and voices (700 MB) for
-  # programs that read text aloud.
+  # Left out for size, so the ISO stays below the 2 GB that GitHub allows a
+  # release's files: manuals to read offline, voices (700 MB) for programs that
+  # read text aloud, and a second set of Chinese, Japanese and Korean letters.
+  fonts.enableDefaultPackages = lib.mkOverride 900 false;
+  fonts.packages = with pkgs; [ dejavu_fonts liberation_ttf noto-fonts-cjk-sans noto-fonts-color-emoji ];
   documentation.nixos.enable = mkDefault false;
   documentation.doc.enable = mkDefault false;
   documentation.info.enable = mkDefault false;
+  programs.command-not-found.enable = mkDefault false;
   services.speechd.enable = lib.mkOverride 900 false;
   environment.systemPackages = [ pkgs.nano ];
 }
