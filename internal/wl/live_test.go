@@ -22,6 +22,10 @@ func TestLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer in.Close()
+	// Clients learn about the new keyboard asynchronously (seat capabilities,
+	// then wl_keyboard and focus). Keys sent before that are lost, which made
+	// the check flaky on a busy CI runner.
+	time.Sleep(time.Second)
 	steps := []func() error{
 		func() error { return in.Type("Hi é") },
 		func() error { return in.Tap(ModCtrl, "v") },

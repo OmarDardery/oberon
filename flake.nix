@@ -136,7 +136,13 @@
                   sleep 0.2
                 done
                 [ -n "$sock" ] || { cat $TMPDIR/sway.log; exit 1; }
-                sleep 2
+                # Wait for wev's window to be mapped, not a fixed time: CI
+                # runners can be slow.
+                for i in $(seq 100); do
+                  grep -q "xdg_surface] configure" $TMPDIR/wev.log 2>/dev/null && break
+                  sleep 0.2
+                done
+                sleep 1
                 WAYLAND_DISPLAY=$sock OBERON_LIVE_WAYLAND=1 $TMPDIR/wltest -test.run TestLive -test.v \
                   || { cat $TMPDIR/sway.log $TMPDIR/wev.log; exit 1; }
                 sleep 1
