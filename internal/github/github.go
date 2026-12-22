@@ -130,9 +130,10 @@ func (a *Access) save(t token) error {
 func (a *Access) State() State {
 	a.mu.Lock()
 	s := a.state
+	t, _ := a.load()
 	a.mu.Unlock()
 	s.CanSignIn = a.ClientID != ""
-	if t, _ := a.load(); t != nil {
+	if t != nil {
 		s.User = t.User
 		if a.App != "" {
 			s.Pick = a.web() + "/apps/" + a.App + "/installations/new"
@@ -278,7 +279,14 @@ func (a *Access) await(ctx context.Context, d answer) error {
 			if err := a.get(ctx, r.AccessToken, "/user", &who); err != nil {
 				return err
 			}
-			return a.keep(r, who.Login)
+			// Both at once: nobody should see a code next to a name.
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			err := a.keep(r, who.Login)
+			if err == nil {
+				a.state = State{}
+			}
+			return err
 		case "authorization_pending":
 		case "slow_down":
 			every = max(every+5*time.Second, time.Duration(r.Interval)*time.Second)
