@@ -99,9 +99,9 @@ Rebuild, then set the PIN with `sudo oberon store set-pin`. The service writes `
 
 An installed app runs as the `tv` user and can do what that user can. So installing is more than pressing buttons on a remote, and it is held to more:
 
-- **It takes the PIN every time**, from the phone and from the TV itself. A paired phone alone isn't enough, so pairing a guest's phone doesn't let the guest install things. Five wrong PINs lock it for ten minutes, and a restart doesn't reset that.
-- **The part with root rights is a small service of its own.** It accepts four requests: install or remove an app, update, restart. An app is named by its entry in Oberon's list. It takes no address, no file and no Nix code, so neither a paired phone nor a program on the TV can use it to run something else as root.
-- **Only the TV's own user can reach it**, over a local socket. Websites can't: the remote refuses requests for other host names and without a paired token.
+- **Installing, removing and updating take the PIN every time**, from the phone and from the TV itself. A paired phone alone isn't enough, so pairing a guest's phone doesn't let the guest install things. Five wrong PINs lock it for ten minutes, and a restart doesn't reset that.
+- **The part with root rights is a small service of its own.** It accepts these requests: install or remove an app, update, restart and turn off. The last two need no PIN, and turning off works only from the TV itself. An app is named by its entry in Oberon's list. It takes no address, no file and no Nix code, so neither a paired phone nor a program on the TV can use it to run something else as root.
+- **Only root and the TV's own user can reach it**, over a local socket. Websites can't: the remote refuses requests for other host names and without a paired token.
 - **Only what nixpkgs offers is installed**, at the version Oberon was tested with, checked against the signature of cache.nixos.org. The installer says no to packages that it would have to compile for a long time.
 
 What remains: over plain HTTP the PIN crosses your Wi-Fi unencrypted, like everything the remote sends. Someone who is on your Wi-Fi and can read other people's traffic could read it. Use `https` on a network you don't trust. That is also why the PIN and the admin password are two different things.
