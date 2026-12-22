@@ -234,15 +234,16 @@ func (s *Service) Update() (Job, error) {
 	})
 }
 
-// Restart restarts the machine, unless something is being changed.
-func (s *Service) Restart() error {
+// Restart restarts the machine or turns it off, unless something is being
+// changed.
+func (s *Service) Restart(off bool) error {
 	s.mu.Lock()
 	busy := s.running
 	s.mu.Unlock()
 	if busy {
 		return ErrBusy
 	}
-	return s.Sys.Restart()
+	return s.Sys.Restart(off)
 }
 
 // limit is how long one change may take.

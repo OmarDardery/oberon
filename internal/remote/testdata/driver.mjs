@@ -7,7 +7,6 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 
-
 const chromium = process.argv[2];
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'oberon-page-'));
@@ -22,8 +21,14 @@ const endpoint = await new Promise((ok) => {
     if (m) ok(m[0]);
   });
 });
-const pages = await (await fetch(`http://127.0.0.1:${new URL(endpoint).port}/json`)).json();
-const ws = new WebSocket(pages.find((p) => p.type === 'page').webSocketDebuggerUrl);
+// The browser answers before its first page is there.
+let page;
+for (let i = 0; i < 50 && !page; i++) {
+  if (i) await sleep(100);
+  const pages = await (await fetch(`http://127.0.0.1:${new URL(endpoint).port}/json`)).json();
+  page = pages.find((p) => p.type === 'page');
+}
+const ws = new WebSocket(page.webSocketDebuggerUrl);
 await new Promise((r) => (ws.onopen = r));
 let id = 0;
 const waiting = new Map();

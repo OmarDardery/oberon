@@ -57,8 +57,9 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("POST /install", locked(func(q request) (any, error) { return s.Install(q.Package, q.Unfree) }))
 	mux.HandleFunc("POST /remove", locked(func(q request) (any, error) { return s.Remove(q.App) }))
 	mux.HandleFunc("POST /update", locked(func(request) (any, error) { return s.Update() }))
-	// Anyone at the TV can pull its plug, so a restart needs no PIN.
-	mux.HandleFunc("POST /restart", func(w http.ResponseWriter, r *http.Request) { reply(w, struct{}{}, s.Restart()) })
+	// Anyone at the TV can pull its plug, so these need no PIN.
+	mux.HandleFunc("POST /restart", func(w http.ResponseWriter, r *http.Request) { reply(w, struct{}{}, s.Restart(false)) })
+	mux.HandleFunc("POST /poweroff", func(w http.ResponseWriter, r *http.Request) { reply(w, struct{}{}, s.Restart(true)) })
 	return mux
 }
 
@@ -210,7 +211,11 @@ func (c *Client) Update(ctx context.Context, pin string) (j Job, err error) {
 	return j, err
 }
 
-// Restart restarts the machine.
-func (c *Client) Restart(ctx context.Context) error {
-	return c.do(ctx, "POST", "/restart", struct{}{}, &struct{}{})
+// Restart restarts the machine, or turns it off.
+func (c *Client) Restart(ctx context.Context, off bool) error {
+	path := "/restart"
+	if off {
+		path = "/poweroff"
+	}
+	return c.do(ctx, "POST", path, struct{}{}, &struct{}{})
 }

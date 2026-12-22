@@ -141,11 +141,16 @@ func (d *Daemon) UpdateSystem(ctx context.Context, pin string) error {
 }
 
 // RestartSystem restarts the machine.
-func (d *Daemon) RestartSystem(ctx context.Context) error {
+func (d *Daemon) RestartSystem(ctx context.Context) error { return d.power(ctx, false) }
+
+// PowerOff turns the machine off.
+func (d *Daemon) PowerOff(ctx context.Context) error { return d.power(ctx, true) }
+
+func (d *Daemon) power(ctx context.Context, off bool) error {
 	if d.store == nil {
 		return errNoStore
 	}
-	return storeError(d.store.client.Restart(ctx))
+	return storeError(d.store.client.Restart(ctx, off))
 }
 
 func storeError(err error) error {

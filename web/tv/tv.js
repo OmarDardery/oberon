@@ -126,6 +126,9 @@ function render() {
   syncRow($('running'), running, 'running');
 
   $('store-open').hidden = !state.store;
+  // On a whole Oberon system the settings menu has the style too.
+  $('settings').hidden = !state.store;
+  $('style').hidden = !!state.store;
   $('restart').hidden = !state.store?.restart;
   watchJob(state.store?.job);
   if (!$('store').hidden) markInstalled();
@@ -268,9 +271,15 @@ function choose(el) {
     case 'store-close':
       return closeStore();
     case 'restart':
-      return showMenu('Restart the TV?', [
-        { label: 'Restart now', run: () => act('Couldn’t restart', () => api('/api/store/restart', {})) },
-        { label: 'Later', run: () => {} },
+      return power('Restart', 'restart');
+    case 'settings':
+      return showMenu('Settings', [
+        { label: 'Style', run: openStyleMenu },
+        { label: 'Wi-Fi', run: openWiFi },
+        { label: 'Look for updates', run: () => askPIN('To update Oberon and your apps', (pin) => api('/api/store/update', { pin })) },
+        { label: 'Restart', run: () => power('Restart', 'restart') },
+        { label: 'Turn off', run: () => power('Turn off', 'poweroff') },
+        { label: 'Back', run: () => {} },
       ]);
     case 'pair':
       return act('Couldn’t start pairing', () => api('/api/pair/start', {}));
@@ -452,6 +461,69 @@ const watchJob = jobWatcher($('job'), async (j) => {
   markInstalled();
 });
 
+function power(label, path) {
+  showMenu(`${label} the TV?`, [
+    { label: `${label} now`, run: () => act('That didn’t work', () => api(`/api/store/${path}`, {})) },
+    { label: 'Not now', run: () => {} },
+  ]);
+}
+
+// ---------- Wi-Fi ----------
+
+async function openWiFi() {
+  toast('Looking for networks…', true);
+  let net;
+  try {
+    net = await api('/api/network');
+  } catch (err) {
+    return toast(err.message);
+  }
+  $('toast').hidden = true;
+  const now = net.wired ? 'Connected by cable.' : net.wifi ? `Connected to ${net.wifi}.` : 'Not connected.';
+  const items = net.networks.slice(0, 7).map((n) => ({
+    label: n.ssid,
+    on: n.inUse,
+    run: () =>
+      n.open
+        ? act('Couldn’t join', () => join(n.ssid, ''))
+        : ask(`Password for ${n.ssid}`, (password) => join(n.ssid, password)),
+  }));
+  if (!net.hasWifi) items.push({ label: 'No Wi-Fi card found', run: () => {} });
+  items.push({ label: 'Search again', run: openWiFi }, { label: 'Back', run: () => {} });
+  showMenu('Wi-Fi', items, 0, `<p class="note">${esc(now)}</p>`);
+}
+
+async function join(ssid, password) {
+  toast(`Joining ${ssid}…`, true);
+  await api('/api/network', { ssid, password });
+  toast(`Connected to ${ssid}.`, true);
+}
+
+// A line of text from the person, typed on a keyboard or the phone.
+let asking = null;
+
+function ask(title, send) {
+  asking = send;
+  $('ask-title').textContent = title;
+  $('ask-error').textContent = '';
+  $('ask-in').value = '';
+  $('ask').hidden = false;
+  $('ask-in').focus();
+}
+
+$('ask-form').onsubmit = async (e) => {
+  e.preventDefault();
+  $('ask-in').disabled = true;
+  try {
+    await asking($('ask-in').value);
+    $('ask').hidden = true;
+  } catch (err) {
+    $('ask-error').textContent = err.message;
+  }
+  $('ask-in').disabled = false;
+  $('ask-in').focus();
+};
+
 // ---------- PIN ----------
 
 let pin = null; // { digits, index, send }
@@ -536,6 +608,10 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   const dir = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' }[e.key];
+  if (!$('ask').hidden) {
+    if (e.key === 'Escape') $('ask').hidden = true;
+    return;
+  }
   if (pin) {
     if (/^[0-9]$/.test(e.key)) pin.typed = true;
     return pinKey(e, dir);
@@ -609,6 +685,7 @@ $('store-q').addEventListener('input', () => {
 document.addEventListener('click', (e) => {
   const pad = e.target.closest('[data-pad]');
   if (pad) return pressPad(PAD[Number(pad.dataset.pad)]);
+  if (!$('ask').hidden) return e.target.closest('.card') ? undefined : ($('ask').hidden = true);
   if (pin) return e.target.closest('.pin-card') ? undefined : closePIN();
   const item = e.target.closest('.menu-item');
   if (item) return runMenu(Number(item.dataset.i));

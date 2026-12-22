@@ -39,8 +39,8 @@ type System interface {
 	// Activate switches the running machine to a system, or, with boot, only
 	// makes sure the machine starts with it.
 	Activate(ctx context.Context, system string, boot bool) error
-	// Restart restarts the machine.
-	Restart() error
+	// Restart restarts the machine or turns it off.
+	Restart(off bool) error
 }
 
 // Plan is an evaluated system.
@@ -363,7 +363,13 @@ func (n *Nix) Activate(ctx context.Context, system string, boot bool) error {
 }
 
 // Restart implements System.
-func (n *Nix) Restart() error { return exec.Command("systemctl", "reboot").Run() }
+func (n *Nix) Restart(off bool) error {
+	verb := "reboot"
+	if off {
+		verb = "poweroff"
+	}
+	return exec.Command("systemctl", verb).Run()
+}
 
 // failedUnits is a switch that worked apart from some units.
 type failedUnits string

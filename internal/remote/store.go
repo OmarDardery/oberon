@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/OmarDardery/oberon/internal/network"
 	"github.com/OmarDardery/oberon/internal/store"
 )
 
@@ -20,6 +21,10 @@ func (s *Server) storeRoutes() {
 	s.mux.HandleFunc("POST /api/store/remove", s.need(Remote, s.storeRemove))
 	s.mux.HandleFunc("POST /api/store/update", s.need(Remote, s.storeUpdate))
 	s.mux.HandleFunc("POST /api/store/restart", s.need(Remote, s.simple(s.d.RestartSystem)))
+	s.mux.HandleFunc("POST /api/store/poweroff", s.need(Home, s.simple(s.d.PowerOff)))
+	// Only from the TV itself: a phone could cut itself off.
+	s.mux.HandleFunc("GET /api/network", s.need(Home, network.Handle))
+	s.mux.HandleFunc("POST /api/network", s.need(Home, network.Handle))
 }
 
 // storeSearch answers with the apps that match ?q= and ?category=, 60 at a time

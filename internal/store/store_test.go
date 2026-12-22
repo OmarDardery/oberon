@@ -69,7 +69,7 @@ func (f *fakeSys) Activate(_ context.Context, system string, boot bool) error {
 	}
 	return nil
 }
-func (f *fakeSys) Restart() error { return nil }
+func (f *fakeSys) Restart(bool) error { return nil }
 
 const byHand = `{
   "comment": "mine",

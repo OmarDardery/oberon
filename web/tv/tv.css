@@ -39,6 +39,7 @@ body.wallpapered #home {
 .small { font-size: 1.8vh; }
 h1 { font-family: var(--heading); font-weight: var(--heading-weight); font-size: 5.2vh; margin: 0; letter-spacing: var(--heading-tracking); }
 .top-right { display: flex; align-items: center; gap: 2vw; }
+.clock, .pill { white-space: nowrap; }
 .clock { font-family: var(--mono); font-size: 4.2vh; color: var(--soft); }
 .pill {
   font-size: 2vh; padding: .6vh 1.4vh; border-radius: var(--pill);
@@ -200,6 +201,10 @@ kbd {
   border: 1px solid var(--line); border-radius: calc(2vh * var(--round)); cursor: pointer;
 }
 .pad button.focused { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.field {
+  font: 2.8vh var(--mono); color: var(--text); background: var(--background); border: 1px solid var(--ring); outline: none;
+  border-radius: calc(2vh * var(--round)); padding: 1.6vh 2.4vh; width: 100%; margin-top: 3vh; cursor: text;
+}
 .pin-error { color: var(--error); font-size: 2vh; min-height: 2.8vh; margin: 1.6vh 0 0; max-width: 52vh; }
 
 /* Screensaver: a slow orbit that drifts around the screen, so nothing sits still. */
