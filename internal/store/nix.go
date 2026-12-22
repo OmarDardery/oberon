@@ -261,7 +261,7 @@ func unreachable(log string) bool {
 	if strings.Contains(log, "HTTP error 4") {
 		return false // someone answered
 	}
-	for _, s := range []string{"Could not resolve host", "Could not connect to server", "unable to download", "Couldn't resolve host", "Network is unreachable"} {
+	for _, s := range []string{"Could not resolve host", "Could not connect to server", "unable to download", "Couldn't resolve host", "Network is unreachable", "Connection refused", "Connection timed out"} {
 		if strings.Contains(log, s) {
 			return true
 		}
@@ -451,13 +451,26 @@ func (n *Nix) UpdateLock(ctx context.Context, dir string, env []string) error {
 	cmd := nixCommand(ctx, "flake", "update", "--refresh", "--flake", "path:"+dir)
 	cmd.Env = append(os.Environ(), env...)
 	out, err := cmd.CombinedOutput()
-	if err != nil {
-		if offline(string(out)) {
-			return failf(string(out), "The TV can’t reach the internet.")
+	if log, old := stale(string(out)); err != nil || old {
+		if offline(log) {
+			return failf(log, "The TV can’t reach the internet.")
 		}
-		return failf(string(out), "Looking for updates failed: %s", lastError(string(out)))
+		return failf(log, "Looking for updates failed: %s", lastError(log))
 	}
 	return nil
+}
+
+// stale tells whether Nix fell back to a version it had seen before. That may
+// be one that was undone, so it counts as a failure, and log then has it as one.
+func stale(out string) (log string, old bool) {
+	log = ansi.ReplaceAllString(out, "")
+	for _, end := range []string{"; using cached version", "; continuing with the most recent version"} {
+		before, after, found := strings.Cut(log, end)
+		if i := strings.LastIndex(before, "warning: "); found && i >= 0 {
+			return before[:i] + "error: " + before[i+len("warning: "):] + after, true
+		}
+	}
+	return log, false
 }
 
 // Offers implements System.
@@ -483,11 +496,11 @@ func (n *Nix) ask(ctx context.Context, v any, env []string, args ...string) erro
 	var log bytes.Buffer
 	cmd.Stderr = &log
 	out, err := cmd.Output()
-	if err != nil {
-		if offline(log.String()) {
-			return failf(log.String(), "The TV can’t reach the internet.")
+	if log, old := stale(log.String()); err != nil || old {
+		if offline(log) {
+			return failf(log, "The TV can’t reach the internet.")
 		}
-		return failf(log.String(), "Reading the repository failed: %s", lastError(log.String()))
+		return failf(log, "Reading the repository failed: %s", lastError(log))
 	}
 	return json.Unmarshal(out, v)
 }

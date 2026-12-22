@@ -57,7 +57,7 @@ rec {
   '';
 
   helpers = ''
-    import json, os, subprocess, time
+    import contextlib, json, os, subprocess, time
 
     # Without KVM everything takes about ten times as long.
     kvm = os.path.exists("/dev/kvm")

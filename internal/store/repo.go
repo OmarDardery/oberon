@@ -89,6 +89,7 @@ func Explain(err error, r source.Repo, access *github.Access) error {
 		return slices.ContainsFunc(parts, func(p string) bool { return strings.Contains(e.Log, p) })
 	}
 	switch {
+	case offline(e.Log):
 	case r.Key && has("Host key verification failed"):
 		return failf(e.Log, "The server that answered isn’t GitHub, so the TV stopped there.")
 	case r.Key && !has("couldn't find remote ref", "revspec '") && has("Permission denied (publickey)", "Repository not found", "Failed to fetch git repository"):

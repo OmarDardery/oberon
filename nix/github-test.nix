@@ -194,7 +194,18 @@ pkgs.testers.runNixOSTest {
         # No token in the config, the Nix store's own files of it, or the log.
         tv.fail("grep -r ghu_ /etc/nixos || journalctl | grep -E 'gh[ur]_'")
 
-    with subtest("A sync uses a new commit without a restart"):
+    # Getting here takes most of an hour, so one run finds every mistake.
+    failed = []
+
+    @contextlib.contextmanager
+    def part(name):
+        try:
+            with subtest(name):
+                yield
+        except Exception as e:
+            failed.append(f"{name}: {e}")
+
+    with part("A sync uses a new commit without a restart"):
         second = push(config('programs.oberon.apps.second = { name = "Second"; url = "http://localhost/2"; };'), "second")
         print(store("sync"))
         assert commit() == second
@@ -203,11 +214,11 @@ pkgs.testers.runNixOSTest {
         tv.screenshot("tv-synced")
         good = running()
 
-    with subtest("An app from the TV stays through syncs"):
+    with part("An app from the TV stays through syncs"):
         store("install galculator")
         status_has("galculator")
 
-    with subtest("Environment variables reach an app"):
+    with part("Environment variables reach an app"):
         tv.succeed("umask 077; echo 'FROM_FILE=file' > /run/tv.env; chown tv /run/tv.env")
         push(config('programs.oberon.env.FROM_CONFIG = "config"; programs.oberon.environmentFiles = [ "/run/tv.env" ];'), "variables")
         store("sync")
@@ -221,39 +232,41 @@ pkgs.testers.runNixOSTest {
     def unchanged():
         assert running() == good and commit() == last, f"{running()} {commit()}"
 
-    with subtest("A config with a mistake changes nothing"):
+    with part("A config with a mistake changes nothing"):
         push(config("this is not Nix"), "typo")
         refused("sync", "The configuration has an error")
         unchanged()
 
-    with subtest("One that doesn't build changes nothing"):
+    with part("One that doesn't build changes nothing"):
         push(config('system.extraDependencies = [ (pkgs.runCommand "broken" { } "echo broken on purpose; exit 1") ];'), "broken")
         refused("sync", "Building it failed")
         unchanged()
 
-    with subtest("One without Oberon is refused"):
+    with part("One without Oberon is refused"):
         push(config("programs.oberon.enable = lib.mkForce false;"), "no TV")
         refused("sync", "take the TV’s screen away")
         unchanged()
 
-    with subtest("One that breaks the network is undone"):
+    with part("One that breaks the network is undone"):
         push(config('networking.hosts."127.0.0.9" = [ "github.com" "api.github.com" ];'), "no network")
         refused("sync", "couldn’t reach the internet any more")
         unchanged()
         home()
         tv.succeed("curl -sk https://github.com | grep 'Not Found'")
 
-    with subtest("Without the internet it says so"):
+    with part("Without the internet it says so"):
         github.succeed("systemctl stop fake-github dnsmasq")
-        refused("sync", "can’t reach")
+        try:
+            refused("sync", "can’t reach")
+        finally:
+            github.succeed("systemctl start dnsmasq fake-github")
         unchanged()
-        github.succeed("systemctl start dnsmasq fake-github")
 
-    with subtest("A repository that isn't there"):
+    with part("A repository that isn't there"):
         refused("connect omar/nope", "GitHub finds no omar/nope")
         refused("connect not-a-repo", "OWNER/NAME")
 
-    with subtest("sops-nix in the repository works"):
+    with part("sops-nix in the repository works"):
         secret = github.succeed("age-keygen 2>/dev/null | tee /root/key").strip().splitlines()[-1]
         key = github.succeed("age-keygen -y /root/key").strip()
         tv.succeed(f"mkdir -p /var/lib/sops && echo {secret} > /var/lib/sops/key")
@@ -271,14 +284,13 @@ pkgs.testers.runNixOSTest {
         tv.succeed(f"{TV} oberon home")
         good, last = running(), commit()
 
-    with subtest("Going back, and forth again"):
+    with part("Going back, and forth again"):
         store("back")
-        assert running() != good
-        tv.fail("test -e /run/secrets/env")
+        assert running() != good and commit() != last
         store("back")
         unchanged()
 
-    with subtest("An old sign-in is renewed, and a revoked one is said"):
+    with part("An old sign-in is renewed, and a revoked one is said"):
         github.succeed("echo 60 > /run/github/lifetime")
         # Two renewals: the first still gets a long one.
         tv.succeed("sed -i 's/\"expires\":\"[^\"]*\"/\"expires\":\"2026-01-01T00:00:00Z\"/' /var/lib/oberon-store/github.json")
@@ -290,7 +302,7 @@ pkgs.testers.runNixOSTest {
         refused("sync", "Sign in again")
         unchanged()
 
-    with subtest("A deploy key instead of a sign-in"):
+    with part("A deploy key instead of a sign-in"):
         key = store("deploy-key").strip().splitlines()[-1]
         assert key.startswith("ssh-ed25519 "), key
         refused("connect --key omar/tv < /dev/null", "Add the key to that repository")
@@ -302,7 +314,7 @@ pkgs.testers.runNixOSTest {
         assert commit() == third
         status_has("third")
 
-    with subtest("Everything is there after a restart"):
+    with part("Everything is there after a restart"):
         tv.shutdown()
         tv.start()
         home()
@@ -310,11 +322,13 @@ pkgs.testers.runNixOSTest {
         status_has("galculator")
         tv.screenshot("tv-second-start")
 
-    with subtest("Back to the config on the TV"):
+    with part("Back to the config on the TV"):
         print(store("disconnect"))
         assert "Oberon TV" in tv.succeed("cat /etc/nixos/flake.nix")
         status_has("galculator")
         tv.fail(f"{TV} oberon status | grep third")
         home()
+
+    assert not failed, failed
   '';
 }

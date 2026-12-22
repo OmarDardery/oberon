@@ -538,3 +538,17 @@ func TestOffline(t *testing.T) {
 		}
 	}
 }
+
+func TestStale(t *testing.T) {
+	for out, want := range map[string]string{
+		"warning: unable to download 'https://api.github.com/x': HTTP error 401\n\n  response body:\n\n  Bad credentials; using cached version": "failed",
+		"\x1b[35;1mwarning:\x1b[0m unable to download 'https://api.github.com/x': Could not resolve host; using cached version\nupdated":        "The TV can’t reach the internet.",
+		"warning: could not update local clone of Git repository 'ssh://x'; continuing with the most recent version":                            "failed",
+		"warning: unable to download 'https://cache.example': Could not resolve host":                                                           "",
+	} {
+		log, old := stale(out)
+		if old != (want != "") || old && offline(log) != strings.HasPrefix(want, "The TV") || old && lastError(log) == "" {
+			t.Errorf("stale(%q) = %q, %v", out, log, old)
+		}
+	}
+}
