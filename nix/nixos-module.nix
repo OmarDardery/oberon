@@ -49,7 +49,7 @@ in
       type = types.lines;
       default = "";
       example = ''
-        [keyboard]
+        [input.keyboard]
         layout = "us,ara"
       '';
       description = ''

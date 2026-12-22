@@ -18,7 +18,9 @@
     let
       systems = [ "x86_64-linux" "aarch64-linux" ];
       forEachSystem = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
-      version = "0.1.0+${self.shortRev or self.dirtyShortRev or "local"}";
+      # From uncommitted files it is the time of the last change, which a copy
+      # in /etc/nixos/flake.lock knows as well.
+      version = "0.1.0+${self.shortRev or self.lastModifiedDate or "local"}";
       packageFor = pkgs: pkgs.callPackage ./nix/package.nix { inherit version; };
       umbrielFor = pkgs: umbriel.packages.${pkgs.stdenv.hostPlatform.system}.default;
       oberonModule =
@@ -27,6 +29,14 @@
           package = packageFor pkgs;
           storeIcons = pkgs: pkgs.callPackage ./nix/store-icons.nix { inherit appstream-data; };
         } args;
+      lock = builtins.fromJSON (builtins.readFile ./flake.lock);
+      # Every source the flake is built from, with those of Umbriel.
+      sources =
+        let
+          all = input: [ "${input}" ] ++ nixpkgs.lib.concatMap all (builtins.attrValues (input.inputs or { }));
+        in
+        nixpkgs.lib.unique (all self);
+      installer = import ./nix/installer.nix { inherit nixpkgs self lock; };
       homeModule =
         { pkgs, ... }@args: import ./nix/home-module.nix { package = packageFor pkgs; } args;
     in
@@ -35,7 +45,24 @@
         oberon = packageFor pkgs;
         umbriel = umbrielFor pkgs;
         default = oberon;
+      } // nixpkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
+        # The installer, for a USB stick.
+        iso = (installer { }).config.system.build.isoImage;
       });
+
+      # For the flake.nix of a TV: the systems it is made of. The second name
+      # is what `nixos-rebuild` looks for by itself.
+      lib.tv =
+        modules:
+        let
+          system = nixpkgs.lib.nixosSystem { modules = [ self.nixosModules.os ] ++ modules; };
+        in
+        {
+          ${system.config.networking.hostName} = system;
+        }
+        // {
+          default = system;
+        };
 
       overlays.default = final: _: { oberon = packageFor final; };
 
@@ -45,6 +72,13 @@
         imports = [
           umbriel.nixosModules.default
           oberonModule
+        ];
+      };
+      # A whole system around it, as the installer sets it up.
+      nixosModules.os = {
+        imports = [
+          self.nixosModules.default
+          (import ./nix/os.nix { inherit sources; })
         ];
       };
       # Oberon alone, for systems that already import Umbriel's module.
@@ -163,9 +197,10 @@
                 touch $out
               '';
 
-          # The phone page in a real browser: see internal/remote/browser_test.go.
-          phone-page =
-            pkgs.runCommand "oberon-phone-page"
+          # The phone's page, the app store on both screens and the installer in
+          # a real browser: the *Page tests in internal/.
+          pages =
+            pkgs.runCommand "oberon-pages"
               {
                 nativeBuildInputs = with pkgs; [ go nodejs ];
                 src = oberon.src;
@@ -173,11 +208,30 @@
               ''
                 export HOME=$TMPDIR GOCACHE=$TMPDIR/go-cache GOFLAGS=-mod=mod CGO_ENABLED=0
                 export FONTCONFIG_FILE=${pkgs.makeFontsConf { fontDirectories = [ pkgs.geist-font ]; }}
+                export OBERON_CHROMIUM=${nixpkgs.lib.getExe pkgs.chromium}
+                export OBERON_ICONS=${nixos.config.programs.oberon.store.icons}
+                export OBERON_XKB=${pkgs.xkeyboard_config}/share/X11/xkb
+                export OBERON_ZONEINFO=${pkgs.tzdata}/share/zoneinfo
                 cp -r $src $TMPDIR/src && chmod -R u+w $TMPDIR/src && cd $TMPDIR/src
-                OBERON_CHROMIUM=${nixpkgs.lib.getExe pkgs.chromium} go test ./internal/remote -run TestPhonePage -v | tee log
-                grep -q -- "--- PASS: TestPhonePage" log
+                go test ./internal/remote ./internal/installer -run 'Page|TestLocales' -v | tee log
+                for t in TestPhonePage TestStorePages TestInstallerPage TestLocales; do
+                  grep -q -- "--- PASS: $t" log
+                done
                 touch $out
               '';
+
+          # Every app in the list is still in nixpkgs.
+          catalog =
+            let
+              ids = map (a: a.id) (nixpkgs.lib.importJSON ./internal/store/catalog.json);
+              gone = builtins.filter (
+                id: !(nixpkgs.lib.isDerivation (nixpkgs.lib.attrByPath (nixpkgs.lib.splitString "." id) null pkgs))
+              ) ids;
+            in
+            pkgs.runCommand "oberon-catalog" { gone = toString gone; } ''
+              [ -z "$gone" ] || { echo "Not in nixpkgs, run tools/catalog: $gone"; exit 1; }
+              touch $out
+            '';
 
           # The module's config.json passes the daemon's own checks, and the
           # Umbriel config it installs for the Oberon session passes the pinned Umbriel's
@@ -238,6 +292,9 @@
             inherit pkgs;
             module = self.nixosModules.default;
           };
+          # Installs from the ISO on an empty computer, and gets an app.
+          install-efi = import ./nix/install-test.nix { inherit pkgs installer; efi = true; };
+          install-bios = import ./nix/install-test.nix { inherit pkgs installer; efi = false; };
         }
       );
     };
