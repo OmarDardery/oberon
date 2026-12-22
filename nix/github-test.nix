@@ -1,5 +1,6 @@
 # A TV whose config is in a private repository: installs it from the stick with a
 # sign-in to a stand-in for GitHub, then syncs, with everything that can go wrong.
+# At the end it exports what was added on the TV, and installs another from that.
 { pkgs, installer, self, lock }:
 
 let
@@ -51,12 +52,28 @@ let
     ! grep -F "[ ./configuration.nix ./machine.nix" flake.nix
   '';
 
+  # Oberon as GitHub gives it: a config without a flake.lock asks for the newest.
+  oberon = pkgs.runCommand "oberon.tar.gz" { } ''
+    tar -czf $out --sort=name --mtime=@${toString self.lastModified} --owner=0 --group=0 \
+      --transform 's|^\.|oberon|' -C ${self} .
+  '';
+
   vm = import ./install-vm.nix {
     inherit pkgs;
     installer = args: installer (args // { github = import ./github.nix // { clientId = "Iv1.test"; app = "oberon-tv"; }; });
     efi = true;
     cached = [ sops-install-secrets ];
-    live = [ { security.pki.certificateFiles = [ "${certs}/ca.pem" ]; } ];
+    live = [
+      {
+        security.pki.certificateFiles = [ "${certs}/ca.pem" ];
+        # In place of the internet, as in install-test-host.nix.
+        nix.settings.substituters = lib.mkForce [ "file:///cache?trusted=1" ];
+        nix.settings.extra-substituters = lib.mkForce [ ];
+        systemd.mounts = [
+          { what = "/dev/disk/by-label/cache"; where = "/cache"; type = "ext4"; options = "ro"; wantedBy = [ "multi-user.target" ]; }
+        ];
+      }
+    ];
     network = "-netdev vde,id=net,sock=$QEMU_VDE_SOCKET_1 -device virtio-net-pci,netdev=net";
   };
 in
@@ -84,7 +101,7 @@ pkgs.testers.runNixOSTest {
       environment.GIT_CONFIG_VALUE_0 = "*";
       serviceConfig.RuntimeDirectory = "github";
       serviceConfig.RuntimeDirectoryPreserve = true;
-      serviceConfig.ExecStart = "${pkgs.python3}/bin/python ${./fake-github.py} ${certs}";
+      serviceConfig.ExecStart = "${pkgs.python3}/bin/python ${./fake-github.py} ${certs} ${self.rev or "none"} ${oberon}";
     };
     # For the deploy key.
     services.openssh = {
@@ -106,6 +123,7 @@ pkgs.testers.runNixOSTest {
   };
 
   testScript = vm.testScript ''
+    import base64
     import contextlib
 
     github.start()
@@ -330,6 +348,94 @@ pkgs.testers.runNixOSTest {
         status_has("galculator")
         tv.fail(f"{TV} oberon status | grep third")
         home()
+
+    def api(method, path, body):
+        send = body if body.startswith("@") else f"'{body}'"
+        return tv.succeed(f"{TV} curl -sS --fail-with-body --unix-socket /run/user/$(id -u tv)/oberon.sock -X {method} -H 'Content-Type: application/json' --data-binary {send} http://localhost/api/{path}")
+
+    def setup():
+        "What a person sees: the tiles in their order, and the look with its picture."
+        s = json.loads(api("GET", "state", ""))
+        return [(a["id"], a["name"], a.get("url")) for a in s["apps"]], s["style"]["id"], s["style"]["rev"]
+
+    def added():
+        s = json.loads(api("GET", "state", ""))
+        return [a["id"] for a in s["apps"] if a.get("installed") or a.get("shortcut")] + ["style"] * s["style"]["overridden"]
+
+    with part("An export has what was added on the TV"):
+        api("POST", "shortcuts", '{"name": "News", "url": "http://localhost/news", "icon": "globe"}')
+        api("POST", "shortcuts", '{"name": "A film", "url": "http://localhost/film", "icon": "film"}')
+        api("PUT", "wallpaper", "@${../internal/style/wallpaper.jpg}")
+        api("PATCH", "style", '{"style": "claude", "tune": {"for": "claude", "roundness": 30}, "dim": 40}')
+        api("POST", "env", '{"app": "", "name": "API_KEY", "value": "s3cret", "pin": "2468"}')
+        mine = setup()
+        print(mine, added())
+        assert added() == ["galculator", "web-news", "web-a-film", "style"], added()
+        export = json.loads(api("POST", "export", '{"pin": "2468"}'))
+        assert export["whole"] and export["files"] == ["configuration.nix", "flake.nix", "tv-wallpaper.jpg", "tv.nix"], export["files"]
+        assert "API_KEY" in " ".join(export["notes"])
+        with open(f"{disks}/export.zip", "wb") as f:
+            f.write(base64.b64decode(export["zip"]))
+        github.copy_from_host(f"{disks}/export.zip", "/root/export.zip")
+        print(github.succeed(
+            "mkdir /root/home && cd /root/home && ${pkgs.python3}/bin/python -m zipfile -e /root/export.zip . && head -50 *.nix",
+        ))
+        github.fail("grep -r s3cret /root/home")
+        github.succeed(
+            "git init --bare /omar/home.git && chown -R git /omar/home.git",
+            "cd /root/home && git init && git add -A && git commit -m export && git remote add origin /omar/home.git && git push origin main",
+        )
+
+    with part("The same TV follows it, and nothing is there twice"):
+        print(tv.succeed("echo yes | oberon store connect omar/home 2>&1", timeout=900 * slow))
+        home()
+        tv.wait_until_succeeds(f"{TV} oberon status | grep web-news", timeout=60 * slow)
+        assert setup() == mine, f"{setup()} {mine}"
+        assert added() == [], added()
+        tv.screenshot("tv-follows-export")
+
+    with part("What is added later goes into the same file"):
+        api("POST", "shortcuts", '{"name": "Radio", "url": "http://localhost/radio", "icon": "music"}')
+        export = json.loads(api("POST", "export", '{"pin": "2468"}'))
+        assert export["adds"] and export["files"] == ["tv.nix"], export
+        with open(f"{disks}/more.zip", "wb") as f:
+            f.write(base64.b64decode(export["zip"]))
+        github.copy_from_host(f"{disks}/more.zip", "/root/more.zip")
+        print(github.succeed("cd /root/home && ${pkgs.python3}/bin/python -m zipfile -e /root/more.zip . && git diff && git commit -am more && git push origin main"))
+        mine = setup()
+        store("sync")
+        home()
+        assert setup() == mine and added() == [], f"{setup()} {mine} {added()}"
+
+    with part("A new computer installed from it is the same"):
+        tv.shutdown()
+        stick.start()
+        stick.wait_for_unit("oberon-installer.service", timeout=300 * slow)
+        stick.wait_for_unit("cache.mount", timeout=60 * slow)
+        stick.wait_until_succeeds("curl -s https://github.com | grep 'Not Found'", timeout=60 * slow)
+
+        def ask(what, body, timeout=600):
+            return json.loads(stick.succeed(f"curl -sS --fail-with-body -H 'X-Oberon: installer' -d '{json.dumps(body)}' http://127.0.0.1:8096/api/{what}", timeout=timeout * slow))
+
+        look = ask("github/look", {"repo": "omar/home"})
+        repo = {"repo": "omar/home", "key": False, "output": look["best"], "commit": look["commit"]}
+        host = ask("github/check", repo)["host"]
+        disk = next(d for d in json.loads(stick.succeed("curl -s http://127.0.0.1:8096/api/disks")) if d["name"] == "TestDisk")
+        ask("install", {
+            "locale": "en_US", "keyboard": "us", "timezone": "Africa/Cairo", "name": host, "pin": "1357",
+            "password": "correct horse", "disk": disk["id"], "erase": disk["name"], "repo": repo,
+        })
+        installed(window=False)
+        stick.shutdown()
+        tv.start()
+        home()
+        tv.wait_until_succeeds(f"{TV} oberon status | grep web-radio", timeout=60 * slow)
+        assert setup() == mine and added() == [], f"{setup()} {mine} {added()}"
+        tv.succeed(f"{TV} oberon open galculator")
+        tv.wait_until_succeeds("pgrep -u tv galculator", timeout=60 * slow)
+        tv.succeed(f"{TV} oberon home")
+        pause(3)
+        tv.screenshot("tv-from-export")
 
     assert not failed, failed
   '';

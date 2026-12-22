@@ -17,7 +17,7 @@ var full = TV{
 	Sites: []Site{{ID: "web-news", Name: "News \"now\" ${x}\n", URL: "https://news.example/?a=1", Icon: "globe", Order: 1000}},
 	Style: []style.Setting{{Key: "style", Value: "claude"}, {Key: "styles.claude.colors.accent", Value: "#E0A040"}, {Key: "styles.claude.roundness", Value: 30, InConfig: true},
 		{Key: "wallpaper.image", Value: style.File{}}},
-	Picture: "wallpaper.jpg",
+	Picture: "tv-wallpaper.jpg",
 }
 
 func file(t *testing.T, tv TV, old string) string {
@@ -53,7 +53,7 @@ func TestFile(t *testing.T) {
   programs.oberon.style = "claude";
   programs.oberon.styles.claude.colors.accent = "#E0A040";
   programs.oberon.styles.claude.roundness = lib.mkForce 30;
-  programs.oberon.wallpaper.image = ./wallpaper.jpg;
+  programs.oberon.wallpaper.image = ./tv-wallpaper.jpg;
 }
 `
 	if !strings.HasSuffix(got, want) {
@@ -87,7 +87,7 @@ func TestFileKeepsWhatIsThere(t *testing.T) {
 		"startOnBoot = false; };\n  programs.oberon.apps.web-a = {",
 		// It replaces the line, so it needn't win over another.
 		"  programs.oberon.style = \"vercel\";\n",
-		"  programs.oberon.wallpaper.image = ./wallpaper.jpg;\n  programs.oberon.wallpaper.dim = 20;\n}\n",
+		"  programs.oberon.wallpaper.image = ./tv-wallpaper.jpg;\n  programs.oberon.wallpaper.dim = 20;\n}\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in\n%s", want, got)

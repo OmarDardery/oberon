@@ -70,7 +70,8 @@ func (d *Daemon) ExportConfig(ctx context.Context, pin string) (ConfigExport, er
 	style, picture, mime := d.look.Changes()
 	tv.Style = style
 	if picture != nil {
-		tv.Picture = "wallpaper." + strings.Replace(strings.TrimPrefix(mime, "image/"), "jpeg", "jpg", 1)
+		// By this name nix/options.nix takes it as it is.
+		tv.Picture = "tv-wallpaper." + strings.Replace(strings.TrimPrefix(mime, "image/"), "jpeg", "jpg", 1)
 		files = append(files, nixexport.File{Name: tv.Picture, Data: picture})
 	}
 

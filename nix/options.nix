@@ -166,11 +166,14 @@ let
 
   # A picture next to the config, or in the Nix store, becomes a JPEG no larger
   # than a 4K screen, so any format ImageMagick reads will do. Any other string
-  # is a file on the machine, which the daemon reads itself.
+  # is a file on the machine, which the daemon reads itself. One that the phone
+  # sent and an export wrote is small enough already.
   wallpaperFile =
     image:
     if image == null || image == "oberon" then
       image
+    else if lib.hasPrefix "tv-wallpaper." (baseNameOf image) then
+      "${image}"
     else if builtins.isPath image || lib.hasPrefix builtins.storeDir "${image}" then
       "${pkgs.runCommand "oberon-wallpaper.jpg" { nativeBuildInputs = [ pkgs.imagemagick ]; } ''
         magick "${image}[0]" -auto-orient -resize '3840x3840>' \
@@ -386,8 +389,6 @@ in
         build = "${cfg.package} ${toString cfg.extraPackages}";
         wallpaper = {
           image = wallpaperFile cfg.wallpaper.image;
-          # Tells the daemon when a picture sent from the phone is in the config now.
-          sha256 = if builtins.isPath cfg.wallpaper.image then builtins.hashFile "sha256" cfg.wallpaper.image else null;
           inherit (cfg.wallpaper) dim;
         };
         remote = { inherit (cfg.remote) compositorKeys; };

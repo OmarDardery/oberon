@@ -25,8 +25,6 @@ type Config struct {
 	Styles map[string]Tuning
 	// Image is the wallpaper: a PNG or JPEG file, ImageOwn, or empty for none.
 	Image string
-	// ImageSHA256 is that of the file which Image was made from, if known.
-	ImageSHA256 string
 	// Dim lays more of the background colour over the wallpaper than
 	// readable text needs, in percent.
 	Dim int

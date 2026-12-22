@@ -1,8 +1,7 @@
 package style
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
+	"bytes"
 	"maps"
 	"slices"
 	"strings"
@@ -73,7 +72,8 @@ func (m *Manager) without(o overrides) overrides {
 	if o.Dim != nil && *o.Dim == m.cfg.Dim {
 		o.Dim = nil
 	}
-	if o.Wallpaper == m.configChoice() || (o.Wallpaper == ImageUpload && m.uploadInConfig()) {
+	up, cfg := m.pics[ImageUpload], m.pics[ImageConfig]
+	if o.Wallpaper == m.configChoice() || (o.Wallpaper == ImageUpload && up != nil && cfg != nil && bytes.Equal(up.data, cfg.data)) {
 		o.Wallpaper = ""
 	}
 	var styles map[string]Tuning
@@ -100,15 +100,6 @@ func (m *Manager) without(o overrides) overrides {
 	}
 	o.Styles = styles
 	return o
-}
-
-func (m *Manager) uploadInConfig() bool {
-	p := m.pics[ImageUpload]
-	if p == nil || m.cfg.ImageSHA256 == "" {
-		return false
-	}
-	sum := sha256.Sum256(p.data)
-	return hex.EncodeToString(sum[:]) == m.cfg.ImageSHA256
 }
 
 // Settle saves what NewManager left out because the config has it.

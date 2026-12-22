@@ -102,7 +102,7 @@ rec {
         names = [d["name"] for d in json.loads(stick.succeed("curl -s http://127.0.0.1:8096/api/disks"))]
         press(stick, *["down"] * names.index("TestDisk"), "ret")
 
-    def installed():
+    def installed(window=True):
         started = time.monotonic()
         while True:
             job = json.loads(stick.succeed("curl -s http://127.0.0.1:8096/api/job"))
@@ -112,7 +112,8 @@ rec {
             if job["phase"] == "done":
                 break
             pause(5)
-        step("Done")
+        if window:
+            step("Done")
 
     tv = create_machine("""${computer false}""", name="tv")
     made.append(tv)

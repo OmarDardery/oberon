@@ -2,8 +2,6 @@ package style
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -455,12 +453,12 @@ func TestChangesMoveIntoTheConfig(t *testing.T) {
 	}
 	css := m.CSS()
 
-	// The exported config brings it all, with the picture made anew.
-	round, sum := 30, sha256.Sum256(ownWallpaper)
-	image := filepath.Join(t.TempDir(), "made.jpg")
+	// The exported config brings it all.
+	round := 30
+	image := filepath.Join(t.TempDir(), "tv-wallpaper.jpg")
 	os.WriteFile(image, ownWallpaper, 0o600)
 	cfg := Config{Style: "claude", Styles: map[string]Tuning{"claude": {Colors: map[string]string{"accent": "#E0A040"}, Roundness: &round, BodyFont: "Newsreader"}},
-		Image: image, ImageSHA256: hex.EncodeToString(sum[:]), Dim: 20}
+		Image: image, Dim: 20}
 	if m, err = NewManager(cfg, dir); err != nil {
 		t.Fatal(err)
 	}

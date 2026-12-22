@@ -1,5 +1,6 @@
 """What Oberon and Nix use of GitHub, for github-test.nix. One user, omar, has
-the private repository in /omar/tv.git.
+the private repository in /omar/tv.git and the public one in /omar/home.git.
+Oberon's own is there at one version: its commit and tarball are arguments.
 
 The test steers it with files in /run/github:
   approved   somebody typed the code
@@ -16,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs
 
 STATE = "/run/github/"
-REPO = "/omar/tv.git"
+CERTS, OBERON, OBERON_TAR = sys.argv[1:]
 
 
 def read(name, default=""):
@@ -27,8 +28,8 @@ def read(name, default=""):
         return default
 
 
-def git(*args):
-    return subprocess.run(["git", "-C", REPO, *args], check=True, capture_output=True).stdout
+def git(repo, *args):
+    return subprocess.run(["git", "-C", f"/omar/{repo}.git", *args], check=True, capture_output=True).stdout
 
 
 def grant():
@@ -76,7 +77,13 @@ class Handler(BaseHTTPRequestHandler):
         if token and token not in read("valid").split()[:1]:
             return self.send({"message": "Bad credentials"}, 401)
         path = self.path.split("?")[0]
-        if not token:
+        if path.startswith("/repos/OmarDardery/oberon/commits/"):
+            return self.send({"sha": OBERON, "commit": {"tree": {"sha": OBERON}}})
+        if path.startswith("/repos/OmarDardery/oberon/tarball/"):
+            with open(OBERON_TAR, "rb") as f:
+                return self.send(f.read(), kind="application/x-gzip")
+        repo, _, rest = path.removeprefix("/repos/omar/").partition("/")
+        if not token and repo != "home":
             # A private repository looks like none.
             return self.send({"message": "Not Found"}, 404)
         if path == "/user":
@@ -85,21 +92,21 @@ class Handler(BaseHTTPRequestHandler):
             return self.send({"installations": [{"id": 7}]})
         if path == "/user/installations/7/repositories":
             return self.send({"repositories": [{"full_name": "omar/tv", "private": True}]})
-        if path.startswith("/repos/omar/tv/commits/"):
-            ref = path.rsplit("/", 1)[1]
+        if repo in ("tv", "home") and rest.startswith("commits/"):
+            ref = rest.removeprefix("commits/")
             try:
-                rev, tree = git("rev-parse", f"{ref}^{{commit}}", f"{ref}^{{tree}}").decode().split()
+                rev, tree = git(repo, "rev-parse", f"{ref}^{{commit}}", f"{ref}^{{tree}}").decode().split()
             except subprocess.CalledProcessError:
                 return self.send({"message": "No commit found"}, 422)
             return self.send({"sha": rev, "commit": {"tree": {"sha": tree}}})
-        if path.startswith("/repos/omar/tv/tarball/"):
-            rev = path.rsplit("/", 1)[1]
-            return self.send(git("archive", "--format=tar.gz", f"--prefix=omar-tv-{rev[:7]}/", rev), kind="application/x-gzip")
+        if repo in ("tv", "home") and rest.startswith("tarball/"):
+            rev = rest.removeprefix("tarball/")
+            return self.send(git(repo, "archive", "--format=tar.gz", f"--prefix=omar-{repo}-{rev[:7]}/", rev), kind="application/x-gzip")
         self.send({"message": "Not Found"}, 404)
 
 
 server = ThreadingHTTPServer(("", 443), Handler)
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-context.load_cert_chain(sys.argv[1] + "/cert.pem", sys.argv[1] + "/key.pem")
+context.load_cert_chain(CERTS + "/cert.pem", CERTS + "/key.pem")
 server.socket = context.wrap_socket(server.socket, server_side=True)
 server.serve_forever()

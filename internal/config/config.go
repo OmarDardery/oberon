@@ -110,8 +110,6 @@ type Wallpaper struct {
 	// Image is the full path of a PNG or JPEG file, or "oberon" for the
 	// picture that comes with Oberon. Empty means no wallpaper.
 	Image string `json:"image"`
-	// SHA256 is that of the file in the config that Image was made from.
-	SHA256 string `json:"sha256"`
 	// Dim is the least the picture is dimmed, in percent. Oberon dims it
 	// as far as readable text needs anyway.
 	Dim int `json:"dim"`
@@ -119,7 +117,7 @@ type Wallpaper struct {
 
 // StyleConfig is the style part of the config.
 func (c *Config) StyleConfig() style.Config {
-	return style.Config{Style: c.Style, Styles: c.Styles, Image: c.Wallpaper.Image, ImageSHA256: c.Wallpaper.SHA256, Dim: c.Wallpaper.Dim}
+	return style.Config{Style: c.Style, Styles: c.Styles, Image: c.Wallpaper.Image, Dim: c.Wallpaper.Dim}
 }
 
 // Screensaver config.
