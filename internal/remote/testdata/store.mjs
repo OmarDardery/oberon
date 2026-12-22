@@ -64,6 +64,14 @@ await until(`document.querySelector('#tiles [data-id=vlc] img').naturalWidth > 0
 await shot('tv-home');
 await done('installed');
 
+// The remote's Home leaves the store at once, from any depth.
+await press('Enter');
+await until(`!document.getElementById('store').hidden && document.querySelectorAll('.app-card').length > 5`);
+await press('Enter');
+await until(shown('menu'));
+await done('press home');
+await until(`document.getElementById('store').hidden && document.getElementById('menu').hidden`);
+
 // Remove it from its tile's options.
 await js(`document.querySelector('#tiles [data-id=vlc]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))`);
 await until(shown('menu'));

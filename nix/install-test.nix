@@ -172,7 +172,7 @@ pkgs.testers.runNixOSTest {
         print(tv.succeed("oberon store status"))
         tv.succeed("oberon store status | grep 'install Galculator: done'")
         print(tv.succeed("cat /etc/nixos/apps.json"))
-        press(tv, "esc", "esc")
+        tv.succeed(f"{TV} oberon home")
         pause(3)
         tv.screenshot("tv-home-with-app")
 

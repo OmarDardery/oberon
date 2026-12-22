@@ -68,8 +68,10 @@ function toast(text, good = false) {
 function connect() {
   const es = new EventSource('/api/events?token=' + encodeURIComponent(token));
   es.addEventListener('state', (e) => {
+    const homes = state?.homes;
     state = JSON.parse(e.data);
     render();
+    if (homes !== undefined && state.homes !== homes) backToTiles();
   });
   es.onerror = () => setStatus('Reconnecting…');
 }
@@ -379,6 +381,13 @@ function closeStore() {
   $('store').hidden = true;
   focusKey = 'act:store';
   render();
+}
+
+// Home leaves whatever covers the tiles.
+function backToTiles() {
+  if (menu) closeMenu();
+  if (pin) closePIN();
+  if (!$('store').hidden) closeStore();
 }
 
 async function searchStore(q, cat, more = false) {

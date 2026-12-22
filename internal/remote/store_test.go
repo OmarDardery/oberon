@@ -203,6 +203,10 @@ func TestStorePages(t *testing.T) {
 	j.Phase, j.Note = "done", "It’s on the home screen."
 	f.set(func(st *store.Status) { st.Job = &j; st.Installed = map[string]string{"vlc": "vlc"}; st.Restart = true })
 	step("installed")
+	step("press home")
+	if err := e.d.Home(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	step("remove")
 	if f.asked() != "install vlc, remove vlc" {
 		t.Errorf("the service got %q", f.asked())

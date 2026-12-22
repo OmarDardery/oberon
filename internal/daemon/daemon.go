@@ -78,6 +78,7 @@ type Daemon struct {
 	// nav counts requests to show something. An Open that is still waiting
 	// for its window gives up when a newer request came in.
 	nav   uint64
+	homes int                  // how often Home was pressed
 	blank map[string]blankPage // web apps whose page hasn't loaded, by app ID
 
 	// The home screen page gets a one-time boot token on its command line
@@ -710,6 +711,9 @@ func (d *Daemon) Open(ctx context.Context, id string) error {
 // Home shows the home screen.
 func (d *Daemon) Home(ctx context.Context) error {
 	d.newNav()
+	d.mu.Lock()
+	d.homes++
+	d.mu.Unlock()
 	return d.switchTo(ctx, config.HomeWorkspace)
 }
 
@@ -1359,8 +1363,11 @@ type AppState struct {
 
 // State is what /api/state returns.
 type State struct {
-	Title       string            `json:"title"`
-	View        string            `json:"view"`
+	Title string `json:"title"`
+	View  string `json:"view"`
+	// Homes counts presses of Home, so the home screen goes back to its tiles
+	// from its own pages too.
+	Homes       int               `json:"homes"`
 	Apps        []AppState        `json:"apps"`
 	ScreenOn    bool              `json:"screenOn"`
 	Dimmed      bool              `json:"dimmed"`
@@ -1395,6 +1402,7 @@ func (d *Daemon) Snapshot(withCode bool) State {
 	defer d.mu.Unlock()
 	view := d.viewLocked()
 	s := State{
+		Homes:       d.homes,
 		Title:       d.cfg.Title,
 		View:        view,
 		ScreenOn:    d.screenOnLocked(),
