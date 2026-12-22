@@ -9,6 +9,8 @@ let
   cfg = config.programs.oberon;
 in
 {
+  imports = [ ./pc.nix ];
+
   programs.oberon = {
     enable = true;
     # Phones on the home network are the remote.
@@ -37,15 +39,8 @@ in
     };
   };
 
-  # Any PC: firmware for Wi-Fi, graphics and processors, as far as its licence
-  # lets it be passed on.
+  # Any PC: firmware for Wi-Fi, graphics and processors.
   hardware.enableRedistributableFirmware = mkDefault true;
-  nixpkgs.overlays = [
-    (final: prev: {
-      linux-firmware = final.callPackage ./firmware.nix { inherit (prev) linux-firmware; };
-      microcode-amd = prev.microcode-amd.override { inherit (prev) linux-firmware; };
-    })
-  ];
   hardware.graphics.enable = mkDefault true;
   hardware.bluetooth.enable = mkDefault true;
   services.fwupd.enable = mkDefault false;
@@ -67,17 +62,7 @@ in
   # Every language, ready made; a list of some would be compiled on the TV.
   i18n.extraLocales = mkDefault "all";
 
-  nix.settings = {
-    experimental-features = [ "nix-command" "flakes" ];
-    auto-optimise-store = mkDefault true;
-    # Nix would rather make small files again than fetch them, for which it
-    # needs a compiler and more. The stick has the files, but not those tools.
-    always-allow-substitutes = true;
-    # Umbriel ready made, from its developers. Without it the TV compiles it
-    # itself after an update.
-    extra-substituters = [ "https://noctalia.cachix.org" ];
-    extra-trusted-public-keys = [ "noctalia.cachix.org-1:pCOR47nnMEo5thcxNDtzWpOxNFQsBRglJzxWPp3dkU4=" ];
-  };
+  nix.settings.auto-optimise-store = mkDefault true;
   # Old versions stay in the start menu for two weeks.
   nix.gc = {
     automatic = mkDefault true;

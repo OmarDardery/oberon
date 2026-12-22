@@ -36,7 +36,7 @@
           all = input: [ "${input}" ] ++ nixpkgs.lib.concatMap all (builtins.attrValues (input.inputs or { }));
         in
         nixpkgs.lib.unique (all self);
-      installer = import ./nix/installer.nix { inherit nixpkgs self lock; };
+      installer = import ./nix/installer.nix { inherit nixpkgs self lock; umbriel = umbrielFor; };
       homeModule =
         { pkgs, ... }@args: import ./nix/home-module.nix { package = packageFor pkgs; } args;
     in

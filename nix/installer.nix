@@ -3,7 +3,7 @@
 # The test in install-test.nix makes its own ISO with `live` and `extra`:
 # modules for the live system, and a path in Oberon's sources that is imported
 # into the installed one.
-{ nixpkgs, self, lock }:
+{ nixpkgs, self, lock, umbriel }:
 { live ? [ ], extra ? null }:
 
 let
@@ -33,9 +33,9 @@ let
 in
 lib.nixosSystem {
   modules = [
-    self.nixosModules.os
     { nixpkgs.hostPlatform = "x86_64-linux"; }
     (import ./iso.nix {
+      inherit self umbriel;
       template = pkgs.callPackage ./template.nix { inherit self lock extra; };
       systems = map installed [
         {
