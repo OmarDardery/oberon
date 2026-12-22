@@ -24,6 +24,7 @@ import (
 	"github.com/OmarDardery/oberon/internal/config"
 	"github.com/OmarDardery/oberon/internal/daemon"
 	"github.com/OmarDardery/oberon/internal/remote"
+	"github.com/OmarDardery/oberon/internal/style"
 	"github.com/OmarDardery/oberon/internal/umbriel"
 	"github.com/OmarDardery/oberon/internal/wl"
 )
@@ -51,6 +52,8 @@ Usage:
   oberon screen idle              for idle services: off, but not during a hold
   oberon hold REASON SECONDS      keep the screen on (0 seconds releases)
   oberon screensaver on|off       idle hooks for Noctalia's idle service
+  oberon style                    show the style in use and the others
+  oberon style NAME | reset       change the style, or go back to the config's
   oberon pair                     show a pairing code on the TV and print it
   oberon devices                  list paired phones
   oberon unpair NAME|ID|--all     forget a paired phone, or every one
@@ -367,6 +370,15 @@ func runClient(cmd string, args []string) error {
 			return errors.New("usage: oberon screensaver on|off")
 		}
 		r = req{"POST", "/api/screensaver", map[string]bool{"on": args[0] == "on"}}
+	case "style":
+		switch {
+		case len(args) == 0:
+			r = req{"GET", "/api/style", nil}
+		case args[0] == "reset":
+			r = req{"DELETE", "/api/style", nil}
+		default:
+			r = req{"PATCH", "/api/style", map[string]string{"style": args[0]}}
+		}
 	case "pair":
 		r = req{"POST", "/api/pair/start", struct{}{}}
 	case "devices":
@@ -391,6 +403,8 @@ func runClient(cmd string, args []string) error {
 	switch cmd {
 	case "status":
 		return printStatus(out)
+	case "style":
+		return printStyle(out)
 	case "pair":
 		var p struct {
 			Code string `json:"code"`
@@ -467,6 +481,32 @@ func unpairOne(which string) error {
 	}
 	if n == 0 {
 		return fmt.Errorf("no paired phone named %q; see oberon devices", which)
+	}
+	return nil
+}
+
+// printStyle lists the styles and marks the one in use.
+func printStyle(raw []byte) error {
+	var s style.Settings
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return err
+	}
+	for _, st := range s.Styles {
+		mark, note := " ", ""
+		if st.ID == s.Style {
+			mark = "*"
+		}
+		if st.ID == s.ConfigStyle {
+			note = " (set in the config)"
+		}
+		fmt.Printf("%s %-10s %s%s\n", mark, st.ID, st.Label, note)
+	}
+	fmt.Printf("wallpaper: %s, dimmed %d%%\n", s.Wallpaper.Choice, s.Wallpaper.Dimmed)
+	if s.Overridden {
+		fmt.Println("Changed from the config; `oberon style reset` goes back.")
+	}
+	for _, w := range s.Warnings {
+		fmt.Println("warning:", w)
 	}
 	return nil
 }

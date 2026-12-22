@@ -70,7 +70,7 @@ Checked against the [IPC reference](https://docs.noctalia.dev/umbriel/ipc/), the
 | Need | Umbriel feature | Status |
 |---|---|---|
 | Know which windows and workspaces exist, which is focused, fullscreen flags, PIDs | `subscribe` to `windows`, `workspaces`, `outputs` (full snapshots) | Confirmed in docs |
-| Follow the shell's colours in the remote UI | `subscribe` to `theme` | Family confirmed, payload not documented |
+| Follow the shell's colours in the remote UI | `subscribe` to `theme` | Not used; the styles have their own palettes |
 | Show an app | `workspace-switch <name>` | Confirmed |
 | Go home | `workspace-switch home` | Confirmed |
 | Put a stray window on its app's workspace | `window-move-to-workspace-silent` | Confirmed (CLI form; JSON field names to check) |
@@ -185,7 +185,7 @@ The daemon listens on `127.0.0.1:<port>` and on `$XDG_RUNTIME_DIR/oberon.sock` (
 
 ## Phone remote
 
-Plain JS, mobile-first. Colours come from Umbriel's `theme` event when its payload carries them, so the remote matches the user's Noctalia theme; otherwise a neutral dark default. Screens:
+Plain JS, mobile-first. Colours come from the style in use (`internal/style`), served as `/theme.css` to the TV page and the remote. Umbriel's `theme` event is not used for this: it carries only Umbriel's own few colours, and Noctalia doesn't run in the Oberon session. Screens:
 
 1. **Pair**: enter the 6-digit code shown on the screen.
 2. **Home**: app grid and a "now showing" bar with Home.

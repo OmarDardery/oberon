@@ -2,6 +2,8 @@ package remote
 
 import (
 	"bufio"
+	"bytes"
+	"image"
 	"io"
 	"os"
 	"os/exec"
@@ -20,7 +22,7 @@ func TestPhonePage(t *testing.T) {
 		t.Skip("OBERON_CHROMIUM is not set")
 	}
 	e := setup(t)
-	cmd := exec.Command("node", "testdata/page.mjs", chromium, e.srv.URL+"/", e.pair())
+	cmd := exec.Command("node", "testdata/page.mjs", chromium, e.srv.URL+"/", e.pair(), e.d.NewHomeBoot())
 	cmd.Stderr = os.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	in, _ := cmd.StdinPipe()
@@ -65,5 +67,23 @@ func TestPhonePage(t *testing.T) {
 		if got := step(s.name); got != s.want {
 			t.Errorf("%s: the TV got %q, want %q", s.name, got, s.want)
 		}
+	}
+	look := e.d.Look()
+	step("style")
+	if st := look.State(); st.ID != "vercel" {
+		t.Errorf("style: %+v", st)
+	}
+	step("picture")
+	data, _, _ := look.Picture(false)
+	if c, format, err := image.DecodeConfig(bytes.NewReader(data)); err != nil || format != "jpeg" || c.Width != 3840 || c.Height != 1920 {
+		t.Errorf("the phone sent a %s of %d by %d (%v)", format, c.Width, c.Height, err)
+	}
+	step("tv")
+	if st := look.State(); st.ID != "wallpaper" || !st.Wallpaper {
+		t.Errorf("tv: %+v", st)
+	}
+	step("reset")
+	if st := look.State(); st.ID != "noctalia" || st.Overridden {
+		t.Errorf("reset: %+v", st)
 	}
 }

@@ -1,8 +1,8 @@
 // Oberon remote service worker. It keeps the remote's own files so the app
 // opens instantly and shows its "can't reach the TV" state when offline.
 // The API is never cached: state and input always go to the daemon.
-const CACHE = 'oberon-remote-v1';
-const SHELL = ['/', '/app.js', '/style.css', '/icons.js', '/manifest.json', '/icon.svg', '/icon-192.png', '/icon-512.png'];
+const CACHE = 'oberon-remote-v2';
+const SHELL = ['/', '/app.js', '/style.js', '/theme.js', '/style.css', '/theme.css', '/icons.js', '/fonts/fonts.css', '/fonts/geist.woff2', '/manifest.json', '/icon.svg', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -21,13 +21,15 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith('/api/') || url.pathname.startsWith('/tv/')) {
     return;
   }
+  // The stylesheet of the style in use has its revision in the address; keep one.
+  const key = url.pathname === '/theme.css' ? '/theme.css' : e.request;
   // Network first, so a daemon update shows up at once; the cache is the fallback.
   e.respondWith(
     fetch(e.request)
       .then((res) => {
         if (res.ok) {
           const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put(e.request, copy));
+          caches.open(CACHE).then((c) => c.put(key, copy));
         }
         return res;
       })

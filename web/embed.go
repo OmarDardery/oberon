@@ -4,7 +4,7 @@ package web
 
 import "embed"
 
-// FS holds remote/ and tv/.
+// FS holds remote/, tv/ and the fonts/ they share.
 //
-//go:embed remote tv
+//go:embed remote tv fonts
 var FS embed.FS

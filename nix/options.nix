@@ -88,6 +88,72 @@ let
     }
   );
 
+  styleNames = [ "noctalia" "claude" "vercel" "dardery" "wallpaper" ];
+
+  styleColors = {
+    background = "Behind everything.";
+    surface = "Tiles, buttons and cards.";
+    raised = "Pressed buttons.";
+    line = "Borders.";
+    text = "Main text.";
+    muted = "Secondary text.";
+    accent = "The selected button, OK, and marks such as the running dot.";
+    onAccent = "Text on the accent. Follows the accent if only that is set.";
+    ring = "The ring around the selected tile.";
+    error = "Errors and buttons that remove something.";
+  };
+
+  # A look, tuned. Everything left at null keeps the look's own value.
+  look = types.submodule {
+    options = {
+      colors = lib.mapAttrs (
+        _: description:
+        mkOption {
+          type = types.nullOr (types.strMatching "#[0-9A-Fa-f]{6}");
+          default = null;
+          example = "#F7E9A8";
+          inherit description;
+        }
+      ) styleColors;
+      roundness = mkOption {
+        type = types.nullOr (types.ints.between 0 100);
+        default = null;
+        description = "How round corners are, from 0 (square) to 100.";
+      };
+      headingFont = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        example = "Newsreader";
+        description = ''
+          Font of the title and other headings. Geist, Geist Mono and Newsreader
+          come with Oberon. Add any other to `fonts.packages`; phones that don't
+          have it show Geist.
+        '';
+      };
+      bodyFont = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        example = "system-ui";
+        description = "Font of all other text, see `headingFont`.";
+      };
+    };
+  };
+
+  # A picture next to the config, or in the Nix store, becomes a JPEG no larger
+  # than a 4K screen, so any format ImageMagick reads will do. Any other string
+  # is a file on the machine, which the daemon reads itself.
+  wallpaperFile =
+    image:
+    if image == null || image == "oberon" then
+      image
+    else if builtins.isPath image || lib.hasPrefix builtins.storeDir "${image}" then
+      "${pkgs.runCommand "oberon-wallpaper.jpg" { nativeBuildInputs = [ pkgs.imagemagick ]; } ''
+        magick "${image}[0]" -auto-orient -resize '3840x3840>' \
+          -background black -alpha remove -strip -quality 90 jpg:$out
+      ''}"
+    else
+      image;
+
   dropNulls = lib.filterAttrsRecursive (_: v: v != null);
 in
 {
@@ -185,6 +251,48 @@ in
       description = "Apps on the home screen, keyed by ID (lowercase letters, digits, dashes).";
     };
 
+    style = mkOption {
+      type = types.enum styleNames;
+      default = "noctalia";
+      example = "claude";
+      description = ''
+        The look of the home screen and the remote: noctalia, claude, vercel,
+        dardery (navy and cream), or wallpaper, which takes its colours from
+        `wallpaper.image`. The remote and the home screen can choose another
+        one on top of this, until it is reset there.
+      '';
+    };
+
+    styles = lib.genAttrs styleNames (
+      name:
+      mkOption {
+        type = look;
+        default = { };
+        description = "Changes to the ${name} look, for when it is in use.";
+      }
+    );
+
+    wallpaper.image = mkOption {
+      type = types.nullOr (types.either (types.enum [ "oberon" ]) types.path);
+      default = null;
+      example = lib.literalExpression "./wallpaper.png";
+      description = ''
+        Picture behind the home screen, in every look: a file next to your
+        config, a path on the machine as a string (PNG or JPEG), or "oberon"
+        for the one that comes with Oberon. The wallpaper look uses that one
+        too when this is null.
+      '';
+    };
+
+    wallpaper.dim = mkOption {
+      type = types.ints.between 0 100;
+      default = 0;
+      description = ''
+        How much of the background colour lies over the wallpaper at least, in
+        percent. Oberon always uses as much as readable text needs.
+      '';
+    };
+
     screensaver.app = mkOption {
       type = types.nullOr types.str;
       default = null;
@@ -234,7 +342,11 @@ in
     cfg:
     (pkgs.formats.json { }).generate "oberon-config.json" (
       lib.recursiveUpdate (dropNulls {
-        inherit (cfg) title browser publicURL allowedHosts;
+        inherit (cfg) title browser publicURL allowedHosts style styles;
+        wallpaper = {
+          image = wallpaperFile cfg.wallpaper.image;
+          inherit (cfg.wallpaper) dim;
+        };
         remote = { inherit (cfg.remote) compositorKeys; };
         output = cfg.output;
         listen = "${cfg.listenAddress}:${toString cfg.port}";

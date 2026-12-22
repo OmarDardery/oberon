@@ -4,6 +4,7 @@
 // handling: arrows move, Enter opens, the Menu key opens options, Escape
 // (the remote's Back) closes whatever is open.
 import { iconSVG, esc } from '../icons.js';
+import { followTheme, wallpaperURL } from '../theme.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -83,7 +84,7 @@ const apps = () => (state?.apps || []).filter((a) => !a.hidden);
 const appById = (id) => (state?.apps || []).find((a) => a.id === id);
 
 function tileHTML(a, row) {
-  return `<div class="tile nav" role="button" tabindex="-1" data-row="${row}" data-key="${row}:${esc(a.id)}" data-id="${esc(a.id)}"${a.color ? ` style="--accent:${esc(a.color)}"` : ''}>
+  return `<div class="tile nav" role="button" tabindex="-1" data-row="${row}" data-key="${row}:${esc(a.id)}" data-id="${esc(a.id)}"${a.color ? ` style="--app:${esc(a.color)}"` : ''}>
     ${iconSVG(a.icon, a.name)}<div class="name">${esc(a.name)}</div><span class="dot" hidden></span></div>`;
 }
 
@@ -105,6 +106,7 @@ function render() {
   if (!state) return;
   $('title').textContent = state.title || 'Oberon';
   document.title = state.title || 'Oberon';
+  if (followTheme(state.style)) paintWallpaper();
 
   const all = apps();
   const tiles = $('tiles');
@@ -141,6 +143,20 @@ function render() {
   if (!state.connected) setStatus('Waiting for Umbriel');
   else if (!state.keyboard) setStatus('Remote keys unavailable');
   else setStatus('');
+}
+
+// The new wallpaper is loaded first, so the old one stays until it is there.
+async function paintWallpaper() {
+  const style = state.style;
+  let url = '';
+  if (style.wallpaper) {
+    const img = new Image();
+    img.src = url = new URL(wallpaperURL(style, token), location.href).href;
+    await img.decode().catch(() => (url = ''));
+  }
+  if (state.style.rev !== style.rev) return; // changed again meanwhile
+  document.body.style.setProperty('--wallpaper', url ? `url("${url}")` : 'none');
+  document.body.classList.toggle('wallpapered', !!url);
 }
 
 function keyOf(el) {
@@ -235,6 +251,8 @@ function choose(el) {
       return act('Couldn’t start pairing', () => api('/api/pair/start', {}));
     case 'overview':
       return act('Couldn’t open the overview', () => api('/api/overview', {}));
+    case 'style':
+      return openStyleMenu();
     case 'screen-off':
       return act('Couldn’t turn the screen off', () => api('/api/screen', { action: 'off' }));
   }
@@ -259,15 +277,37 @@ function openMenu(el) {
     });
   }
   items.push({ label: 'Cancel', run: () => {} });
-  menu = { items, index: 0 };
-  $('menu-title').textContent = a.name;
+  showMenu(a.name, items);
+}
+
+// The wallpaper and the fine-tuning are in the remote's settings.
+function openStyleMenu() {
+  const { id, styles, overridden } = state.style;
+  const items = styles.map((s) => ({
+    label: s.label,
+    on: s.id === id,
+    run: () => act('Couldn’t change the style', () => api('/api/style', { style: s.id }, 'PATCH')),
+  }));
+  if (overridden) {
+    items.push({
+      label: 'Reset to the NixOS settings',
+      run: () => act('Couldn’t reset the style', () => api('/api/style', undefined, 'DELETE')),
+    });
+  }
+  items.push({ label: 'Cancel', run: () => {} });
+  showMenu('Style', items, Math.max(0, items.findIndex((it) => it.on)));
+}
+
+function showMenu(title, items, index = 0) {
+  menu = { items, index };
+  $('menu-title').textContent = title;
   $('menu').hidden = false;
   paintMenu();
 }
 
 function paintMenu() {
   $('menu-items').innerHTML = menu.items
-    .map((it, i) => `<button class="menu-item${i === menu.index ? ' focused' : ''}${it.danger ? ' danger' : ''}" data-i="${i}">${esc(it.label)}</button>`)
+    .map((it, i) => `<button class="menu-item${i === menu.index ? ' focused' : ''}${it.danger ? ' danger' : ''}${it.on ? ' on' : ''}" data-i="${i}">${esc(it.label)}</button>`)
     .join('');
 }
 

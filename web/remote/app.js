@@ -4,6 +4,8 @@
 // WebSocket (/api/ws), so touchpad moves don't each pay for an HTTP request;
 // when the socket is down, keys and text fall back to plain POSTs.
 import { iconSVG, esc, ICON_NAMES } from './icons.js';
+import { followTheme } from './theme.js';
+import { initStyle, styleChanged } from './style.js';
 
 const $ = (id) => document.getElementById(id);
 let token = localStorage.getItem('oberon-token') || '';
@@ -28,10 +30,11 @@ function saveSettings() {
 // ---------- API ----------
 
 async function api(path, body, method) {
+  const file = body instanceof Blob;
   const res = await fetch(path, {
     method: method || (body === undefined ? 'GET' : 'POST'),
-    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': file ? body.type : 'application/json' },
+    body: body === undefined || file ? body : JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
   if (res.status === 401) {
@@ -224,13 +227,15 @@ const key = (k) => send({ t: 'key', k });
 
 function render() {
   if (!state) return;
+  followTheme(state.style);
+  styleChanged(state.style);
   $('tv-title').textContent = state.title || 'Oberon';
   const showing = state.apps.find((a) => a.showing);
   let now = showing ? showing.name : state.view === 'home' ? 'Home' : 'Something else';
   if (state.screensaver) now = 'Screensaver';
   if (!state.screenOn) now = 'Screen off';
   $('now').textContent = now;
-  $('power').style.color = state.screenOn ? 'var(--cream)' : 'var(--muted)';
+  $('power').style.color = state.screenOn ? 'var(--text)' : 'var(--muted)';
 
   // State arrives many times a second while windows move. Rebuild the list
   // only when the apps change, and update each row in place otherwise, so a
@@ -693,6 +698,10 @@ if (!window.isSecureContext) {
 if ('serviceWorker' in navigator && window.isSecureContext) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
 }
+
+// ---------- Style ----------
+
+initStyle({ api, toast, getToken: () => token });
 
 // ---------- Boot ----------
 
