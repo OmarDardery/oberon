@@ -81,6 +81,8 @@ func main() {
 		err = runStore(args)
 	case "store-service":
 		err = runStoreService(args)
+	case "installer":
+		err = runInstaller(args)
 	case "version", "--version":
 		fmt.Println("oberon", version)
 	case "help", "-h", "--help":
