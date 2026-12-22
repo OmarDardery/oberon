@@ -53,6 +53,8 @@ type Daemon struct {
 	look *style.Manager
 	// store is nil when installing apps is turned off.
 	store *storeSide
+	// ReadConfig reads the config again, with the installed apps.
+	ReadConfig func() (*config.Config, error)
 
 	inMu  sync.Mutex
 	input Input // nil until connected
@@ -1352,8 +1354,9 @@ type AppState struct {
 	Web      bool   `json:"web"`
 	Hidden   bool   `json:"hidden,omitempty"`
 	Shortcut bool   `json:"shortcut,omitempty"`
-	// Installed apps can be removed from the TV and the remote.
-	Installed bool `json:"installed,omitempty"`
+	// Installed is the package of an app that was added on the TV, which can
+	// be removed from the TV and the remote. Others are in the Nix config.
+	Installed string `json:"installed,omitempty"`
 	// Picture means that /api/apps/ID/icon has the app's own icon.
 	Picture bool   `json:"picture,omitempty"`
 	URL     string `json:"url,omitempty"`

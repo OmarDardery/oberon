@@ -1,7 +1,7 @@
-// Package store installs and removes apps from nixpkgs. A root service
-// changes one JSON file next to the machine's Nix config and rebuilds the
-// system; the daemon, which has no such rights, asks it to over a local
-// socket. See docs/os.md.
+// Package store installs and removes apps from nixpkgs, and updates the system.
+// A root service puts apps into a Nix profile of their own, with `nix profile
+// add`, next to the system and its config; the daemon, which has no such
+// rights, asks it to over a local socket. See docs/os.md.
 package store
 
 import (
@@ -28,6 +28,18 @@ type CatalogApp struct {
 	Unfree bool `json:"unfree,omitempty"`
 	// Only names the one kind of machine it runs on, if not both.
 	Only string `json:"only,omitempty"`
+	// Config is what the Nix config must say for it. Such an app changes the
+	// system itself, which a profile can't.
+	Config string `json:"config,omitempty"`
+}
+
+// needsConfig are the apps that don't work from a profile, with the lines they
+// need in the Nix config.
+var needsConfig = map[string]string{
+	"steam":             "nixpkgs.config.allowUnfree = true;\nprograms.steam.enable = true;\nprograms.oberon.apps.steam.package = pkgs.steam;",
+	"virtualbox":        "virtualisation.virtualbox.host.enable = true;\nprograms.oberon.apps.virtualbox.package = pkgs.virtualbox;",
+	"waydroid":          "virtualisation.waydroid.enable = true;\nprograms.oberon.apps.waydroid.package = pkgs.waydroid;",
+	"waydroid-nftables": "virtualisation.waydroid.enable = true;\nprograms.oberon.apps.waydroid.package = pkgs.waydroid;",
 }
 
 //go:embed catalog.json
@@ -116,6 +128,7 @@ func newCatalog(list []CatalogApp, system string) *Catalog {
 		if a.Only != "" && a.Only != system {
 			continue
 		}
+		a.Config = needsConfig[a.ID]
 		c.apps = append(c.apps, a)
 		c.byID[a.ID] = a
 		c.words[a.ID] = strings.ToLower(a.Name + " " + a.ID + " " + a.Summary)
@@ -200,19 +213,5 @@ func (c *Catalog) score(a CatalogApp, words []string) int {
 }
 
 // packagePattern is a nixpkgs attribute path. It is stricter than Nix, so a
-// name can't break out of the JSON file or a command line.
+// name can't break out of a command line.
 var packagePattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_+-]*(\.[A-Za-z0-9_][A-Za-z0-9_+-]*){0,3}$`)
-
-var slug = regexp.MustCompile(`[^a-z0-9]+`)
-
-// AppID makes a home screen ID from a package name.
-func AppID(pkg string) string {
-	id := strings.Trim(slug.ReplaceAllString(strings.ToLower(pkg[strings.LastIndex(pkg, ".")+1:]), "-"), "-")
-	if len(id) > 28 {
-		id = strings.TrimRight(id[:28], "-")
-	}
-	if id == "" || id == "home" {
-		id = "app-" + id
-	}
-	return strings.TrimSuffix(id, "-")
-}

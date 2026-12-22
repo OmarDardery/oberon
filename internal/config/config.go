@@ -16,6 +16,7 @@ import (
 	"sync"
 
 	"github.com/OmarDardery/oberon/internal/desktop"
+	"github.com/OmarDardery/oberon/internal/profile"
 	"github.com/OmarDardery/oberon/internal/style"
 )
 
@@ -92,6 +93,11 @@ type Store struct {
 	Icons string `json:"icons"`
 	// System is the kind of machine, such as "x86_64-linux".
 	System string `json:"system"`
+	// Nixpkgs is the nixpkgs this system was built from. Installed apps come
+	// from the same one.
+	Nixpkgs string `json:"nixpkgs"`
+	// Profile is the Nix profile that the service installs apps into.
+	Profile string `json:"profile"`
 }
 
 // Wallpaper config. The remote can replace both values.
@@ -186,9 +192,9 @@ type App struct {
 	// Program is the name of the package's main program, which picks the
 	// right menu entry when it has several.
 	Program string `json:"program"`
-	// Installed marks an app from the file that the app installer writes. It
-	// can be removed from the remote and the TV.
-	Installed bool `json:"installed"`
+	// Installed is the package in nixpkgs of an app that was added on the TV
+	// and not in the config. It can be removed from the remote and the TV.
+	Installed string `json:"-"`
 	// IconFile is the picture that comes with the package, if any.
 	IconFile string `json:"-"`
 	// Shortcut marks a website added from the remote, not from the config.
@@ -320,13 +326,6 @@ func (c *Config) fill() error {
 			errs = append(errs, errors.New(`app "home": the ID "home" is reserved`))
 		}
 		if err := a.fromPackage(); err != nil {
-			if a.Installed {
-				// Don't take the whole TV down for it; an update can
-				// change a package.
-				c.Warnings = append(c.Warnings, fmt.Sprintf("app %q was left out: %v", id, err))
-				delete(c.Apps, id)
-				continue
-			}
 			errs = append(errs, fmt.Errorf("app %q: %w; set command", id, err))
 		} else if (a.URL == "") == (len(a.Command) == 0) {
 			errs = append(errs, fmt.Errorf("app %q: set exactly one of url, command and package", id))
@@ -385,6 +384,49 @@ func (a *App) fromPackage() error {
 	// doesn't is found by its process.
 	if a.AppID == "" && appIDPattern.MatchString(e.ID) {
 		a.AppID = e.ID
+	}
+	return nil
+}
+
+// AddInstalled adds the apps from the profile, which aren't in the config.
+// When the config has the same app, that one counts. An app that can't be used
+// is left out with a warning, instead of taking the whole TV down.
+func (c *Config) AddInstalled() error {
+	if c.Store.Profile == "" {
+		return nil
+	}
+	list, err := profile.Read(c.Store.Profile)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, p := range list {
+		base := profile.ID(p.Package)
+		if c.Apps[base].Package != "" && c.Apps[base].Installed == "" {
+			continue
+		}
+		id := base
+		for n := 2; ; n++ {
+			if _, taken := c.Apps[id]; !taken {
+				break
+			}
+			id = fmt.Sprintf("%s-%d", base, n)
+		}
+		err := errors.New("it has no files")
+		for _, path := range p.Paths {
+			a := App{ID: id, Package: path, Installed: p.Package, Program: p.Package[strings.LastIndex(p.Package, ".")+1:]}
+			if err = a.fromPackage(); err == nil {
+				if a.Name == "" {
+					a.Name = id
+				}
+				c.Apps[id] = a
+				break
+			}
+		}
+		if err != nil {
+			c.Warnings = append(c.Warnings, fmt.Sprintf("app %q was left out: %v", id, err))
+		}
 	}
 	return nil
 }

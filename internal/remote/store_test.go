@@ -41,7 +41,7 @@ func (f *fakeStore) asked() string {
 }
 
 func startFakeStore(t *testing.T) (*fakeStore, string) {
-	f := &fakeStore{st: store.Status{Rev: 1, PinSet: true, Installed: map[string]string{}}, wake: make(chan struct{})}
+	f := &fakeStore{st: store.Status{Rev: 1, PinSet: true}, wake: make(chan struct{})}
 	path := filepath.Join(t.TempDir(), "store.sock")
 	l, err := net.Listen("unix", path)
 	if err != nil {
@@ -86,7 +86,19 @@ func jsonString(v any) string { b, _ := json.Marshal(v); return string(b) }
 
 func setupStore(t *testing.T, icons string) (*env, *fakeStore) {
 	f, sock := startFakeStore(t)
-	e := setupWith(t, `"store":{"socket":`+jsonString(sock)+`,"system":"x86_64-linux","icons":`+jsonString(icons)+`},`)
+	e := setupWith(t, `"store":{"socket":`+jsonString(sock)+`,"system":"x86_64-linux","profile":`+jsonString(t.TempDir())+`,"icons":`+jsonString(icons)+`},`)
+	e.d.ReadConfig = func() (*config.Config, error) {
+		raw, _ := json.Marshal(e.d.Config())
+		var m map[string]any
+		json.Unmarshal(raw, &m)
+		delete(m["apps"].(map[string]any), "vlc")
+		raw, _ = json.Marshal(m)
+		next, err := config.Parse(raw)
+		if err != nil {
+			return nil, err
+		}
+		return next, next.AddInstalled()
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	go e.d.FollowStore(ctx)
@@ -94,8 +106,8 @@ func setupStore(t *testing.T, icons string) (*env, *fakeStore) {
 	return e, f
 }
 
-// addVLC is what the daemon sees after a rebuild installed VLC.
-func addVLC(t *testing.T, e *env, picture string) {
+// addVLC puts VLC into the profile, as the service does.
+func addVLC(t *testing.T, e *env, f *fakeStore, picture string) {
 	t.Helper()
 	pkg := t.TempDir()
 	apps := pkg + "/share/applications"
@@ -104,18 +116,12 @@ func addVLC(t *testing.T, e *env, picture string) {
 	os.MkdirAll(icons, 0o755)
 	os.WriteFile(apps+"/vlc.desktop", []byte("[Desktop Entry]\nType=Application\nName=VLC media player\nExec=true %U\nIcon=vlc\n"), 0o644)
 	os.WriteFile(icons+"/vlc.svg", []byte(picture), 0o644)
-	raw, _ := json.Marshal(e.d.Config())
-	var m map[string]any
-	json.Unmarshal(raw, &m)
-	m["apps"].(map[string]any)["vlc"] = map[string]any{"package": pkg, "installed": true}
-	raw, _ = json.Marshal(m)
-	next, err := config.Parse(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := e.d.Reload(context.Background(), next); err != nil {
-		t.Fatal(err)
-	}
+	raw, _ := json.Marshal(map[string]any{"version": 3, "elements": map[string]any{
+		"vlc": map[string]any{"attrPath": "legacyPackages.x86_64-linux.vlc", "storePaths": []string{pkg}},
+	}})
+	os.WriteFile(e.d.Config().Store.Profile+"/manifest.json", raw, 0o644)
+	f.set(func(st *store.Status) { st.Apps = "with vlc" })
+	waitFor(t, func() bool { _, ok := e.d.Config().App("vlc"); return ok })
 }
 
 const redSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><path d="M1 8L4.500 1L8 8z" fill="#e85e00"/></svg>`
@@ -157,7 +163,7 @@ func TestStoreAPI(t *testing.T) {
 	if f.asked() != "install vlc" {
 		t.Errorf("the service got %q", f.asked())
 	}
-	addVLC(t, e, redSVG)
+	addVLC(t, e, f, redSVG)
 	req, _ := http.NewRequest("GET", e.srv.URL+"/api/apps/vlc/icon?token="+tok, nil)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil || resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "image/svg+xml" ||
@@ -196,12 +202,12 @@ func TestStorePages(t *testing.T) {
 	if f.asked() != "install vlc" {
 		t.Errorf("the service got %q", f.asked())
 	}
-	j := store.Job{ID: 7, Kind: "install", Package: "vlc", App: "vlc", Name: "VLC", Phase: "downloading", Progress: 0.43}
+	j := store.Job{ID: 7, Kind: "install", Package: "vlc", Name: "VLC", Phase: "downloading", Progress: 0.43}
 	job(j)
 	step("progress")
-	addVLC(t, e, redSVG)
+	addVLC(t, e, f, redSVG)
 	j.Phase, j.Note = "done", "It’s on the home screen."
-	f.set(func(st *store.Status) { st.Job = &j; st.Installed = map[string]string{"vlc": "vlc"}; st.Restart = true })
+	f.set(func(st *store.Status) { st.Job = &j; st.Restart = true })
 	step("installed")
 	step("press home")
 	if err := e.d.Home(t.Context()); err != nil {

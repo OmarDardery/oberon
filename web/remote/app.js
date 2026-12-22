@@ -267,7 +267,7 @@ function render() {
     const li = list.querySelector(`.app[data-id="${CSS.escape(a.id)}"]`);
     if (!li) continue;
     const st = li.querySelector('.st');
-    st.textContent = (a.showing ? 'On screen' : a.running ? 'Running' : 'Stopped') + (a.shortcut ? ' · website' : '');
+    st.textContent = (a.showing ? 'On screen' : a.running ? 'Running' : 'Stopped') + (a.shortcut ? ' · website' : a.installed ? ' · added on the TV' : state.store ? ' · from the config' : '');
     st.classList.toggle('showing', a.showing);
     li.querySelector('[data-act="restart"]').hidden = !a.running;
     li.querySelector('[data-act="stop"]').hidden = !a.running;

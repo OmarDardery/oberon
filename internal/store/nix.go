@@ -12,23 +12,33 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 
 	"github.com/OmarDardery/oberon/internal/config"
+	"github.com/OmarDardery/oberon/internal/profile"
 )
 
 // System is what the service does to the machine. Tests use a fake.
 type System interface {
 	// Evaluate works out the system a config folder describes.
 	Evaluate(ctx context.Context, dir string) (Plan, error)
-	// Preview says what building the plan takes.
-	Preview(ctx context.Context, p Plan) (Preview, error)
-	// Build builds it and returns its path. progress gets 0 to 1.
-	Build(ctx context.Context, p Plan, size int64, progress func(float64)) (string, error)
-	// Apps reads the home screen's apps from a built system.
+	// Preview says what building a target takes.
+	Preview(ctx context.Context, t Target) (Preview, error)
+	// Build builds it and returns its paths. progress gets 0 to 1.
+	Build(ctx context.Context, t Target, size int64, progress func(float64)) ([]string, error)
+	// Apps reads Oberon's config from a built system.
 	Apps(system string) (*config.Config, error)
+	// Installed lists the apps in the profile, and AppsVersion changes
+	// whenever the list does.
+	Installed() ([]profile.App, error)
+	AppsVersion() string
+	// AddApp, RemoveApp and UpgradeApps change the profile.
+	AddApp(ctx context.Context, t Target, priority int) error
+	RemoveApp(ctx context.Context, name string) error
+	UpgradeApps(ctx context.Context, t Target, names []string) error
 	// UpdateLock moves the config folder's inputs to their newest versions.
 	UpdateLock(ctx context.Context, dir string) error
 	// Current is the running system, and Next the one the machine starts next.
@@ -47,14 +57,20 @@ type System interface {
 type Plan struct {
 	// Drv is the derivation of the system.
 	Drv string `json:"drv"`
-	// Packages maps app IDs from the apps file to their derivations.
-	Packages map[string]string `json:"packages"`
-	// Left are app IDs whose package can't be used, with the reason.
-	Left map[string]string `json:"left"`
+}
+
+// Target is something Nix can build.
+type Target struct {
+	What string // such as "nixpkgs#vlc"
+	// Nixpkgs is the folder that "nixpkgs" stands for.
+	Nixpkgs string
+	// Unfree allows proprietary licences.
+	Unfree bool
 }
 
 // Preview says what a build does.
 type Preview struct {
+	Drv      string   // the target's own derivation
 	Build    []string // derivations to build here
 	Download int64    // bytes
 	Unpacked int64
@@ -76,22 +92,38 @@ func failf(log, format string, args ...any) error {
 type Nix struct {
 	// Configuration is the name under nixosConfigurations.
 	Configuration string
-	// Profile is the system profile.
-	Profile string
+	// Profile is the system's profile, and AppProfile the one with the apps.
+	Profile, AppProfile string
 }
 
-// The expression the service evaluates: the system and, for each app from the
-// apps file, its package. One evaluation gives both.
-const planExpr = `c: {
-  drv = c.config.system.build.toplevel.drvPath;
-  packages = c.config.programs.oberon.store.packages;
-  left = c.config.programs.oberon.store.left;
-}`
+// The expression the service evaluates.
+const planExpr = `c: { drv = c.config.system.build.toplevel.drvPath; }`
 
 func nixCommand(ctx context.Context, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "nix", append([]string{"--extra-experimental-features", "nix-command flakes"}, args...)...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
+	return cmd
+}
+
+// command is nixCommand for a target. extra goes after the subcommand.
+func (t Target) command(ctx context.Context, sub []string, extra ...string) *exec.Cmd {
+	args := append(slices.Clone(sub), extra...)
+	if t.Nixpkgs != "" {
+		// "nixpkgs" stays what the profile remembers, so a later upgrade
+		// finds the nixpkgs of its time.
+		args = append(args, "--override-flake", "nixpkgs", "path:"+t.Nixpkgs)
+	}
+	if t.Unfree {
+		args = append(args, "--impure")
+	}
+	if t.What != "" {
+		args = append(args, t.What)
+	}
+	cmd := nixCommand(ctx, args...)
+	if t.Unfree {
+		cmd.Env = append(os.Environ(), "NIXPKGS_ALLOW_UNFREE=1")
+	}
 	return cmd
 }
 
@@ -151,14 +183,23 @@ func bytesOf(num, unit string) int64 {
 }
 
 // Preview implements System.
-func (n *Nix) Preview(ctx context.Context, p Plan) (Preview, error) {
-	out, err := nixCommand(ctx, "build", "--dry-run", "--no-link", p.Drv+"^out").CombinedOutput()
+func (n *Nix) Preview(ctx context.Context, t Target) (Preview, error) {
+	cmd := t.command(ctx, []string{"build", "--dry-run", "--json", "--no-link"})
+	var log bytes.Buffer
+	cmd.Stderr = &log
+	out, err := cmd.Output()
 	if err != nil {
-		return Preview{}, failf(string(out), "Nix couldn’t plan the installation: %s", lastError(string(out)))
+		return Preview{}, failf(log.String(), "Nix couldn’t plan it: %s", lastError(log.String()))
 	}
-	pre := parsePreview(string(out))
-	if offline(string(out)) {
-		return pre, failf(string(out), "The TV can’t reach the internet.")
+	pre := parsePreview(log.String())
+	if offline(log.String()) {
+		return pre, failf(log.String(), "The TV can’t reach the internet.")
+	}
+	var built []struct {
+		Drv string `json:"drvPath"`
+	}
+	if err := json.Unmarshal(out, &built); err == nil && len(built) == 1 {
+		pre.Drv = built[0].Drv
 	}
 	return pre, nil
 }
@@ -173,16 +214,16 @@ func offline(log string) bool {
 }
 
 // Build implements System.
-func (n *Nix) Build(ctx context.Context, p Plan, size int64, progress func(float64)) (string, error) {
-	cmd := nixCommand(ctx, "build", "--no-link", "--print-out-paths", "--log-format", "internal-json", "-v", p.Drv+"^out")
+func (n *Nix) Build(ctx context.Context, t Target, size int64, progress func(float64)) ([]string, error) {
+	cmd := t.command(ctx, []string{"build", "--no-link", "--print-out-paths", "--log-format", "internal-json", "-v"})
 	pipe, err := cmd.StderrPipe()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	if err := cmd.Start(); err != nil {
-		return "", err
+		return nil, err
 	}
 	m := newMeter(size)
 	sc := bufio.NewReaderSize(pipe, 1<<20)
@@ -200,18 +241,55 @@ func (n *Nix) Build(ctx context.Context, p Plan, size int64, progress func(float
 	}
 	if err := cmd.Wait(); err != nil {
 		if ctx.Err() != nil {
-			return "", ctx.Err()
+			return nil, ctx.Err()
 		}
 		log := m.log.String()
 		switch {
 		case strings.Contains(log, "No space left on device"):
-			return "", failf(log, "The disk is full.")
+			return nil, failf(log, "The disk is full.")
 		case offline(log):
-			return "", failf(log, "The connection broke off during the download.")
+			return nil, failf(log, "The connection broke off during the download.")
 		}
-		return "", failf(log, "Building it failed: %s", lastError(log))
+		return nil, failf(log, "Building it failed: %s", lastError(log))
 	}
-	return strings.TrimSpace(out.String()), nil
+	paths := strings.Fields(out.String())
+	if len(paths) == 0 {
+		return nil, errors.New("nix built nothing")
+	}
+	return paths, nil
+}
+
+// Installed implements System.
+func (n *Nix) Installed() ([]profile.App, error) { return profile.Read(n.AppProfile) }
+
+// AppsVersion implements System.
+func (n *Nix) AppsVersion() string { p, _ := filepath.EvalSymlinks(n.AppProfile); return p }
+
+// profile runs `nix profile`.
+func (n *Nix) profile(ctx context.Context, t Target, sub string, args ...string) error {
+	if err := os.MkdirAll(filepath.Dir(n.AppProfile), 0o755); err != nil {
+		return err
+	}
+	out, err := t.command(ctx, []string{"profile", sub, "--profile", n.AppProfile}, args...).CombinedOutput()
+	if err != nil {
+		return failf(string(out), "Changing the list of apps failed: %s", lastError(string(out)))
+	}
+	return nil
+}
+
+// AddApp implements System.
+func (n *Nix) AddApp(ctx context.Context, t Target, priority int) error {
+	return n.profile(ctx, t, "add", "--priority", strconv.Itoa(priority))
+}
+
+// RemoveApp implements System.
+func (n *Nix) RemoveApp(ctx context.Context, name string) error {
+	return n.profile(ctx, Target{}, "remove", name)
+}
+
+// UpgradeApps implements System.
+func (n *Nix) UpgradeApps(ctx context.Context, t Target, names []string) error {
+	return n.profile(ctx, t, "upgrade", names...)
 }
 
 // meter adds up Nix's own progress messages.

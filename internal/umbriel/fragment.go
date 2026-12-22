@@ -19,13 +19,14 @@ func Fragment(c *config.Config) (string, error) {
 	return render(c.Output, true, c.Sorted())
 }
 
-// ShortcutFragment renders rules for website shortcuts only. The NixOS
-// module bakes the main fragment in at build time; shortcuts added from the
-// remote land in this one, which Umbriel's config includes optionally.
+// ShortcutFragment renders rules for what isn't in the config: website
+// shortcuts and installed apps. The NixOS module bakes the main fragment in at
+// build time; these land in another one, which Umbriel's config includes
+// optionally.
 func ShortcutFragment(c *config.Config) (string, error) {
 	var short []config.App
 	for _, a := range c.Sorted() {
-		if a.Shortcut {
+		if a.Shortcut || a.Installed != "" {
 			short = append(short, a)
 		}
 	}

@@ -15,7 +15,6 @@ let
     (self.lib.tv (
       [
         {
-          programs.oberon.store.file = ./no-apps.json;
           nixpkgs.hostPlatform = "x86_64-linux";
           networking.hostName = "tv";
           services.xserver.xkb.layout = "us";

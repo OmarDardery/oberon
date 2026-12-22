@@ -10,22 +10,24 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
-	"github.com/OmarDardery/oberon/internal/config"
+	"github.com/OmarDardery/oberon/internal/desktop"
+	"github.com/OmarDardery/oberon/internal/profile"
 )
 
-// Service changes the machine's apps. It runs as root, takes only the few
-// requests below, and installs only what is in the catalog.
+// Service changes the machine's apps and system. It runs as root, takes only
+// the few requests below, and installs only what is in the catalog.
 //
-// Nothing changes until a build has succeeded: the change is made in a copy of
-// the config folder, the copy is built, and only then do the apps file, the
-// lock file and the running system change. If the switch fails, all three go
-// back.
+// Apps go into a Nix profile of their own. The config folder is not theirs.
+//
+// The system changes only after a build has succeeded: the change is made in a
+// copy of the config folder, the copy is built, and only then do the folder
+// and the running system change. If the switch fails, both go back.
 type Service struct {
 	Flake   string // the config folder, such as /etc/nixos
-	File    string // the apps file in it
 	State   string // the service's own folder
 	Catalog *Catalog
 	Sys     System
@@ -47,7 +49,6 @@ type Job struct {
 	ID      int64  `json:"id"`
 	Kind    string `json:"kind"` // install, remove or update
 	Package string `json:"package,omitempty"`
-	App     string `json:"app,omitempty"` // the home screen ID
 	Name    string `json:"name,omitempty"`
 	// Phase is checking, downloading, applying, done or failed.
 	Phase    string  `json:"phase"`
@@ -68,8 +69,8 @@ type Status struct {
 	Job    *Job  `json:"job,omitempty"`
 	// Restart means that a new system waits for the next start.
 	Restart bool `json:"restart"`
-	// Installed maps packages in the apps file to their home screen IDs.
-	Installed map[string]string `json:"installed"`
+	// Apps changes when an app was installed, removed or updated.
+	Apps string `json:"apps"`
 }
 
 // Start prepares the service and finishes what a power cut interrupted.
@@ -115,18 +116,7 @@ func (s *Service) Status(ctx context.Context, since int64) Status {
 	s.mu.Unlock()
 	st.PinSet = s.pin.IsSet()
 	st.Restart = s.Sys.Next() != s.Sys.Current()
-	st.Installed = map[string]string{}
-	if data, err := readOptional(s.File); err == nil {
-		if f, err := parseApps(data); err == nil {
-			for id, a := range f.apps {
-				if m, ok := a.(map[string]any); ok {
-					if pkg, ok := m["package"].(string); ok {
-						st.Installed[pkg] = id
-					}
-				}
-			}
-		}
-	}
+	st.Apps = s.Sys.AppsVersion()
 	return st
 }
 
@@ -162,75 +152,174 @@ func (s *Service) Install(pkg string, unfree bool) (Job, error) {
 	if !ok || !packagePattern.MatchString(pkg) {
 		return Job{}, ErrUnknown
 	}
+	if a.Config != "" {
+		return Job{}, fmt.Errorf("%s changes the system itself, so it goes into the Nix config: %s", a.Name, strings.ReplaceAll(a.Config, "\n", " "))
+	}
 	if a.Unfree && !unfree {
 		return Job{}, fmt.Errorf("%s has a proprietary licence; confirm that first", a.Name)
 	}
 	return s.start(Job{Kind: "install", Package: pkg, Name: a.Name}, func(ctx context.Context) (string, error) {
-		return s.change(ctx, false, func(f appsFile) error {
-			if id, there := f.find(pkg); there {
-				return failf("", "%s is already installed, as “%s” in %s.", a.Name, id, filepath.Base(s.File))
+		have, err := s.Sys.Installed()
+		if err != nil {
+			return "", err
+		}
+		priority := 5
+		for _, h := range have {
+			if h.Package == pkg {
+				return "", failf("", "%s is already installed.", a.Name)
 			}
-			id := f.add(a, s.taken)
-			s.update(func(j *Job) { j.App = id })
-			return nil
-		}, func(cfg *config.Config, p Plan) error {
-			s.mu.Lock()
-			id := s.job.App
-			s.mu.Unlock()
-			if why := p.Left[id]; why != "" {
-				return failf("", "%s can’t be installed: %s.", a.Name, why)
-			}
-			if _, ok := cfg.App(id); !ok {
-				return failf(fmt.Sprint(cfg.Warnings), "%s has no window to show on a TV.", a.Name)
-			}
-			return nil
-		}, "It’s on the home screen.")
+			priority = max(priority, h.Priority)
+		}
+		nixpkgs, err := s.nixpkgs(s.Sys.Current())
+		if err != nil {
+			return "", err
+		}
+		t := Target{What: "nixpkgs#" + pkg, Nixpkgs: nixpkgs, Unfree: a.Unfree}
+		paths, err := s.fetch(ctx, t, a.Name, true)
+		if err != nil {
+			return "", err
+		}
+		window := false
+		for _, p := range paths {
+			_, err := desktop.Find(p, "")
+			window = window || err == nil
+		}
+		if !window {
+			return "", failf("", "%s has no window to show on a TV.", a.Name)
+		}
+		s.update(func(j *Job) { j.Phase, j.Progress = "applying", 1 })
+		// Two apps may bring the same file. With a priority of its own each
+		// can still be added: the newer one gives way.
+		if err := s.Sys.AddApp(ctx, t, priority+1); err != nil {
+			return "", err
+		}
+		return "It’s on the home screen.", nil
 	})
 }
 
-// taken reports whether the running system already has an app with this ID,
-// from the Nix config.
-func (s *Service) taken(id string) bool {
-	cfg, err := s.Sys.Apps(s.Sys.Current())
+// nixpkgs is the nixpkgs that a system was built from. Apps come from the same
+// one, so they share its libraries and little is downloaded.
+func (s *Service) nixpkgs(system string) (string, error) {
+	cfg, err := s.Sys.Apps(system)
 	if err != nil {
-		return false
+		return "", failf(err.Error(), "This system has no Oberon in it.")
 	}
-	a, ok := cfg.App(id)
-	return ok && !a.Installed
+	if cfg.Store.Nixpkgs == "" {
+		return "", failf("", "This system isn’t built from a flake, so it isn’t clear which nixpkgs its apps come from.")
+	}
+	return cfg.Store.Nixpkgs, nil
 }
 
-// Remove starts removing an app that is in the apps file.
-func (s *Service) Remove(id string) (Job, error) {
-	data, err := readOptional(s.File)
+// fetch downloads or builds a target, showing the progress in the job. With
+// ready, it refuses an app that nobody has built yet: on a TV that can take
+// hours, so it is not for a button to start. Unfree apps are only repacked.
+func (s *Service) fetch(ctx context.Context, t Target, name string, ready bool) ([]string, error) {
+	pre, err := s.Sys.Preview(ctx, t)
+	if err != nil {
+		var e *Error
+		if errors.As(err, &e) && strings.Contains(e.Msg, "does not provide attribute") {
+			return nil, failf(e.Log, "nixpkgs has no %s now.", name)
+		}
+		return nil, err
+	}
+	if ready && !t.Unfree && slices.Contains(pre.Build, pre.Drv) {
+		return nil, failf("", "%s isn’t available ready-made right now, so the TV would have to compile it. Try again after the next update.", name)
+	}
+	if free := s.Free(); free < pre.Unpacked+1<<30 {
+		return nil, failf("", "There isn’t enough space: it needs %s, and %s are free.", size(pre.Unpacked+1<<30), size(free))
+	}
+	s.update(func(j *Job) { j.Phase, j.Download, j.Progress = "downloading", pre.Download, 0 })
+	last := 0.0
+	return s.Sys.Build(ctx, t, pre.Download, func(f float64) {
+		if f-last >= 0.01 || f < last {
+			last = f
+			s.update(func(j *Job) { j.Progress = f })
+		}
+	})
+}
+
+// Remove starts removing an app that was installed this way.
+func (s *Service) Remove(pkg string) (Job, error) {
+	have, err := s.Sys.Installed()
 	if err != nil {
 		return Job{}, err
 	}
-	f, err := parseApps(data)
-	if err != nil {
-		return Job{}, s.badFile(err)
-	}
-	if _, ok := f.apps[id]; !ok {
+	i := slices.IndexFunc(have, func(a profile.App) bool { return a.Package == pkg })
+	if i < 0 {
 		return Job{}, ErrUnknown
 	}
-	name := id
-	if cfg, err := s.Sys.Apps(s.Sys.Current()); err == nil {
-		if a, ok := cfg.App(id); ok {
-			name = a.Name
+	return s.start(Job{Kind: "remove", Package: pkg, Name: s.nameOf(pkg)}, func(ctx context.Context) (string, error) {
+		s.update(func(j *Job) { j.Phase = "applying" })
+		return "Removed.", s.Sys.RemoveApp(ctx, have[i].Name)
+	})
+}
+
+func (s *Service) nameOf(pkg string) string {
+	if a, ok := s.Catalog.Get(pkg); ok {
+		return a.Name
+	}
+	return pkg
+}
+
+// refreshApps brings the installed apps to the nixpkgs of a new system, so
+// they go on fitting its graphics drivers. An app that can't follow stays as
+// it is. It returns what to tell the person about that.
+func (s *Service) refreshApps(ctx context.Context, system string, boot bool) string {
+	have, err := s.Sys.Installed()
+	if err != nil || len(have) == 0 {
+		return ""
+	}
+	cfg, err := s.Sys.Apps(system)
+	if err != nil {
+		return ""
+	}
+	var up, stay []string
+	unfree := false
+	for _, a := range have {
+		// The config brings this app itself now.
+		if c, ok := cfg.App(profile.ID(a.Package)); ok && c.Package != "" {
+			if boot {
+				continue // not before the new system runs
+			}
+			if err := s.Sys.RemoveApp(ctx, a.Name); err != nil {
+				s.Log.Warn("remove an app that the config brings now", "app", a.Name, "err", err)
+			}
+			continue
+		}
+		if cfg.Store.Nixpkgs == "" || strings.HasPrefix(a.From, "path:"+cfg.Store.Nixpkgs+"?") {
+			continue
+		}
+		c, _ := s.Catalog.Get(a.Package)
+		t := Target{What: "nixpkgs#" + a.Package, Nixpkgs: cfg.Store.Nixpkgs, Unfree: c.Unfree}
+		if _, err := s.fetch(ctx, t, s.nameOf(a.Package), true); err != nil {
+			s.Log.Warn("an app stays at its version", "app", a.Name, "err", err)
+			stay = append(stay, s.nameOf(a.Package))
+			continue
+		}
+		up = append(up, a.Name)
+		unfree = unfree || c.Unfree
+	}
+	if len(up) > 0 {
+		if err := s.Sys.UpgradeApps(ctx, Target{Nixpkgs: cfg.Store.Nixpkgs, Unfree: unfree}, up); err != nil {
+			s.Log.Warn("update the apps", "err", err)
+			return " The apps stay at their versions for now."
 		}
 	}
-	return s.start(Job{Kind: "remove", App: id, Name: name}, func(ctx context.Context) (string, error) {
-		return s.change(ctx, false, func(f appsFile) error {
-			delete(f.apps, id)
-			return nil
-		}, nil, "Removed.")
-	})
+	if len(stay) > 0 {
+		return " Still at its old version: " + strings.Join(stay, ", ") + "."
+	}
+	return ""
 }
 
 // Update starts fetching newer versions of everything. They are used from the
 // next start on.
 func (s *Service) Update() (Job, error) {
 	return s.start(Job{Kind: "update", Name: "Updates"}, func(ctx context.Context) (string, error) {
-		return s.change(ctx, true, nil, nil, "The update is ready. Restart the TV to use it.")
+		return s.change(ctx, change{
+			edit: func(ctx context.Context, dir string) error { return s.Sys.UpdateLock(ctx, dir) },
+			boot: true,
+			note: "The update is ready. Restart the TV to use it.",
+		})
 	})
 }
 
@@ -263,7 +352,7 @@ func (s *Service) start(j Job, run func(context.Context) (string, error)) (Job, 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), limit)
 		defer cancel()
-		s.Log.Info("started", "job", j.Kind, "package", j.Package, "app", j.App)
+		s.Log.Info("started", "job", j.Kind, "package", j.Package)
 		note, err := run(ctx)
 		s.mu.Lock()
 		s.running = false
@@ -288,7 +377,7 @@ func (s *Service) start(j Job, run func(context.Context) (string, error)) (Job, 
 // pending says how to finish a change that was cut off between its steps.
 type pending struct {
 	System string            `json:"system"` // what the change leads to
-	Files  map[string][]byte `json:"files"`  // what its files hold then
+	Files  map[string][]byte `json:"files"`  // what its files hold then, or null
 }
 
 func (s *Service) pendingPath() string { return filepath.Join(s.State, "pending.json") }
@@ -305,7 +394,7 @@ func (s *Service) recover() error {
 	if err := json.Unmarshal(data, &p); err == nil && p.System != "" && s.Sys.Next() == p.System {
 		s.Log.Info("finishing an interrupted change")
 		for path, text := range p.Files {
-			if err := writeFile(path, text, 0o644); err != nil {
+			if err := put(path, text); err != nil {
 				return err
 			}
 		}
@@ -313,33 +402,43 @@ func (s *Service) recover() error {
 	return os.Remove(s.pendingPath())
 }
 
-func (s *Service) badFile(err error) error {
-	return failf(err.Error(), "%s has a mistake: %v. Fix or remove it, then try again.", s.File, err)
+// put makes a file hold data, or removes it when data is nil.
+func put(path string, data []byte) error {
+	if data == nil {
+		if err := os.Remove(path); !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return writeFile(path, data, 0o644)
 }
 
-// change makes one change: edit the apps file or, with lock, update the
-// inputs; build; check; then put it in place.
-func (s *Service) change(ctx context.Context, lock bool, edit func(appsFile) error, verify func(*config.Config, Plan) error, note string) (string, error) {
+// managed are the files in the config folder that the service may change.
+var managed = []string{"flake.lock"}
+
+// change is one change of the system.
+type change struct {
+	edit func(ctx context.Context, dir string) error // edits a copy of the config folder
+	boot bool                                        // use the result from the next start on
+	note string                                      // what to say when it worked
+}
+
+// change makes one change: edit a copy of the config folder, build it, check
+// it, then put both in place.
+func (s *Service) change(ctx context.Context, c change) (string, error) {
 	flake, err := filepath.EvalSymlinks(s.Flake)
 	if err != nil {
 		return "", failf("", "There is no Nix config in %s.", s.Flake)
 	}
-	file := s.File
-	if rel, err := filepath.Rel(s.Flake, s.File); err == nil && filepath.IsLocal(rel) {
-		file = filepath.Join(flake, rel)
-	}
-	rel, err := filepath.Rel(flake, file)
-	if err != nil || !filepath.IsLocal(rel) {
-		return "", failf("", "%s must be inside %s.", s.File, s.Flake)
-	}
-	lockFile := filepath.Join(flake, "flake.lock")
-	before := map[string][]byte{}
-	for _, f := range []string{file, lockFile} {
-		if before[f], err = readOptional(f); err != nil {
+	before, after := map[string][]byte{}, map[string][]byte{}
+	for _, f := range managed {
+		if before[filepath.Join(flake, f)], err = readOptional(filepath.Join(flake, f)); err != nil {
 			return "", err
 		}
 	}
-
 	work := filepath.Join(s.State, "work")
 	if err := os.RemoveAll(work); err != nil {
 		return "", err
@@ -348,98 +447,51 @@ func (s *Service) change(ctx context.Context, lock bool, edit func(appsFile) err
 	if err := copyTree(flake, work); err != nil {
 		return "", err
 	}
-	if edit != nil {
-		f, err := parseApps(before[file])
-		if err != nil {
-			return "", s.badFile(err)
-		}
-		if err := edit(f); err != nil {
-			return "", err
-		}
-		if err := os.WriteFile(filepath.Join(work, rel), f.bytes(), 0o600); err != nil {
-			return "", err
-		}
+	if err := c.edit(ctx, work); err != nil {
+		return "", err
 	}
-	if lock {
-		if err := s.Sys.UpdateLock(ctx, work); err != nil {
-			return "", err
-		}
-	}
-
 	plan, err := s.Sys.Evaluate(ctx, work)
 	if err != nil {
 		return "", err
 	}
-	s.mu.Lock()
-	id, pkg := s.job.App, s.job.Package
-	s.mu.Unlock()
-	if why := plan.Left[id]; why != "" && pkg != "" {
-		return "", failf("", "%s can’t be installed: %s.", s.name(), why)
-	}
-	pre, err := s.Sys.Preview(ctx, plan)
+	paths, err := s.fetch(ctx, Target{What: plan.Drv + "^out"}, "The system", false)
 	if err != nil {
 		return "", err
 	}
-	// Building a free app here means that nobody has built it yet. On a TV
-	// that can take hours, so it is not for a button to start. Unfree apps
-	// are only repacked.
-	if a, _ := s.Catalog.Get(pkg); pkg != "" && !a.Unfree && slices.Contains(pre.Build, plan.Packages[id]) {
-		return "", failf("", "%s isn’t available ready-made right now, so the TV would have to compile it. Try again after the next update.", a.Name)
-	}
-	if free := s.Free(); free < pre.Unpacked+1<<30 {
-		return "", failf("", "There isn’t enough space: it needs %s, and %s are free.", size(pre.Unpacked+1<<30), size(free))
-	}
-	s.update(func(j *Job) { j.Phase, j.Download = "downloading", pre.Download })
-	last := 0.0
-	system, err := s.Sys.Build(ctx, plan, pre.Download, func(f float64) {
-		if f-last >= 0.01 || f < last {
-			last = f
-			s.update(func(j *Job) { j.Progress = f })
-		}
-	})
-	if err != nil {
-		return "", err
-	}
-	cfg, err := s.Sys.Apps(system)
-	if err != nil {
+	system := paths[0]
+	if _, err := s.Sys.Apps(system); err != nil {
 		return "", failf(err.Error(), "The new system has no Oberon in it. Check the config in %s.", s.Flake)
-	}
-	if verify != nil {
-		if err := verify(cfg, plan); err != nil {
-			return "", err
-		}
 	}
 
 	// From here on the machine changes. Someone may have edited the files
 	// meanwhile; their version wins.
-	for f, old := range before {
-		if now, err := readOptional(f); err != nil || !bytes.Equal(now, old) {
-			return "", failf("", "%s changed while this was running. Try again.", filepath.Base(f))
+	for _, name := range managed {
+		f := filepath.Join(flake, name)
+		if now, err := readOptional(f); err != nil || !bytes.Equal(now, before[f]) {
+			return "", failf("", "%s changed while this was running. Try again.", name)
 		}
-	}
-	after := map[string][]byte{}
-	for f, old := range before {
-		r, _ := filepath.Rel(flake, f)
-		if now, err := readOptional(filepath.Join(work, r)); err == nil && now != nil && !bytes.Equal(now, old) {
+		now, err := readOptional(filepath.Join(work, name))
+		if err != nil {
+			return "", err
+		}
+		if !bytes.Equal(now, before[f]) {
 			after[f] = now
 		}
 	}
 	s.update(func(j *Job) { j.Phase, j.Progress = "applying", 1 })
-	if lock && system == s.Sys.Next() && len(after) == 0 {
-		return "Everything is up to date.", nil
+	if len(after) == 0 && system == s.Sys.Next() && (c.boot || system == s.Sys.Current()) {
+		return "Everything is up to date." + s.refreshApps(ctx, system, c.boot), nil
 	}
-	return s.apply(ctx, system, before, after, lock, note)
-}
-
-func (s *Service) name() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.job.Name
+	note, err := s.apply(ctx, system, before, after, c)
+	if err != nil {
+		return "", err
+	}
+	return note + s.refreshApps(ctx, system, c.boot), nil
 }
 
 // apply puts a built system and its files in place, and takes both back if
 // the machine can't switch to it.
-func (s *Service) apply(ctx context.Context, system string, before, after map[string][]byte, boot bool, note string) (string, error) {
+func (s *Service) apply(ctx context.Context, system string, before, after map[string][]byte, c change) (string, error) {
 	// Don't stop halfway because of the time limit.
 	ctx = context.WithoutCancel(ctx)
 	old := s.Sys.Next()
@@ -452,15 +504,15 @@ func (s *Service) apply(ctx context.Context, system string, before, after map[st
 		return "", err
 	}
 	for f, text := range after {
-		if err := writeFile(f, text, 0o644); err != nil {
+		if err := put(f, text); err != nil {
 			return "", errors.Join(err, s.undo(ctx, old, before, after))
 		}
 	}
-	err := s.Sys.Activate(ctx, system, boot)
+	err := s.Sys.Activate(ctx, system, c.boot)
 	var units failedUnits
 	if errors.As(err, &units) {
 		s.Log.Warn("some units failed after the switch", "log", string(units))
-		return note, nil
+		return c.note, nil
 	}
 	if err != nil {
 		if undo := s.undo(ctx, old, before, after); undo != nil {
@@ -468,18 +520,14 @@ func (s *Service) apply(ctx context.Context, system string, before, after map[st
 		}
 		return "", err
 	}
-	return note, nil
+	return c.note, nil
 }
 
 func (s *Service) undo(ctx context.Context, old string, before, after map[string][]byte) error {
 	s.Log.Warn("going back to the system before the change")
 	var errs []error
 	for f := range after {
-		if before[f] == nil {
-			errs = append(errs, os.Remove(f))
-			continue
-		}
-		errs = append(errs, writeFile(f, before[f], 0o644))
+		errs = append(errs, put(f, before[f]))
 	}
 	if old != "" {
 		errs = append(errs, s.Sys.SetNext(ctx, old), s.Sys.Activate(ctx, old, false))

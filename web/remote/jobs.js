@@ -13,6 +13,9 @@ export function storeIcon(a, token) {
   return `<img class="pic" alt="" loading="lazy" src="/api/store/icon/${encodeURIComponent(a.id)}?token=${encodeURIComponent(token)}">`;
 }
 
+// The tile of a catalog app: added on the TV, or brought by the config.
+export const tileFor = (state, a) => (state?.apps || []).find((t) => t.installed === a.id || (t.id === a.app && !t.installed));
+
 export function jobText(j) {
   const doing = { install: `Installing ${j.name}`, remove: `Removing ${j.name}`, update: 'Updating the TV' }[j.kind];
   switch (j.phase) {

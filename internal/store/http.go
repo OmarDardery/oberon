@@ -22,7 +22,6 @@ type uidKey struct{}
 // request is the body of every POST.
 type request struct {
 	Package string `json:"package,omitempty"`
-	App     string `json:"app,omitempty"`
 	Unfree  bool   `json:"unfree,omitempty"`
 	PIN     string `json:"pin,omitempty"`
 }
@@ -55,7 +54,7 @@ func (s *Service) Handler() http.Handler {
 		}
 	}
 	mux.HandleFunc("POST /install", locked(func(q request) (any, error) { return s.Install(q.Package, q.Unfree) }))
-	mux.HandleFunc("POST /remove", locked(func(q request) (any, error) { return s.Remove(q.App) }))
+	mux.HandleFunc("POST /remove", locked(func(q request) (any, error) { return s.Remove(q.Package) }))
 	mux.HandleFunc("POST /update", locked(func(request) (any, error) { return s.Update() }))
 	// Anyone at the TV can pull its plug, so these need no PIN.
 	mux.HandleFunc("POST /restart", func(w http.ResponseWriter, r *http.Request) { reply(w, struct{}{}, s.Restart(false)) })
@@ -200,8 +199,8 @@ func (c *Client) Install(ctx context.Context, pkg string, unfree bool, pin strin
 }
 
 // Remove starts a removal.
-func (c *Client) Remove(ctx context.Context, app, pin string) (j Job, err error) {
-	err = c.do(ctx, "POST", "/remove", request{App: app, PIN: pin}, &j)
+func (c *Client) Remove(ctx context.Context, pkg, pin string) (j Job, err error) {
+	err = c.do(ctx, "POST", "/remove", request{Package: pkg, PIN: pin}, &j)
 	return j, err
 }
 

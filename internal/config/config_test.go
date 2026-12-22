@@ -1,6 +1,9 @@
 package config
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -57,5 +60,43 @@ func TestParseCombo(t *testing.T) {
 	}
 	if _, err := ParseCombo("ctrl+nope"); err == nil {
 		t.Fatal("want error")
+	}
+}
+
+// Apps from the profile join those of the config, which win.
+func TestAddInstalled(t *testing.T) {
+	dir := t.TempDir()
+	pkg := func(name string) string {
+		p := filepath.Join(dir, name)
+		os.MkdirAll(p+"/share/applications", 0o755)
+		os.WriteFile(p+"/share/applications/x.desktop", []byte("[Desktop Entry]\nName="+name+"\nExec=x\n"), 0o644)
+		return p
+	}
+	el := func(attr, path string) map[string]any {
+		return map[string]any{"attrPath": "legacyPackages.x86_64-linux." + attr, "storePaths": []string{path}}
+	}
+	data, _ := json.Marshal(map[string]any{"version": 3, "elements": map[string]any{
+		"vlc": el("vlc", pkg("New VLC")), "kate": el("kdePackages.kate", pkg("Kate")), "web": el("web", pkg("Web")),
+		"empty": el("empty", dir),
+	}})
+	os.WriteFile(dir+"/manifest.json", data, 0o644)
+	c, err := Parse([]byte(`{"store":{"profile":"` + dir + `"},"apps":{"vlc":{"package":"` + pkg("My VLC") + `"},"web":{"url":"http://x"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.AddInstalled(); err != nil {
+		t.Fatal(err)
+	}
+	if a, _ := c.App("vlc"); a.Name != "My VLC" || a.Installed != "" {
+		t.Errorf("the config lost: %+v", a)
+	}
+	if a, _ := c.App("kate"); a.Name != "Kate" || a.Installed != "kdePackages.kate" {
+		t.Errorf("%+v", a)
+	}
+	if a, _ := c.App("web-2"); a.Installed != "web" {
+		t.Errorf("%+v", c.Apps)
+	}
+	if len(c.Apps) != 4 || len(c.Warnings) != 1 {
+		t.Errorf("%v %v", c.Apps, c.Warnings)
 	}
 }

@@ -30,7 +30,7 @@ import (
 // Installer is one run from the stick.
 type Installer struct {
 	// Template is a folder with the files of /etc/nixos that are the same on
-	// every machine: flake.nix, flake.lock and apps.json.
+	// every machine: flake.nix and flake.lock.
 	Template string
 	// Release goes into system.stateVersion.
 	Release string
@@ -301,7 +301,7 @@ func partitions(ctx context.Context, disk string) ([]string, error) {
 // writeConfig writes /etc/nixos on the new disk.
 func (in *Installer) writeConfig(a Answers, disk Disk, efi bool) error {
 	dir := filepath.Join(in.Root, "etc/nixos")
-	for _, name := range []string{"flake.nix", "flake.lock", "apps.json"} {
+	for _, name := range []string{"flake.nix", "flake.lock"} {
 		data, err := os.ReadFile(filepath.Join(in.Template, name))
 		if err != nil {
 			return err
@@ -351,12 +351,9 @@ func Configuration(a Answers, release string, efi bool, disk string) string {
 		p("  services.xserver.xkb.options = %s;", nixString(options))
 	}
 	p("")
-	p("  # Apps from “Get apps” on the TV are in this file. You can edit it too, or")
-	p("  # add apps here. For example:")
-	p("  #")
+	p("  # Apps can be here too, next to those from “Get apps” on the TV:")
 	p("  # programs.oberon.apps.vlc.package = pkgs.vlc;")
 	p("  # programs.oberon.apps.youtube = { name = \"YouTube\"; icon = \"play\"; url = \"https://www.youtube.com/tv\"; };")
-	p("  programs.oberon.store.file = ./apps.json;")
 	p("")
 	p("  # For logging in with a keyboard (Ctrl+Alt+F2) to change these files. The TV")
 	p("  # itself runs as the user “tv”, which can't.")

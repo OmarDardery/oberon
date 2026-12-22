@@ -41,5 +41,4 @@ runCommand "oberon-etc-nixos" { } ''
     }
   ''} $out/flake.nix
   cp ${writeText "flake.lock" (builtins.toJSON flakeLock)} $out/flake.lock
-  printf '{\n  "apps": {}\n}\n' > $out/apps.json
 ''

@@ -88,7 +88,7 @@ case "$*" in
   *"wifi connect"*) case "$*" in *"correct horse"*) touch $joined ;; *) echo "Error: Secrets were required, but not provided." >&2; exit 4 ;; esac ;;
 esac
 `)
-	for _, f := range []string{"flake.nix", "flake.lock", "apps.json"} {
+	for _, f := range []string{"flake.nix", "flake.lock"} {
 		write("template/"+f, "the "+f)
 	}
 	write("xkb/rules/base.lst", "! model\n  pc105 Generic\n\n! layout\n  us              English (US)\n  de              German\n  eg              Arabic (Egypt)\n  custom          A user-defined custom Layout\n\n! variant\n  dvorak us: Dvorak\n")

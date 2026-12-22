@@ -159,6 +159,9 @@ func runDaemon(args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := cfg.AddInstalled(); err != nil {
+		log.Error("read the installed apps", "err", err)
+	}
 	if err := daemon.LoadShortcuts(cfg); err != nil {
 		log.Error("load website shortcuts", "err", err)
 	}
@@ -182,6 +185,13 @@ func runDaemon(args []string) error {
 	defer stop()
 
 	d := daemon.New(cfg, log, umb)
+	d.ReadConfig = func() (*config.Config, error) {
+		next, err := config.Load(path)
+		if err != nil {
+			return nil, err
+		}
+		return next, next.AddInstalled()
+	}
 	go keepInput(ctx, d, log)
 
 	srv := remote.New(d, tokens, log)
@@ -197,7 +207,7 @@ func runDaemon(args []string) error {
 	go func() { errc <- srv.Listen(ctx, cfg.Listen, sock) }()
 	go keepRemoteURLs(ctx, d)
 	restart := make(chan error, 1)
-	go reloadOnHangup(ctx, d, path, log, restart)
+	go reloadOnHangup(ctx, d, log, restart)
 	ran := make(chan error, 1)
 	go func() { ran <- d.Run(ctx, homeURL) }()
 	select {
@@ -226,7 +236,7 @@ func runDaemon(args []string) error {
 // reloadOnHangup reads the config again on SIGHUP, which NixOS sends when a
 // rebuild changed it. Only the apps change in place. For anything else the
 // daemon ends with an error, and systemd starts the new one.
-func reloadOnHangup(ctx context.Context, d *daemon.Daemon, path string, log *slog.Logger, restart chan<- error) {
+func reloadOnHangup(ctx context.Context, d *daemon.Daemon, log *slog.Logger, restart chan<- error) {
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
 	for {
@@ -235,7 +245,7 @@ func reloadOnHangup(ctx context.Context, d *daemon.Daemon, path string, log *slo
 			return
 		case <-hup:
 		}
-		next, err := config.Load(path)
+		next, err := d.ReadConfig()
 		if err == nil {
 			err = d.Reload(ctx, next)
 		}
@@ -245,10 +255,6 @@ func reloadOnHangup(ctx context.Context, d *daemon.Daemon, path string, log *slo
 		}
 		if err != nil {
 			log.Error("reload the config", "err", err)
-			continue
-		}
-		if _, _, err := umbriel.WriteFragments(d.Config()); err != nil {
-			log.Error("write Umbriel fragment", "err", err)
 		}
 	}
 }

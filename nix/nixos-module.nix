@@ -19,7 +19,6 @@ let
   appRules = pkgs.runCommand "oberon-umbriel-apps.toml" { } ''
     ${lib.getExe cfg.package} fragment --config ${configFile} > $out
   '';
-  store = import ./store.nix { inherit config lib pkgs; };
   session = pkgs.callPackage ./session.nix { inherit umbriel; };
 in
 {
@@ -97,31 +96,14 @@ in
 
     store = {
       enable = lib.mkEnableOption ''
-        installing apps from nixpkgs on the TV and the phone. They go into
-        `store.file`, a JSON file that you can also edit yourself. Set a PIN for it
-        on the machine with `sudo oberon store set-pin`
+        installing apps from nixpkgs on the TV and the phone. They go into a Nix
+        profile of their own, next to this config. Set a PIN for it on the machine
+        with `sudo oberon store set-pin`
       '';
-      file = mkOption {
-        type = types.nullOr types.path;
-        default = null;
-        example = lib.literalExpression "./apps.json";
-        description = ''
-          The apps file, next to your flake.nix. It holds
-          `{ "apps": { "<id>": { "package": "<name in nixpkgs>" } } }`. Each entry
-          also takes the other options of `programs.oberon.apps.<id>`. What you
-          set for the same app in Nix wins.
-        '';
-      };
       flake = mkOption {
         type = types.str;
         default = "/etc/nixos";
         description = "Folder on the machine with the flake.nix that this system is built from.";
-      };
-      path = mkOption {
-        type = types.str;
-        default = "${cfg.store.flake}/${if cfg.store.file == null then "apps.json" else baseNameOf cfg.store.file}";
-        defaultText = lib.literalExpression ''"''${flake}/<name of file>"'';
-        description = "Where `file` is on the machine. Set it if the file isn't right next to flake.nix.";
       };
       configuration = mkOption {
         type = types.str;
@@ -153,19 +135,21 @@ in
         default = pkgs.stdenv.hostPlatform.system;
         internal = true;
       };
-      packages = mkOption {
-        type = types.attrsOf types.str;
-        default = lib.mapAttrs (_: p: builtins.unsafeDiscardStringContext p.drvPath) store.usable;
+      # Apps come from the nixpkgs of the system, so they share its libraries.
+      # Empty when it isn't a flake's: then it isn't a folder in the store.
+      nixpkgs = mkOption {
+        type = types.str;
+        default =
+          let
+            path = toString pkgs.path;
+          in
+          if dirOf path == builtins.storeDir then builtins.appendContext path { ${path} = { path = true; }; } else "";
         internal = true;
-        readOnly = true;
-        description = "The derivations of the apps file's packages, for the service.";
       };
-      left = mkOption {
-        type = types.attrsOf types.str;
-        default = store.left;
+      profile = mkOption {
+        type = types.str;
+        default = "/nix/var/nix/profiles/oberon/apps";
         internal = true;
-        readOnly = true;
-        description = "Apps whose package can't be used, and why.";
       };
     };
 
@@ -299,19 +283,8 @@ in
   }
 
   (mkIf cfg.store.enable {
-    assertions = [
-      {
-        assertion = cfg.store.file != null;
-        message = "programs.oberon.store.file must name the apps file, for example ./apps.json.";
-      }
-    ];
-    warnings = lib.mapAttrsToList (id: why: "Oberon: the app “${id}” was left out: ${why}.") store.left;
-
-    programs.oberon.apps = store.apps;
-    programs.steam = mkIf store.hasSteam {
-      enable = true;
-      package = mkDefault store.unfreePkgs.steam;
-    };
+    # Their programs, icons and file types.
+    environment.profiles = [ cfg.store.profile ];
     # Some apps still need X11.
     programs.xwayland.enable = mkDefault true;
 
@@ -332,7 +305,7 @@ in
         ExecStart = lib.escapeShellArgs [
           (lib.getExe cfg.package) "store-service"
           "--flake" cfg.store.flake
-          "--file" cfg.store.path
+          "--profile" cfg.store.profile
           "--configuration" cfg.store.configuration
           "--user" cfg.user
           "--socket" cfg.store.socket

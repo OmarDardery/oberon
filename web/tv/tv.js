@@ -4,7 +4,7 @@
 // handling: arrows move, Enter opens, the Menu key opens options, Escape
 // (the remote's Back) closes whatever is open.
 import { esc } from '../icons.js';
-import { appIcon, jobText, jobWatcher, storeIcon } from '../jobs.js';
+import { appIcon, jobText, jobWatcher, storeIcon, tileFor } from '../jobs.js';
 import { followTheme, wallpaperURL } from '../theme.js';
 
 const $ = (id) => document.getElementById(id);
@@ -314,7 +314,8 @@ function openMenu(el) {
   }
   if (a.installed && state.store) items.push({ label: 'Remove this app', danger: true, run: () => removeApp(a) });
   items.push({ label: 'Cancel', run: () => {} });
-  showMenu(a.name, items);
+  const from = a.shortcut ? 'A website added here' : a.installed ? 'Added on this TV' : 'From the Nix config';
+  showMenu(a.name, items, 0, state.store ? `<p>${from}</p>` : '');
 }
 
 // The wallpaper and the fine-tuning are in the remote's settings.
@@ -424,8 +425,7 @@ async function searchStore(q, cat, more = false) {
   paintFocus();
 }
 
-// An installed app has a tile with its package's name.
-const tileOf = (a) => (state?.apps || []).find((t) => t.id === a.app && t.installed);
+const tileOf = (a) => tileFor(state, a);
 
 function markInstalled() {
   for (const el of $('store-list').children) {
@@ -443,11 +443,15 @@ function showStoreApp(a) {
   const items = tile
     ? [
         { label: 'Open', run: () => open(tile.id) },
-        { label: 'Remove this app', danger: true, run: () => removeApp(tile) },
+        ...(tile.installed ? [{ label: 'Remove this app', danger: true, run: () => removeApp(tile) }] : []),
       ]
-    : [{ label: a.unfree ? 'Accept its licence and install' : 'Install', run: () => installApp(a) }];
+    : a.config
+      ? []
+      : [{ label: a.unfree ? 'Accept its licence and install' : 'Install', run: () => installApp(a) }];
   items.push({ label: 'Back', run: () => {} });
-  const note = a.unfree
+  const note = a.config && !tile
+    ? `<p class="note">This app changes the system itself, so it goes into the Nix config:</p><pre>${esc(a.config)}</pre>`
+    : a.unfree
     ? '<p class="note">This app is proprietary: its maker’s licence limits what you may do with it, and nobody else can check what it does.</p>'
     : '';
   showMenu('', items, 0, `${storeIcon(a, token)}<h3>${esc(a.name)}</h3><p>${esc(a.summary || '')}</p>${note}`);
@@ -461,13 +465,8 @@ function removeApp(tile) {
   askPIN(`To remove ${tile.name}`, (pin) => api('/api/store/remove', { app: tile.id, pin }));
 }
 
-const watchJob = jobWatcher($('job'), async (j) => {
+const watchJob = jobWatcher($('job'), (j) => {
   toast(jobText(j), j.phase === 'done');
-  if ($('store').hidden || j.phase !== 'done') return;
-  // Learn which packages are installed now.
-  const a = found.find((f) => f.id === j.package || f.app === j.app);
-  if (a) a.app = j.kind === 'install' ? j.app : '';
-  markInstalled();
 });
 
 function power(label, path) {

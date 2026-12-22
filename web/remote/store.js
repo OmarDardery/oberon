@@ -1,6 +1,6 @@
 // The remote's app store: search, install with the PIN, remove, update.
 import { esc } from './icons.js';
-import { jobText, jobWatcher, running, storeIcon } from './jobs.js';
+import { jobText, jobWatcher, running, storeIcon, tileFor } from './jobs.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -19,10 +19,6 @@ export function initStore(deps) {
   ({ api, getToken, toast, openApp } = deps);
   watch = jobWatcher($('job'), (j) => {
     toast(jobText(j), j.phase === 'done' ? 3500 : 9000);
-    if (j.phase !== 'done') return;
-    const a = found.find((f) => f.id === j.package || f.app === j.app);
-    if (a) a.app = j.kind === 'install' ? j.app : '';
-    mark();
   });
 }
 
@@ -41,7 +37,7 @@ export function storeChanged(s) {
   if (!$('store').hidden) mark();
 }
 
-const tileOf = (a) => (state?.apps || []).find((t) => t.id === a.app && t.installed);
+const tileOf = (a) => tileFor(state, a);
 
 function mark() {
   const busy = running(state?.store?.job);
@@ -105,6 +101,7 @@ $('store-list').onclick = (e) => {
   const a = found.find((f) => f.id === li.dataset.pkg);
   const tile = tileOf(a);
   if (tile) return openApp(tile.id);
+  if (a.config) return alert(`${a.name} changes the system itself, so it can’t be added from here. Add this to the TV’s Nix config:\n\n${a.config}`);
   ask({
     title: `Install ${a.name}?`,
     text: a.unfree

@@ -138,7 +138,7 @@ func parseExec(v string) ([]string, error) {
 }
 
 // Find returns the menu entry of a package's main app. program is the name of
-// its main program, if known. Entries that a menu wouldn't show are passed
+// its main program or of the package, if known. Entries that a menu wouldn't show are passed
 // over.
 func Find(pkg, program string) (Entry, error) {
 	dir := filepath.Join(pkg, "share", "applications")
@@ -169,11 +169,16 @@ func Find(pkg, program string) (Entry, error) {
 		return Entry{}, fmt.Errorf("%s has no menu entry for an app with a window", pkg)
 	}
 	best := found[0]
-	for _, e := range found {
-		if program != "" && filepath.Base(e.Exec[0]) == program {
-			best = e
-			break
+	if program != "" {
+		by := func(fits func(Entry) bool) bool {
+			i := slices.IndexFunc(found, fits)
+			if i >= 0 {
+				best = found[i]
+			}
+			return i >= 0
 		}
+		_ = by(func(e Entry) bool { return filepath.Base(e.Exec[0]) == program }) ||
+			by(func(e Entry) bool { return strings.Contains(strings.ToLower(e.ID), strings.ToLower(program)) })
 	}
 	// A bare program name means the package's own program.
 	if !strings.Contains(best.Exec[0], "/") {

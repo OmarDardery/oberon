@@ -1,92 +1,12 @@
 package store
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"syscall"
 )
-
-// The apps file is JSON, so that both a program and a person can edit it:
-//
-//	{ "apps": { "vlc": { "package": "vlc" } } }
-//
-// Each entry takes the options of programs.oberon.apps.<id>, with the package
-// as a name from nixpkgs. The installer only adds and removes whole entries
-// and keeps everything else as it finds it.
-
-type appsFile struct {
-	all  map[string]any
-	apps map[string]any
-}
-
-func parseApps(data []byte) (appsFile, error) {
-	f := appsFile{all: map[string]any{}}
-	if len(bytes.TrimSpace(data)) > 0 {
-		dec := json.NewDecoder(bytes.NewReader(data))
-		dec.UseNumber()
-		if err := dec.Decode(&f.all); err != nil {
-			return f, err
-		}
-		if _, err := dec.Token(); err != io.EOF {
-			return f, errors.New("there is something after the closing brace")
-		}
-	}
-	if f.all == nil {
-		f.all = map[string]any{}
-	}
-	switch apps := f.all["apps"].(type) {
-	case nil:
-		f.apps = map[string]any{}
-	case map[string]any:
-		f.apps = apps
-	default:
-		return f, errors.New(`"apps" must be a set of apps in braces`)
-	}
-	return f, nil
-}
-
-func (f appsFile) bytes() []byte {
-	f.all["apps"] = f.apps
-	var b bytes.Buffer
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	_ = enc.Encode(f.all)
-	return b.Bytes()
-}
-
-// find returns the ID under which a package is in the file.
-func (f appsFile) find(pkg string) (string, bool) {
-	for id, a := range f.apps {
-		if m, ok := a.(map[string]any); ok && m["package"] == pkg {
-			return id, true
-		}
-	}
-	return "", false
-}
-
-// add puts a package in and returns its ID.
-func (f appsFile) add(a CatalogApp, taken func(string) bool) string {
-	base := AppID(a.ID)
-	id := base
-	for i := 2; ; i++ {
-		if _, there := f.apps[id]; !there && !taken(id) {
-			break
-		}
-		id = fmt.Sprintf("%s-%d", base, i)
-	}
-	entry := map[string]any{"package": a.ID}
-	if a.Unfree {
-		entry["allowUnfree"] = true
-	}
-	f.apps[id] = entry
-	return id
-}
 
 // writeFile replaces a file in one step and makes sure it is on the disk. A
 // file that exists keeps its owner and mode.

@@ -4,53 +4,79 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/OmarDardery/oberon/internal/config"
+	"github.com/OmarDardery/oberon/internal/profile"
 )
 
-// fakeSys stands for a machine. Its systems are the text of the apps file they
+// fakeSys stands for a machine. Its systems are the text of the files they
 // were built from.
 type fakeSys struct {
 	current, next string
 	built         string
 	preview       Preview
-	left          map[string]string
 	evalErr       error
+	buildErr      error
 	activateErr   error
 	onBuild       func()
 	activated     []string
+	apps          []profile.App
+	pkg           string // a folder with a menu entry
+	nixpkgs       string
 }
 
 func (f *fakeSys) Evaluate(_ context.Context, dir string) (Plan, error) {
-	data, err := os.ReadFile(filepath.Join(dir, "apps.json"))
-	f.built = string(data)
+	conf, err := os.ReadFile(filepath.Join(dir, "configuration.nix"))
 	lock, _ := os.ReadFile(filepath.Join(dir, "flake.lock"))
-	f.built += "|" + string(lock)
-	return Plan{Drv: "x", Left: f.left, Packages: map[string]string{"vlc": "/nix/store/vlc.drv"}}, errors.Join(err, f.evalErr)
+	f.built = string(conf) + "|" + string(lock)
+	return Plan{Drv: "x"}, errors.Join(err, f.evalErr)
 }
-func (f *fakeSys) Preview(context.Context, Plan) (Preview, error) { return f.preview, nil }
-func (f *fakeSys) Build(_ context.Context, _ Plan, _ int64, p func(float64)) (string, error) {
+func (f *fakeSys) Preview(_ context.Context, t Target) (Preview, error) { return f.preview, nil }
+func (f *fakeSys) Build(_ context.Context, t Target, _ int64, p func(float64)) ([]string, error) {
 	if f.onBuild != nil {
 		f.onBuild()
 	}
 	p(0.5)
-	return f.built, nil
+	if strings.HasPrefix(t.What, "nixpkgs#") {
+		return []string{f.pkg}, f.buildErr
+	}
+	return []string{f.built}, f.buildErr
 }
 func (f *fakeSys) Apps(system string) (*config.Config, error) {
 	c := &config.Config{Apps: map[string]config.App{}}
-	apps, _, _ := strings.Cut(system, "|")
-	file, err := parseApps([]byte(apps))
-	for id := range file.apps {
-		c.Apps[id] = config.App{ID: id, Name: strings.ToUpper(id), Installed: true}
+	c.Store.Nixpkgs = f.nixpkgs
+	if strings.Contains(system, "vlc") {
+		c.Apps["vlc"] = config.App{ID: "vlc", Package: "/nix/store/vlc"}
 	}
-	return c, err
+	return c, nil
+}
+func (f *fakeSys) Installed() ([]profile.App, error) { return slices.Clone(f.apps), nil }
+func (f *fakeSys) AppsVersion() string               { return fmt.Sprint(f.apps) }
+func (f *fakeSys) AddApp(_ context.Context, t Target, priority int) error {
+	pkg := strings.TrimPrefix(t.What, "nixpkgs#")
+	f.apps = append(f.apps, profile.App{Name: profile.ID(pkg), Package: pkg, From: "path:" + t.Nixpkgs + "?x", Priority: priority})
+	return nil
+}
+func (f *fakeSys) RemoveApp(_ context.Context, name string) error {
+	f.apps = slices.DeleteFunc(f.apps, func(a profile.App) bool { return a.Name == name })
+	return nil
+}
+func (f *fakeSys) UpgradeApps(_ context.Context, t Target, names []string) error {
+	for i, a := range f.apps {
+		if slices.Contains(names, a.Name) {
+			f.apps[i].From = "path:" + t.Nixpkgs + "?x"
+		}
+	}
+	return nil
 }
 func (f *fakeSys) UpdateLock(_ context.Context, dir string) error {
 	return os.WriteFile(filepath.Join(dir, "flake.lock"), []byte("new"), 0o600)
@@ -71,25 +97,19 @@ func (f *fakeSys) Activate(_ context.Context, system string, boot bool) error {
 }
 func (f *fakeSys) Restart(bool) error { return nil }
 
-const byHand = `{
-  "comment": "mine",
-  "apps": {
-    "kate": { "package": "kdePackages.kate", "name": "Editor", "order": 7 }
-  }
-}
-`
-
 func setup(t *testing.T) (*Service, *fakeSys) {
 	t.Helper()
 	dir := t.TempDir()
 	flake := filepath.Join(dir, "nixos")
 	os.Mkdir(flake, 0o755)
-	os.WriteFile(flake+"/apps.json", []byte(byHand), 0o644)
+	os.WriteFile(flake+"/configuration.nix", []byte("mine"), 0o644)
 	os.WriteFile(flake+"/flake.lock", []byte("old"), 0o644)
-	sys := &fakeSys{current: byHand + "|old", next: byHand + "|old"}
+	os.MkdirAll(dir+"/pkg/share/applications", 0o755)
+	os.WriteFile(dir+"/pkg/share/applications/app.desktop", []byte("[Desktop Entry]\nName=App\nExec=app\n"), 0o644)
+	sys := &fakeSys{current: "mine|old", next: "mine|old", pkg: dir + "/pkg", nixpkgs: "/nix/store/one-source"}
 	s := &Service{
-		Flake: flake, File: flake + "/apps.json", State: dir + "/state", Sys: sys,
-		Catalog: newCatalog([]CatalogApp{{ID: "vlc", Name: "VLC"}, {ID: "spotify", Name: "Spotify", Unfree: true}, {ID: "kdePackages.kate", Name: "Kate"}}, "x86_64-linux"),
+		Flake: flake, State: dir + "/state", Sys: sys,
+		Catalog: newCatalog([]CatalogApp{{ID: "vlc", Name: "VLC"}, {ID: "spotify", Name: "Spotify", Unfree: true}, {ID: "kdePackages.kate", Name: "Kate"}, {ID: "steam", Name: "Steam", Unfree: true}}, "x86_64-linux"),
 		Log:     slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Free:    func() int64 { return 100 << 30 },
 	}
@@ -125,30 +145,23 @@ func file(t *testing.T, s *Service, name string) string {
 	return string(data)
 }
 
-// An installation adds one entry and keeps what a person wrote.
+// Apps go into the profile, and neither the config nor the system changes.
 func TestInstallAndRemove(t *testing.T) {
 	s, sys := setup(t)
-	if _, err := s.Install("vlc", false); err != nil {
-		t.Fatal(err)
+	before := s.Status(context.Background(), 0).Apps
+	for _, pkg := range []string{"vlc", "kdePackages.kate"} {
+		if _, err := s.Install(pkg, false); err != nil {
+			t.Fatal(err)
+		}
+		if j := wait(t, s); j.Phase != "done" {
+			t.Fatalf("%+v", j)
+		}
 	}
-	if j := wait(t, s); j.Phase != "done" || j.App != "vlc" {
-		t.Fatalf("%+v", j)
+	if len(sys.apps) != 2 || sys.apps[1].Package != "kdePackages.kate" || sys.apps[0].Priority == sys.apps[1].Priority {
+		t.Fatalf("%+v", sys.apps)
 	}
-	var got struct {
-		Comment string                    `json:"comment"`
-		Apps    map[string]map[string]any `json:"apps"`
-	}
-	if err := json.Unmarshal([]byte(file(t, s, "apps.json")), &got); err != nil {
-		t.Fatal(err)
-	}
-	if got.Comment != "mine" || got.Apps["kate"]["name"] != "Editor" || got.Apps["kate"]["order"] != 7.0 || got.Apps["vlc"]["package"] != "vlc" {
-		t.Fatalf("%+v", got)
-	}
-	if sys.current != sys.next || !strings.Contains(sys.current, "vlc") {
-		t.Fatalf("not switched: %q", sys.current)
-	}
-	if st := s.Status(context.Background(), 0); st.Installed["vlc"] != "vlc" || st.Restart {
-		t.Fatalf("%+v", st)
+	if st := s.Status(context.Background(), 0); st.Apps == before || st.Restart || len(sys.activated) != 0 {
+		t.Fatalf("%+v %v", st, sys.activated)
 	}
 	s.Install("vlc", false)
 	if j := wait(t, s); !strings.Contains(j.Error, "already installed") {
@@ -157,35 +170,60 @@ func TestInstallAndRemove(t *testing.T) {
 	if _, err := s.Remove("vlc"); err != nil {
 		t.Fatal(err)
 	}
-	if j := wait(t, s); j.Phase != "done" || j.Name != "VLC" {
-		t.Fatalf("%+v", j)
+	if j := wait(t, s); j.Phase != "done" || j.Name != "VLC" || len(sys.apps) != 1 {
+		t.Fatalf("%+v %+v", j, sys.apps)
 	}
-	if strings.Contains(file(t, s, "apps.json"), "vlc") || !strings.Contains(file(t, s, "apps.json"), "Editor") {
-		t.Fatal(file(t, s, "apps.json"))
+	if _, err := s.Remove("vlc"); !errors.Is(err, ErrUnknown) {
+		t.Fatal(err)
+	}
+	if file(t, s, "configuration.nix") != "mine" || file(t, s, "flake.lock") != "old" {
+		t.Fatal("the config changed")
 	}
 }
 
-// Whatever goes wrong, the files and the system stay as they were.
-func TestFailuresChangeNothing(t *testing.T) {
+func TestInstallFailures(t *testing.T) {
+	for name, tc := range map[string]struct {
+		prepare func(*fakeSys)
+		want    string
+	}{
+		"compile":   {func(f *fakeSys) { f.preview = Preview{Drv: "/a.drv", Build: []string{"/a.drv"}} }, "compile"},
+		"space":     {func(f *fakeSys) { f.preview.Unpacked = 100 << 30 }, "enough space"},
+		"build":     {func(f *fakeSys) { f.buildErr = errors.New("it broke") }, "it broke"},
+		"no window": {func(f *fakeSys) { f.pkg = "/nowhere" }, "no window"},
+		"no flake":  {func(f *fakeSys) { f.nixpkgs = "" }, "nixpkgs"},
+	} {
+		s, sys := setup(t)
+		tc.prepare(sys)
+		s.Install("vlc", false)
+		if j := wait(t, s); j.Phase != "failed" || !strings.Contains(j.Error, tc.want) || len(sys.apps) != 0 {
+			t.Errorf("%s: %+v %v", name, j, sys.apps)
+		}
+	}
+}
+
+// Whatever goes wrong with a change of the system, the files and the system
+// stay as they were.
+func TestFailedUpdateChangesNothing(t *testing.T) {
 	for name, tc := range map[string]struct {
 		prepare func(*Service, *fakeSys)
 		want    string
 	}{
 		"evaluation": {func(_ *Service, f *fakeSys) { f.evalErr = failf("", "The configuration has an error") }, "has an error"},
-		"compile":    {func(_ *Service, f *fakeSys) { f.preview.Build = []string{"/nix/store/vlc.drv"} }, "compile"},
+		"build":      {func(_ *Service, f *fakeSys) { f.buildErr = errors.New("it broke") }, "it broke"},
 		"space":      {func(_ *Service, f *fakeSys) { f.preview.Unpacked = 100 << 30 }, "enough space"},
-		"left out":   {func(_ *Service, f *fakeSys) { f.left = map[string]string{"vlc": "it is marked as broken"} }, "broken"},
 		"switch":     {func(_ *Service, f *fakeSys) { f.activateErr = errors.New("switch broke") }, "switch broke"},
+		"edited": {func(s *Service, f *fakeSys) {
+			f.onBuild = func() { os.WriteFile(s.Flake+"/flake.lock", []byte("edited"), 0o644) }
+		}, "changed while"},
 	} {
 		s, sys := setup(t)
 		tc.prepare(s, sys)
-		was := sys.current
-		s.Install("vlc", false)
+		s.Update()
 		if j := wait(t, s); j.Phase != "failed" || !strings.Contains(j.Error, tc.want) {
 			t.Errorf("%s: %+v", name, j)
 		}
-		if file(t, s, "apps.json") != byHand || sys.current != was || sys.next != was {
-			t.Errorf("%s: something changed: %q %q", name, sys.next, file(t, s, "apps.json"))
+		if got := file(t, s, "flake.lock"); (got != "old" && got != "edited") || sys.current != "mine|old" || sys.next != "mine|old" {
+			t.Errorf("%s: something changed: %q %q", name, sys.next, got)
 		}
 		if _, err := os.Stat(s.pendingPath()); err == nil {
 			t.Errorf("%s: pending.json is still there", name)
@@ -193,30 +231,8 @@ func TestFailuresChangeNothing(t *testing.T) {
 	}
 }
 
-// A person who edits the file during a build keeps their edit.
-func TestEditDuringBuildWins(t *testing.T) {
-	s, sys := setup(t)
-	sys.onBuild = func() { os.WriteFile(s.File, []byte(`{"apps":{}}`), 0o644) }
-	s.Install("vlc", false)
-	if j := wait(t, s); !strings.Contains(j.Error, "changed while") {
-		t.Fatalf("%+v", j)
-	}
-	if file(t, s, "apps.json") != `{"apps":{}}` {
-		t.Fatal(file(t, s, "apps.json"))
-	}
-}
-
-func TestBrokenFileIsReported(t *testing.T) {
-	s, _ := setup(t)
-	os.WriteFile(s.File, []byte(`{"apps": {,}}`), 0o644)
-	s.Install("vlc", false)
-	if j := wait(t, s); !strings.Contains(j.Error, "has a mistake") {
-		t.Fatalf("%+v", j)
-	}
-}
-
 func TestOnlyTheCatalogCanBeInstalled(t *testing.T) {
-	s, _ := setup(t)
+	s, sys := setup(t)
 	for _, pkg := range []string{"nope", "", "vlc; reboot", "../vlc", `"${builtins.fetchurl "x"}"`} {
 		if _, err := s.Install(pkg, true); !errors.Is(err, ErrUnknown) {
 			t.Errorf("%q: %v", pkg, err)
@@ -229,14 +245,20 @@ func TestOnlyTheCatalogCanBeInstalled(t *testing.T) {
 		t.Fatal(err)
 	}
 	wait(t, s)
-	if !strings.Contains(file(t, s, "apps.json"), `"allowUnfree": true`) {
-		t.Error(file(t, s, "apps.json"))
+	if len(sys.apps) != 1 {
+		t.Error(sys.apps)
+	}
+	if _, err := s.Install("steam", true); err == nil || !strings.Contains(err.Error(), "programs.steam.enable") {
+		t.Errorf("steam: %v", err)
 	}
 }
 
-// An update changes the lock file and waits for a restart.
+// An update changes the lock file and waits for a restart. The apps follow to
+// the new nixpkgs, and one that nobody has built yet stays.
 func TestUpdate(t *testing.T) {
 	s, sys := setup(t)
+	sys.apps = []profile.App{{Name: "kate", Package: "kdePackages.kate", From: "path:/nix/store/one-source?x"}}
+	sys.onBuild = func() { sys.nixpkgs = "/nix/store/two-source" }
 	s.Update()
 	if j := wait(t, s); j.Phase != "done" || !strings.Contains(j.Note, "Restart") {
 		t.Fatalf("%+v", j)
@@ -244,9 +266,31 @@ func TestUpdate(t *testing.T) {
 	if file(t, s, "flake.lock") != "new" || !s.Status(context.Background(), 0).Restart || sys.current == sys.next {
 		t.Fatalf("%q %q", sys.current, sys.next)
 	}
+	if sys.apps[0].From != "path:/nix/store/two-source?x" {
+		t.Fatalf("%+v", sys.apps)
+	}
 	s.Update()
 	if j := wait(t, s); j.Note != "Everything is up to date." {
 		t.Fatalf("%+v", j)
+	}
+	sys.nixpkgs = "/nix/store/three-source"
+	sys.onBuild = nil
+	sys.preview = Preview{Drv: "/a.drv", Build: []string{"/a.drv"}}
+	s.Update()
+	if j := wait(t, s); !strings.Contains(j.Note, "old version: Kate") || len(sys.apps) != 1 {
+		t.Fatalf("%+v", j)
+	}
+}
+
+// An app that the config brings by now leaves the profile.
+func TestConfigTakesOver(t *testing.T) {
+	s, sys := setup(t)
+	sys.apps = []profile.App{{Name: "vlc", Package: "vlc", From: "path:/nix/store/one-source?x"}}
+	if s.refreshApps(context.Background(), "with vlc", true); len(sys.apps) != 1 {
+		t.Fatal("too early")
+	}
+	if s.refreshApps(context.Background(), "with vlc", false); len(sys.apps) != 0 {
+		t.Fatal(sys.apps)
 	}
 }
 
@@ -255,7 +299,7 @@ func TestUpdate(t *testing.T) {
 func TestPowerCut(t *testing.T) {
 	for _, reached := range []bool{true, false} {
 		s, sys := setup(t)
-		data, _ := json.Marshal(pending{System: "new system", Files: map[string][]byte{s.File: []byte(`{"apps":{"new":{}}}`)}})
+		data, _ := json.Marshal(pending{System: "new system", Files: map[string][]byte{s.Flake + "/flake.lock": []byte("new")}})
 		os.WriteFile(s.pendingPath(), data, 0o600)
 		if reached {
 			sys.next = "new system"
@@ -263,7 +307,7 @@ func TestPowerCut(t *testing.T) {
 		if err := s.Start(); err != nil {
 			t.Fatal(err)
 		}
-		if got := file(t, s, "apps.json"); strings.Contains(got, "new") != reached {
+		if got := file(t, s, "flake.lock"); strings.Contains(got, "new") != reached {
 			t.Errorf("reached %v: %s", reached, got)
 		}
 	}
@@ -405,11 +449,6 @@ func TestCatalog(t *testing.T) {
 	for _, a := range c.apps {
 		if !packagePattern.MatchString(a.ID) {
 			t.Errorf("ID %q", a.ID)
-		}
-	}
-	for pkg, want := range map[string]string{"kdePackages.kate": "kate", "home": "app-home", "jellyfin-desktop": "jellyfin-desktop", "0ad": "0ad", "Foo_Bar+": "foo-bar"} {
-		if got := AppID(pkg); got != want {
-			t.Errorf("AppID(%q) = %q", pkg, got)
 		}
 	}
 }

@@ -16,15 +16,19 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/OmarDardery/oberon/internal/profile"
 	"github.com/OmarDardery/oberon/internal/store"
 )
 
-const storeSocket = "/run/oberon-store/store.sock"
+const (
+	storeSocket = "/run/oberon-store/store.sock"
+	appProfile  = "/nix/var/nix/profiles/oberon/apps"
+)
 
 const storeUsage = `Usage:
   oberon store search [WORDS...]   find apps that can be installed
   oberon store install PACKAGE     install one, for example vlc
-  oberon store remove APP          remove one that was installed this way
+  oberon store remove PACKAGE      remove one that was installed this way
   oberon store update              fetch newer versions, for the next restart
   oberon store status              what is installed or running
   oberon store set-pin             set the PIN for installing apps (as root)
@@ -43,7 +47,7 @@ func system() string {
 func runStoreService(args []string) error {
 	fs := flag.NewFlagSet("store-service", flag.ContinueOnError)
 	flake := fs.String("flake", "/etc/nixos", "the folder with flake.nix")
-	file := fs.String("file", "/etc/nixos/apps.json", "the apps file")
+	apps := fs.String("profile", appProfile, "the Nix profile for the apps")
 	name := fs.String("configuration", "", "the name under nixosConfigurations")
 	owner := fs.String("user", "tv", "the user who may ask, besides root")
 	state := fs.String("state", "/var/lib/oberon-store", "the service's own folder")
@@ -60,9 +64,9 @@ func runStoreService(args []string) error {
 		return err
 	}
 	s := &store.Service{
-		Flake: *flake, File: *file, State: *state,
+		Flake: *flake, State: *state,
 		Catalog: store.NewCatalog(system()),
-		Sys:     &store.Nix{Configuration: *name, Profile: "/nix/var/nix/profiles/system"},
+		Sys:     &store.Nix{Configuration: *name, Profile: "/nix/var/nix/profiles/system", AppProfile: *apps},
 		Log:     slog.New(slog.NewTextHandler(os.Stderr, nil)),
 	}
 	if err := s.Start(); err != nil {
@@ -120,10 +124,11 @@ func runStore(args []string) error {
 		if st.Job != nil {
 			fmt.Printf("last change: %s %s: %s %s%s\n", st.Job.Kind, st.Job.Name, st.Job.Phase, st.Job.Note, st.Job.Error)
 		}
-		for pkg, id := range st.Installed {
-			fmt.Printf("  %-20s %s\n", id, pkg)
+		list, err := profile.Read(st.Apps)
+		for _, a := range list {
+			fmt.Println("  " + a.Package)
 		}
-		return nil
+		return err
 	case "install", "remove", "update":
 	default:
 		fmt.Fprint(os.Stderr, storeUsage)
@@ -137,6 +142,9 @@ func runStore(args []string) error {
 		var ok bool
 		if a, ok = store.NewCatalog(system()).Get(args[0]); !ok {
 			return fmt.Errorf("%q is not in the catalog; see oberon store search", args[0])
+		}
+		if a.Config != "" {
+			return fmt.Errorf("%s changes the system itself. Add this to the Nix config:\n%s", a.Name, a.Config)
 		}
 		if a.Unfree {
 			if ok, err := ask(a.Name + " has a proprietary licence. Install it? (yes/no) "); err != nil || ok != "yes" {

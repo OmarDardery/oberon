@@ -59,12 +59,6 @@ let
             you don't set here.
           '';
         };
-        installed = mkOption {
-          type = types.bool;
-          default = false;
-          internal = true;
-          description = "It comes from the apps file (`store.file`), so the TV and the remote can remove it.";
-        };
         appId = mkOption {
           type = types.nullOr types.str;
           default = null;
@@ -366,7 +360,7 @@ in
     (pkgs.formats.json { }).generate "oberon-config.json" (
       lib.recursiveUpdate (dropNulls {
         inherit (cfg) title browser publicURL allowedHosts style styles page;
-        store = if (cfg.store.enable or false) then { inherit (cfg.store) socket icons system; } else null;
+        store = if (cfg.store.enable or false) then { inherit (cfg.store) socket icons system nixpkgs profile; } else null;
         # The daemon restarts for a new config when one of these changed.
         build = "${cfg.package} ${toString cfg.extraPackages}";
         wallpaper = {

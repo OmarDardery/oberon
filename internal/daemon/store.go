@@ -7,7 +7,9 @@ import (
 	"time"
 
 	"github.com/OmarDardery/oberon/internal/config"
+	"github.com/OmarDardery/oberon/internal/profile"
 	"github.com/OmarDardery/oberon/internal/store"
+	"github.com/OmarDardery/oberon/internal/umbriel"
 )
 
 // StoreState is what the pages show about the app installer.
@@ -25,6 +27,7 @@ type storeSide struct {
 	catalog *store.Catalog
 	status  store.Status // guarded by Daemon.mu
 	ready   bool
+	apps    string // the version of the installed apps that the daemon shows
 }
 
 func newStoreSide(cfg *config.Config) *storeSide {
@@ -52,6 +55,9 @@ func (d *Daemon) FollowStore(ctx context.Context) {
 			since = st.Rev
 		}
 		d.mu.Unlock()
+		if err == nil {
+			d.followApps(ctx, st.Apps)
+		}
 		if !same {
 			d.changed()
 		}
@@ -63,6 +69,24 @@ func (d *Daemon) FollowStore(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// followApps shows the apps that were installed or removed since.
+func (d *Daemon) followApps(ctx context.Context, version string) {
+	if version == d.store.apps || d.ReadConfig == nil {
+		return
+	}
+	next, err := d.ReadConfig()
+	if err == nil {
+		err = d.Reload(ctx, next)
+	}
+	if err != nil {
+		// Something else in the config changed too; the rebuild that did it
+		// tells the daemon.
+		d.log.Warn("read the installed apps", "err", err)
+		return
+	}
+	d.store.apps = version
 }
 
 func (d *Daemon) storeStateLocked() *StoreState {
@@ -88,11 +112,20 @@ func (d *Daemon) StoreSearch(query, category string, offset int) ([]StoreApp, in
 		return nil, 0, errNoStore
 	}
 	list, total := d.store.catalog.Search(query, category, offset, 60)
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	have := map[string]string{}
+	for _, a := range d.cfg.Sorted() {
+		if a.Installed != "" {
+			have[a.Installed] = a.ID
+		}
+	}
 	out := make([]StoreApp, 0, len(list))
 	for _, a := range list {
-		out = append(out, StoreApp{a, d.store.status.Installed[a.ID]})
+		id := have[a.ID]
+		// Or the config brings it.
+		if c, ok := d.cfg.App(profile.ID(a.ID)); id == "" && ok && c.Package != "" && c.Installed == "" {
+			id = c.ID
+		}
+		out = append(out, StoreApp{a, id})
 	}
 	return out, total, nil
 }
@@ -124,10 +157,10 @@ func (d *Daemon) Uninstall(ctx context.Context, id, pin string) error {
 	if !ok {
 		return noApp(id)
 	}
-	if !a.Installed {
+	if a.Installed == "" {
 		return errorf(ErrInvalid, "%s comes from the Nix config; remove it there", a.Name)
 	}
-	_, err := d.store.client.Remove(ctx, id, pin)
+	_, err := d.store.client.Remove(ctx, a.Installed, pin)
 	return storeError(err)
 }
 
@@ -190,6 +223,9 @@ func (d *Daemon) Reload(ctx context.Context, next *config.Config) error {
 	d.mu.Lock()
 	clear(d.owners) // app IDs may belong to other apps now
 	d.mu.Unlock()
+	if _, _, err := umbriel.WriteFragments(d.cfg); err != nil {
+		d.log.Error("write Umbriel fragment", "err", err)
+	}
 	d.log.Info("reloaded the apps", "changed", changed)
 	d.changed()
 	return nil
