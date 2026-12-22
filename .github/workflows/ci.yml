@@ -81,5 +81,5 @@ jobs:
           name: oberon-iso
           path: iso/
           compression-level: 0 # it is compressed already
-          retention-days: 30
+          retention-days: 14
           if-no-files-found: error
