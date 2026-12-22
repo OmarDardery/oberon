@@ -73,7 +73,8 @@ type Daemon struct {
 	idle        idleState
 	// nav counts requests to show something. An Open that is still waiting
 	// for its window gives up when a newer request came in.
-	nav uint64
+	nav   uint64
+	blank map[string]blankPage // web apps whose page hasn't loaded, by app ID
 
 	// The home screen page gets a one-time boot token on its command line
 	// (readable in /proc by local users) and swaps it for a session token
@@ -134,6 +135,7 @@ func New(cfg *config.Config, log *slog.Logger, umb Compositor) *Daemon {
 		placed: map[string]int{},
 		owners: map[ownerKey]string{},
 		holds:  map[string]time.Time{},
+		blank:  map[string]blankPage{},
 		subs:   map[chan struct{}]struct{}{},
 	}
 	d.apps = apps.New(cfg, log, d.changed)
@@ -289,7 +291,7 @@ const homePatience = time.Minute
 
 // startBootApps starts the boot apps one after the other once the home page
 // has loaded. Browsers that all start at once compete for the machine, and
-// have been seen to stay blank. An app opened before its turn starts at once.
+// may then stay blank, see blankPage. An app opened before its turn starts at once.
 func (d *Daemon) startBootApps(ctx context.Context) {
 	d.waitFor(ctx, 3*homePatience, func() bool { return d.HomeToken() != "" })
 	for _, a := range d.cfg.Sorted() {
@@ -303,13 +305,11 @@ func (d *Daemon) startBootApps(ctx context.Context) {
 			d.log.Error("start app", "app", a.ID, "err", err)
 			continue
 		}
-		// A page that has loaded gives its window a title.
-		ok := d.waitFor(ctx, 15*time.Second, func() bool {
+		if !d.waitFor(ctx, 15*time.Second, func() bool {
 			w, ok := d.windowFor(a.ID)
-			return ok && w.Title != ""
-		})
-		if !ok && ctx.Err() == nil {
-			d.log.Warn("app has no window with a title yet", "app", a.ID)
+			return ok && !blankTitle(w.Title)
+		}) && ctx.Err() == nil {
+			d.log.Warn("app is slow to load", "app", a.ID)
 		}
 	}
 }
@@ -1268,7 +1268,18 @@ func (d *Daemon) tick(ctx context.Context, now time.Time) {
 	}
 	view := d.viewLocked()
 	saver, off := d.idleDueLocked(now)
+	stuck := d.stuckPagesLocked(now)
 	d.mu.Unlock()
+	for _, id := range stuck {
+		d.log.Warn("the page did not load; restarting its browser", "app", id)
+		go func() {
+			c, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			if err := d.Restart(c, id); err != nil {
+				d.log.Warn("restart app", "app", id, "err", err)
+			}
+		}()
+	}
 	if changed {
 		d.changed()
 	}

@@ -91,7 +91,12 @@ func TestBootAppsStartInTurn(t *testing.T) {
 	if d.apps.Running("b") {
 		t.Fatal("b started before a had a window")
 	}
-	event(d, "windows", `[{"id":"w1","app_id":"oberon.a","pid":0,"workspace":"1","title":"A"}]`)
+	event(d, "windows", `[{"id":"w1","app_id":"oberon.a","pid":0,"workspace":"1","title":"Untitled - Chromium"}]`)
+	time.Sleep(200 * time.Millisecond)
+	if d.apps.Running("b") {
+		t.Fatal("b started before a's page loaded")
+	}
+	event(d, "windows", `[{"id":"w1","app_id":"oberon.a","pid":0,"workspace":"1","title":"A - Chromium"}]`)
 	eventually(t, func() bool { return d.apps.Running("b") })
 	if d.apps.Running("c") {
 		t.Fatal("c doesn't start at boot")
@@ -158,5 +163,46 @@ func TestShortcutIDTakenByConfig(t *testing.T) {
 	mine, _ := cfg.App("web-x")
 	if a.Workspace() == mine.Workspace() || strings.HasPrefix(a.Workspace(), "app-") {
 		t.Fatalf("workspaces %q and %q", a.Workspace(), mine.Workspace())
+	}
+}
+
+// A web app that stays blank gets a new browser, a few times at most, and an
+// app that isn't a website never does (review 2, M11).
+func TestBlankPageIsRestarted(t *testing.T) {
+	cfg, err := config.Parse([]byte(`{"fragmentPath":"-","stateDir":"` + t.TempDir() + `","apps":{
+		"web":{"url":"http://x/"}, "term":{"command":["true"]}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), &fakeUmb{})
+	windows := func(title string) {
+		event(d, "windows", `[
+			{"id":"w1","app_id":"oberon.web","pid":0,"workspace":"1","title":"`+title+`"},
+			{"id":"w2","app_id":"oberon.term","pid":0,"workspace":"2","title":""}]`)
+	}
+	stuck := func(now time.Time) string {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return strings.Join(d.stuckPagesLocked(now), " ")
+	}
+	windows("Untitled - Chromium")
+	now := time.Now()
+	restarts := 0
+	for i := 0; i < 30; i++ {
+		if got := stuck(now.Add(time.Duration(i) * 30 * time.Second)); got == "web" {
+			restarts++
+			if i < 2 {
+				t.Fatal("restarted too soon")
+			}
+		} else if got != "" {
+			t.Fatalf("restarted %q", got)
+		}
+	}
+	if restarts != maxRestarts {
+		t.Fatalf("%d restarts", restarts)
+	}
+	windows("Web - Chromium")
+	if stuck(now); len(d.blank) != 0 {
+		t.Fatalf("still blank: %v", d.blank)
 	}
 }
