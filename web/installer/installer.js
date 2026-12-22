@@ -290,6 +290,7 @@ function github() {
   // What takes a moment says so, and a failure leaves the page as it was.
   const wait = async (text, work) => {
     hint('');
+    const at = document.activeElement;
     const off = [...box.querySelectorAll('input,button')].filter((e) => !e.disabled);
     for (const e of off) e.disabled = true;
     const note = el('p', {}, text);
@@ -297,6 +298,7 @@ function github() {
     try { return await work; } catch (e) { show(e); } finally {
       note.remove();
       for (const e of off) e.disabled = false;
+      at?.focus(); // there may be no mouse
     }
   };
 

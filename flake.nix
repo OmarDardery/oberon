@@ -50,19 +50,10 @@
         iso = (installer { }).config.system.build.isoImage;
       });
 
-      # For the flake.nix of a TV: the systems it is made of. The second name
-      # is what `nixos-rebuild` looks for by itself.
-      lib.tv =
-        modules:
-        let
-          system = nixpkgs.lib.nixosSystem { modules = [ self.nixosModules.os ] ++ modules; };
-        in
-        {
-          ${system.config.networking.hostName} = system;
-        }
-        // {
-          default = system;
-        };
+      # For the flake.nix of a TV.
+      lib.tv = modules: {
+        default = nixpkgs.lib.nixosSystem { modules = [ self.nixosModules.os ] ++ modules; };
+      };
 
       overlays.default = final: _: { oberon = packageFor final; };
 

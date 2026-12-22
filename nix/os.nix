@@ -19,7 +19,7 @@ in
     store = {
       enable = mkDefault true;
       autoUpdate = mkDefault true;
-      # The same name whatever the TV is called; see `lib.tv` in flake.nix.
+      # The name that `lib.tv` in flake.nix gives it.
       configuration = mkDefault "default";
     };
   };

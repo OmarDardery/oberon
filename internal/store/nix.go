@@ -236,7 +236,8 @@ func (n *Nix) Preview(ctx context.Context, t Target) (Preview, error) {
 		return Preview{}, failf(log.String(), "Nix couldn’t plan it: %s", lastError(log.String()))
 	}
 	pre := parsePreview(log.String())
-	if offline(log.String()) {
+	// With no cache in reach, Nix would build everything itself.
+	if unreachable(log.String()) && pre.Download == 0 && len(pre.Build) > 0 {
 		return pre, failf(log.String(), "The TV can’t reach the internet.")
 	}
 	var built []struct {
@@ -248,7 +249,15 @@ func (n *Nix) Preview(ctx context.Context, t Target) (Preview, error) {
 	return pre, nil
 }
 
+// offline tells whether the network made a command fail. Its warnings don't
+// count: Nix goes on without a cache that doesn't answer.
 func offline(log string) bool {
+	return unreachable(warnings.ReplaceAllString(ansi.ReplaceAllString(log, ""), ""))
+}
+
+var warnings = regexp.MustCompile(`(?m)^\s*warning: .*$`)
+
+func unreachable(log string) bool {
 	if strings.Contains(log, "HTTP error 4") {
 		return false // someone answered
 	}

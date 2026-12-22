@@ -158,7 +158,10 @@ pkgs.testers.runNixOSTest {
         pause(4)
         stick.screenshot("installer-github-repos")
         press(stick, "ret")  # the only repository
-        pause(10)
+        # Asks for the same as the page, which got its answer when this comes.
+        look = stick.succeed("curl -s -H 'X-Oberon: installer' -d '{\"repo\":\"omar/tv\"}' http://127.0.0.1:8096/api/github/look", timeout=300 * slow)
+        assert "nixosConfigurations.default" in look, look
+        pause(2)
         stick.screenshot("installer-github-look")
         press(stick, "ret")
         step("Names", 600)

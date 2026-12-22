@@ -524,3 +524,17 @@ func TestCatalog(t *testing.T) {
 		}
 	}
 }
+
+func TestOffline(t *testing.T) {
+	const lost = "https://cache.example: Could not resolve host: cache.example"
+	for log, want := range map[string]bool{
+		"error: unable to download '" + lost:                                              true,
+		"warning: unable to download '" + lost + "\nerror: unable to download " + lost:    true,
+		"\x1b[35;1mwarning:\x1b[0m unable to download '" + lost + "\nerror: syntax error": false,
+		"error: unable to download 'https://github.com/x': HTTP error 404 (Not Found)":    false,
+	} {
+		if offline(log) != want {
+			t.Errorf("offline(%q) = %v", log, !want)
+		}
+	}
+}

@@ -2,6 +2,8 @@
 
 A TV can take its NixOS config from a repository on GitHub and follow it. You push, it syncs. The repository can stay private. Everything is on the remote's page under **Settings › Config from GitHub**, and the installer offers it on its Internet screen, so a new TV starts from your config.
 
+<img src="img/github-sign-in.png" alt="Signing in to GitHub in the installer with a QR code" width="480"> <img src="img/github-phone.png" alt="The TV's config on the phone remote" width="150">
+
 ## What goes into the repository
 
 A flake with one of these; when there are several, you choose:
