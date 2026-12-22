@@ -305,7 +305,10 @@ func TestPairFromScreensaverReturns(t *testing.T) {
 	ctx := context.Background()
 	d, umb, _ := idleTest(t, "")
 	d.Screensaver(ctx, true)
+	umb.reset()
 	show(d, "home")
+	// The window is still on the workspace shown, so it is moved once more.
+	eventually(t, func() bool { return umb.has("window-move-to-workspace-silent") })
 	d.StartPairing(ctx, "123456", time.Now().Add(time.Minute))
 	if d.Snapshot(false).Screensaver || umb.last() != "switch map[to:home]" {
 		t.Fatalf("code hidden: %v", umb.log())
