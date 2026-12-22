@@ -1,0 +1,17 @@
+name: Nix
+description: Makes room on the runner and installs Nix
+runs:
+  using: composite
+  steps:
+    - name: Make room
+      shell: bash
+      run: |
+        sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift
+        df -h /
+    - uses: cachix/install-nix-action@v31
+      with:
+        # Umbriel ready made by its developers, as on the TV (nix/os.nix).
+        extra_nix_config: |
+          extra-substituters = https://noctalia.cachix.org
+          extra-trusted-public-keys = noctalia.cachix.org-1:pCOR47nnMEo5thcxNDtzWpOxNFQsBRglJzxWPp3dkU4=
+          extra-system-features = kvm nixos-test

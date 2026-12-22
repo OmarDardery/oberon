@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch: # the update workflow starts it for its pull requests
+
+permissions:
+  contents: read
 
 jobs:
   go:
@@ -22,8 +26,60 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: cachix/install-nix-action@v31
+      - uses: ./.github/actions/nix
       - name: Build the package (runs the Go tests)
         run: nix build -L .#default
-      - name: Flake checks (builds Umbriel to validate the generated config)
-        run: nix flake check -L
+      - name: Everything evaluates
+        run: nix flake check --no-build
+      - name: Checks
+        run: |
+          nix build -L --no-link --keep-going $(for c in \
+            package virtual-input pages catalog module-config https-config example-host boot
+          do echo ".#checks.x86_64-linux.$c"; done)
+
+  # Installs from the ISO in a virtual machine, on a computer with EFI and on
+  # an old one without.
+  install:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        firmware: [efi, bios]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/nix
+      - name: Install, start, get an app, edit the config by hand
+        run: nix build -L .#checks.x86_64-linux.install-${{ matrix.firmware }} -o result
+      - name: Keep the pictures
+        uses: actions/upload-artifact@v4
+        with:
+          name: install-${{ matrix.firmware }}-pictures
+          path: result/*.png
+
+  # The installer for a USB stick. It is an artifact of this run, for people
+  # who can see the repository's Actions; nothing is published.
+  iso:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The installed TV follows the commit it was built from. For a pull
+          # request that is its last commit, not GitHub's trial merge.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: ./.github/actions/nix
+      - name: Build the ISO
+        run: |
+          nix build -L .#iso -o result
+          mkdir iso
+          cp result/iso/*.iso iso/
+          cd iso
+          sha256sum *.iso > SHA256SUMS
+          ls -l
+          echo "ISO: $(ls *.iso), $(du -h --apparent-size *.iso | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oberon-iso
+          path: iso/
+          compression-level: 0 # it is compressed already
+          retention-days: 30
+          if-no-files-found: error

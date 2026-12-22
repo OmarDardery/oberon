@@ -1,0 +1,48 @@
+# Once a week: the newest nixpkgs, and with it the app list. TVs installed from
+# the ISO follow this repository, so merging the pull request is what brings
+# them security updates and new versions of their apps.
+#
+# It needs "Allow GitHub Actions to create and approve pull requests" in the
+# repository's settings, and runs only on the default branch.
+name: Update
+
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/nix
+      - name: Newest nixpkgs and app names
+        run: nix flake update nixpkgs appstream-data
+      - name: The app list
+        run: |
+          input() { nix eval --raw --impure --expr "(builtins.getFlake (toString ./.)).inputs.$1.outPath"; }
+          curl -fsSL -o /tmp/index.db https://github.com/nix-community/nix-index-database/releases/latest/download/index-x86_64-linux
+          nixpkgs=$(input nixpkgs)
+          nix shell "path:$nixpkgs#go" "path:$nixpkgs#nix-index-unwrapped" -c \
+            go run ./tools/catalog -nixpkgs "$nixpkgs" -appstream "$(input appstream-data)" -index /tmp/index.db
+      - name: Open the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet; then echo "Nothing new."; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c update
+          git commit -am "Update nixpkgs and the app list"
+          git push --force origin update
+          gh pr view update --json state --jq .state 2>/dev/null | grep -q OPEN ||
+            gh pr create --head update --title "Update nixpkgs and the app list" \
+              --body "The weekly update. Merging it sends new versions, security fixes included, to every TV that was installed from the ISO. They fetch it at night and use it from their next start."
+          # A pull request opened by a workflow starts no checks by itself.
+          gh workflow run ci.yml --ref update
