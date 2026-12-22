@@ -48,6 +48,7 @@ in
 pkgs.testers.runNixOSTest {
   name = "oberon-install-${if efi then "efi" else "bios"}";
   nodes = { };
+  globalTimeout = 4 * 3600; # for computers without KVM
   passthru = { inherit iso; };
 
   testScript = ''

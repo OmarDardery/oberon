@@ -74,9 +74,23 @@ func BrowserCommand(cfg *config.Config, appID, url, profile string) []string {
 		"--no-first-run", "--no-default-browser-check",
 		"--disable-session-crashed-bubble", "--noerrdialogs",
 		"--password-store=basic", "--autoplay-policy=no-user-gesture-required",
-		"--disable-features=Translate",
 		url,
 	}
+}
+
+// quietProfile turns off Chromium's offer to translate pages, before the
+// first start of a profile. Its bubble covers the page in every country where
+// the page isn't in the system's language, and a remote can't reach it. No
+// switch turns it off (checked with Chromium 159).
+func quietProfile(dir string) error {
+	file := filepath.Join(dir, "Default", "Preferences")
+	if _, err := os.Stat(file); err == nil {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(file, []byte(`{"translate":{"enabled":false}}`), 0o600)
 }
 
 // Start starts an app if it isn't running. args overrides the command (used
@@ -92,6 +106,13 @@ func (m *Manager) Start(id string, args []string, env map[string]string) error {
 	}
 	if strings.HasPrefix(args[0], "--") {
 		return errors.New("command starts with a flag")
+	}
+	for _, a := range args {
+		if dir, ok := strings.CutPrefix(a, "--user-data-dir="); ok {
+			if err := quietProfile(dir); err != nil {
+				return err
+			}
+		}
 	}
 	if id != "home" {
 		if a, ok := m.cfg.App(id); ok && a.IsWeb() {
