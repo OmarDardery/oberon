@@ -139,7 +139,7 @@ function render() {
   // Keep focus on something that still exists.
   if (!$('store').hidden) {
     // The store looks after its own.
-  } else if (!focusKey || !document.querySelector(`[data-key="${CSS.escape(focusKey)}"]`)) {
+  } else if (!focusedEl()) {
     const first = document.querySelector('#tiles .tile') || document.querySelector('.act');
     focusKey = first ? first.dataset.key || keyOf(first) : null;
   }
@@ -183,6 +183,8 @@ function keyOf(el) {
   return el.dataset.key;
 }
 
+const focusedEl = () => document.querySelector(`[data-key="${CSS.escape(focusKey || '')}"]`);
+
 function navEls() {
   const layer = $('store').hidden ? $('home') : $('store');
   return [...layer.querySelectorAll('.nav')].filter((el) => el.offsetParent !== null);
@@ -196,7 +198,7 @@ function paintFocus() {
   }
   if (focusKey === 'store:q' && !$('store').hidden) $('store-q').focus();
   else $('store-q').blur();
-  const el = document.querySelector(`[data-key="${CSS.escape(focusKey || '')}"]`);
+  const el = focusedEl();
   const a = el?.dataset.id ? appById(el.dataset.id) : null;
   if (a) {
     $('focus-name').textContent = a.name;
@@ -282,8 +284,8 @@ function choose(el) {
         { label: 'Style', run: openStyleMenu },
         { label: 'Wi-Fi', run: openWiFi },
         state.store.source
-          ? { label: 'Sync with GitHub', run: () => askPIN('To sync with GitHub', (pin) => api('/api/store/update', { pin })) }
-          : { label: 'Look for updates', run: () => askPIN('To update Oberon and your apps', (pin) => api('/api/store/update', { pin })) },
+          ? { label: 'Sync with GitHub', run: syncNow }
+          : { label: 'Look for updates', run: () => change('To update Oberon and your apps', 'update') },
         { label: 'Config from GitHub', run: openHubMenu },
         { label: 'Restart', run: () => power('Restart', 'restart') },
         { label: 'Turn off', run: () => power('Turn off', 'poweroff') },
@@ -328,8 +330,8 @@ function openMenu(el) {
 function openHubMenu() {
   const { source: s, github: hub, back, failed } = state.store;
   const items = [];
-  if (s) items.push({ label: 'Sync now', run: () => askPIN('To sync with GitHub', (pin) => api('/api/store/update', { pin })) });
-  if (back) items.push({ label: 'Go back to the version before', run: () => askPIN('To go back', (pin) => api('/api/store/back', { pin })) });
+  if (s) items.push({ label: 'Sync now', run: syncNow });
+  if (back) items.push({ label: 'Go back to the version before', run: () => change('To go back', 'back') });
   if (hub.canSignIn && !hub.user) items.push({ label: 'Sign in to GitHub', run: () => askPIN('To sign in to GitHub', async (pin) => { await api('/api/store/signin', { pin }); signing = pin; }) });
   items.push({ label: 'Close', run: () => {} });
   const from = s ? `<p>${esc(s.owner)}/${esc(s.name)}, commit ${esc(s.commit.slice(0, 7))}</p>` : '<p>This TV’s config is on its own disk. To take it from a repository on GitHub, open the remote on your phone: Settings, then Config from GitHub.</p>';
@@ -494,13 +496,11 @@ function showStoreApp(a) {
   showMenu('', items, 0, `${storeIcon(a, token)}<h3>${esc(a.name)}</h3><p>${esc(a.summary || '')}</p>${note}`);
 }
 
-function installApp(a) {
-  askPIN(`To install ${a.name}`, (pin) => api('/api/store/install', { package: a.id, unfree: !!a.unfree, pin }));
-}
-
-function removeApp(tile) {
-  askPIN(`To remove ${tile.name}`, (pin) => api('/api/store/remove', { app: tile.id, pin }));
-}
+// change asks for the PIN and starts a change of the system or its apps.
+const change = (what, action, body = {}) => askPIN(what, (pin) => api('/api/store/' + action, { ...body, pin }));
+const syncNow = () => change('To sync with GitHub', 'update');
+const installApp = (a) => change(`To install ${a.name}`, 'install', { package: a.id, unfree: !!a.unfree });
+const removeApp = (tile) => change(`To remove ${tile.name}`, 'remove', { app: tile.id });
 
 const watchJob = jobWatcher($('job'), (j) => {
   toast(jobText(j), j.phase === 'done');
@@ -680,7 +680,7 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (!$('store').hidden && storeKey(e, dir)) return;
-  const focused = document.querySelector(`[data-key="${CSS.escape(focusKey || '')}"]`);
+  const focused = focusedEl();
   if (dir) {
     e.preventDefault();
     move(dir);

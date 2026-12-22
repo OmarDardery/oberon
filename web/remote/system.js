@@ -2,11 +2,11 @@
 // environment variables, and a backup.
 import { esc } from './icons.js';
 import { running } from './jobs.js';
+import { ask, update } from './store.js';
 
 const $ = (id) => document.getElementById(id);
 
 let api;
-let ask;
 let toast;
 let state = null;
 let view = 'start'; // of the GitHub sheet: start, choose, key or found
@@ -19,10 +19,10 @@ let asked = false; // or somebody was asked for the PIN and gave none
 let drawn = '';
 
 export function initSystem(deps) {
-  ({ api, ask, toast } = deps);
+  ({ api, toast } = deps);
 }
 
-export const commit = (s) => `${s.commit.slice(0, 7)}, ${new Date(s.date * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}`;
+const commit = (s) => `${s.commit.slice(0, 7)}, ${new Date(s.date * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}`;
 
 export function systemChanged(s) {
   state = s;
@@ -42,6 +42,8 @@ export function systemChanged(s) {
 const post = (what, body = {}) => (pin) => api('/api/store/' + what, { ...body, pin });
 // quiet asks for the PIN only when it isn't known yet.
 const quiet = (title, text, send) => ask({ title, text, ok: 'Continue', quiet: true, send });
+
+const appName = (id) => state.apps.find((a) => a.id === id)?.name || id;
 
 const button = (what, text, more = '') => `<button class="btn wide${more}" data-do="${what}"${running(state.store.job) && !/^(copy|close)/.test(what) ? ' disabled' : ''}>${text}</button>`;
 const copyBox = (text) => `<div class="copy"><code>${esc(text)}</code><button class="btn" data-copy="${esc(text)}">Copy</button></div>`;
@@ -158,7 +160,7 @@ const DO = {
     if (state.store.github.user && !useKey) loadRepos();
   },
   repos: loadRepos,
-  sync: () => ask({ title: 'Sync with GitHub?', text: 'The TV builds the newest config and switches to it. Apps that are open may close.', ok: 'Sync', send: post('update') }),
+  sync: update,
   back: () => ask({ title: 'Go back?', text: 'The TV switches to the config and the system from before the newest change. Doing it twice undoes it.', ok: 'Go back', send: post('back') }),
   disconnect: () => ask({ title: 'Stop using GitHub?', text: 'The TV goes back to the config on its own disk, the one it had before. The repository stays as it is.', ok: 'Stop using it', send: post('disconnect') }),
   signin: () => quiet('Sign in to GitHub', 'You get a code to type on GitHub.', post('signin')),
@@ -187,7 +189,7 @@ function show(v) {
 }
 
 // Browsers offer the clipboard only over HTTPS.
-export function copy(text) {
+function copy(text) {
   if (window.isSecureContext && navigator.clipboard) return navigator.clipboard.writeText(text);
   const t = document.createElement('textarea');
   t.value = text;
@@ -235,8 +237,7 @@ async function loadVars() {
   } catch (e) {
     return toast(e.message);
   }
-  const name = (id) => state.apps.find((a) => a.id === id)?.name || id;
-  $('vars').innerHTML = vars.map((v, i) => `<li><span><code>${esc(v.name)}</code><br><span class="muted small">${v.app ? esc(name(v.app)) : 'All apps'}</span></span><button class="btn danger" data-i="${i}" aria-label="Remove ${esc(v.name)}">✕</button></li>`).join('');
+  $('vars').innerHTML = vars.map((v, i) => `<li><span><code>${esc(v.name)}</code><br><span class="muted small">${v.app ? esc(appName(v.app)) : 'All apps'}</span></span><button class="btn danger" data-i="${i}" aria-label="Remove ${esc(v.name)}">✕</button></li>`).join('');
 }
 
 $('env-open').onclick = () => {
@@ -314,10 +315,9 @@ $('import').onsubmit = (e) => {
 
 function showBackup(b) {
   const list = (title, items) => items.length ? `<h4>${title}</h4><ul>${items.map((i) => `<li>${i}</li>`).join('')}</ul>` : '';
-  const name = (id) => state.apps.find((a) => a.id === id)?.name || id;
   const news = b.vars.length || b.sites.length || b.style || b.apps.some((a) => !a.have && !a.gone);
   $('import-what').innerHTML = `<div class="card"><b>${esc(b.host)}</b><span>${esc(new Date(b.made).toLocaleString())}</span>${b.repo ? `<span>Its config came from ${esc(b.repo)}. That isn’t in the file; choose it under Config from GitHub.</span>` : ''}</div>`
-    + list('Variables', b.vars.map((v) => `<code>${esc(v.name)}</code>${v.app ? ` for ${esc(name(v.app))}` : ''}${v.replaces ? ', <b>replaces the one here</b>' : ''}`))
+    + list('Variables', b.vars.map((v) => `<code>${esc(v.name)}</code>${v.app ? ` for ${esc(appName(v.app))}` : ''}${v.replaces ? ', <b>replaces the one here</b>' : ''}`))
     + list('Apps', b.apps.map((a) => esc(a.name) + (a.gone ? ', not in nixpkgs any more' : a.have ? ', already here' : a.unfree ? ', proprietary; importing accepts its licence' : '')))
     + list('Websites', b.sites.map(esc))
     + (b.style ? '<h4>Style</h4><p class="muted small"><b>Replaces the style and wallpaper here.</b></p>' : '')

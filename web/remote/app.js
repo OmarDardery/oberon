@@ -7,7 +7,7 @@ import { iconSVG, esc, ICON_NAMES } from './icons.js';
 import { followTheme } from './theme.js';
 import { initStyle, styleChanged } from './style.js';
 import { appIcon } from './jobs.js';
-import { ask, initStore, removeApp, storeChanged } from './store.js';
+import { initStore, removeApp, storeChanged } from './store.js';
 import { initSystem, systemChanged } from './system.js';
 
 const $ = (id) => document.getElementById(id);
@@ -57,6 +57,9 @@ function toast(text, ms = 3500) {
   clearTimeout(toast.timer);
   toast.timer = setTimeout(() => (t.hidden = true), ms);
 }
+
+// tell shows what went wrong with a request, if anything did.
+const tell = (request) => request.catch((e) => toast(e.message));
 
 function buzz() {
   if (settings.haptics && navigator.vibrate) navigator.vibrate(8);
@@ -219,11 +222,11 @@ function send(msg) {
     return;
   }
   // Fallback for discrete input; touchpad moves are dropped while offline.
-  if (msg.t === 'key') api('/api/key', { key: msg.k }).catch((e) => toast(e.message));
-  else if (msg.t === 'combo') api('/api/key', { combo: msg.k }).catch((e) => toast(e.message));
-  else if (msg.t === 'text') api('/api/text', { text: msg.s }).catch((e) => toast(e.message));
-  else if (msg.t === 'open') api(`/api/apps/${encodeURIComponent(msg.id)}/open`, {}).catch((e) => toast(e.message));
-  else if (msg.t !== 'move' && msg.t !== 'scroll') api('/api/pointer', msg).catch((e) => toast(e.message));
+  if (msg.t === 'key') tell(api('/api/key', { key: msg.k }));
+  else if (msg.t === 'combo') tell(api('/api/key', { combo: msg.k }));
+  else if (msg.t === 'text') tell(api('/api/text', { text: msg.s }));
+  else if (msg.t === 'open') tell(api(`/api/apps/${encodeURIComponent(msg.id)}/open`, {}));
+  else if (msg.t !== 'move' && msg.t !== 'scroll') tell(api('/api/pointer', msg));
 }
 
 const key = (k) => send({ t: 'key', k });
@@ -354,12 +357,12 @@ document.addEventListener('pointerdown', (e) => {
 
 $('overview').onclick = () => {
   buzz();
-  api('/api/overview', {}).catch((e) => toast(e.message));
+  tell(api('/api/overview', {}));
 };
 
 $('power').onclick = () => {
   buzz();
-  api('/api/screen', { action: state && state.screenOn ? 'off' : 'wake' }).catch((e) => toast(e.message));
+  tell(api('/api/screen', { action: state && state.screenOn ? 'off' : 'wake' }));
 };
 
 $('unpair').onclick = async () => {
@@ -388,10 +391,6 @@ let moved = 0;
 let holdTimer = null;
 let pending = { dx: 0, dy: 0, sx: 0, sy: 0 };
 let frame = 0;
-
-function speed() {
-  return settings.speed;
-}
 
 function flush() {
   frame = 0;
@@ -439,8 +438,8 @@ pad.addEventListener('pointermove', (e) => {
     // Faster swipes travel further, like a laptop touchpad.
     const v = Math.hypot(dx, dy);
     const accel = 1 + Math.min(v, 40) / 16;
-    pending.dx += dx * speed() * accel;
-    pending.dy += dy * speed() * accel;
+    pending.dx += dx * settings.speed * accel;
+    pending.dy += dy * settings.speed * accel;
     queue();
   } else if (gesture === 'scroll' && touches.size >= 2) {
     // Average the fingers. Natural scrolling: content follows the fingers.
@@ -473,14 +472,12 @@ function padUp(e) {
 pad.addEventListener('pointerup', padUp);
 pad.addEventListener('pointercancel', padUp);
 
-$('lclick').onclick = () => {
-  buzz();
-  send({ t: 'click' });
-};
-$('rclick').onclick = () => {
-  buzz();
-  send({ t: 'rclick' });
-};
+for (const [id, t] of [['lclick', 'click'], ['rclick', 'rclick']]) {
+  $(id).onclick = () => {
+    buzz();
+    send({ t });
+  };
+}
 
 // ---------- Keyboard ----------
 //
@@ -630,20 +627,17 @@ $('add-site').onsubmit = async (e) => {
 // ---------- Settings sheet ----------
 
 $('speed').value = settings.speed;
-$('natural').checked = settings.natural;
-$('haptics').checked = settings.haptics;
 $('speed').oninput = () => {
   settings.speed = parseFloat($('speed').value) || 1.75;
   saveSettings();
 };
-$('natural').onchange = () => {
-  settings.natural = $('natural').checked;
-  saveSettings();
-};
-$('haptics').onchange = () => {
-  settings.haptics = $('haptics').checked;
-  saveSettings();
-};
+for (const name of ['natural', 'haptics']) {
+  $(name).checked = settings[name];
+  $(name).onchange = () => {
+    settings[name] = $(name).checked;
+    saveSettings();
+  };
+}
 $('settings-open').onclick = () => {
   $('about').textContent = `Connected to ${location.host}${window.isSecureContext ? ' over HTTPS' : ''}.`;
   $('settings').hidden = false;
@@ -715,7 +709,7 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
 
 initStyle({ api, toast, getToken: () => token });
 initStore({ api, toast, getToken: () => token, openApp: (id) => send({ t: 'open', id }) });
-initSystem({ api, ask, toast });
+initSystem({ api, toast });
 
 // ---------- Boot ----------
 

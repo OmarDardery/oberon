@@ -119,7 +119,14 @@ export function removeApp(a) {
   ask({ title: `Remove ${a.name}?`, text: 'What you set up in it stays on the TV, in case you install it again.', ok: 'Remove', send: (pin) => api('/api/store/remove', { app: a.id, pin }) });
 }
 
-$('update').onclick = () => state.store.source ? ask({ title: 'Sync with GitHub?', text: 'The TV builds the newest config and switches to it. Apps that are open may close.', ok: 'Sync', send: (pin) => api('/api/store/update', { pin }) }) : ask({ title: 'Look for updates?', text: 'The TV downloads them now and uses them after its next restart.', ok: 'Update', send: (pin) => api('/api/store/update', { pin }) });
+// update fetches the newest config from GitHub, or newer versions.
+export function update() {
+  const q = state.store.source
+    ? { title: 'Sync with GitHub?', text: 'The TV builds the newest config and switches to it. Apps that are open may close.', ok: 'Sync' }
+    : { title: 'Look for updates?', text: 'The TV downloads them now and uses them after its next restart.', ok: 'Update' };
+  ask({ ...q, send: (pin) => api('/api/store/update', { pin }) });
+}
+$('update').onclick = update;
 $('restart').onclick = async () => {
   if (!confirm('Restart the TV now?')) return;
   try {
