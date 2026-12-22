@@ -35,6 +35,13 @@
       };
     };
     screensaver.app = "clock";
+    # A look with a change, and a picture next to the config.
+    style = "claude";
+    styles.claude = {
+      colors.accent = "#E0A040";
+      roundness = 30;
+    };
+    wallpaper.image = ../internal/style/wallpaper.jpg;
     # Sets a table that Oberon's own defaults set too.
     umbrielConfig = ''
       [general]

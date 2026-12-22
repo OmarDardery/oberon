@@ -36,6 +36,9 @@ func TestErrors(t *testing.T) {
 		{`{"browser":"lynx"}`, "browser"},
 		{`{"screensaver":{"app":"nope"}}`, "screensaver"},
 		{`{"unknownKey":1}`, "unknown field"},
+		{`{"style":"kde"}`, "no style"},
+		{`{"styles":{"claude":{"colors":{"accent":"red"}}}}`, "not a colour"},
+		{`{"wallpaper":{"image":"pic.png"}}`, "full path"},
 	} {
 		_, err := Parse([]byte(tc.cfg))
 		if err == nil || !strings.Contains(err.Error(), tc.want) {

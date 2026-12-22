@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/OmarDardery/oberon/internal/style"
 )
 
 // Config is the whole daemon config.
@@ -38,6 +40,13 @@ type Config struct {
 	StateDir string `json:"stateDir"`
 	// Title is shown on the home screen and the remote.
 	Title string `json:"title"`
+	// Style is the look of the home screen and the remote: "noctalia"
+	// (the default), "claude", "vercel", "dardery" or "wallpaper".
+	Style string `json:"style"`
+	// Styles changes parts of each look, by its ID.
+	Styles map[string]style.Tuning `json:"styles"`
+	// Wallpaper is the picture behind the home screen.
+	Wallpaper Wallpaper `json:"wallpaper"`
 	// Screensaver configures what `oberon screensaver on` shows.
 	Screensaver Screensaver `json:"screensaver"`
 	// Idle turns on Oberon's own idle timers. Leave them at 0 when another
@@ -60,6 +69,21 @@ type Config struct {
 	Apps map[string]App `json:"apps"`
 
 	mu sync.RWMutex
+}
+
+// Wallpaper config. The remote can replace both values.
+type Wallpaper struct {
+	// Image is the full path of a PNG or JPEG file, or "oberon" for the
+	// picture that comes with Oberon. Empty means no wallpaper.
+	Image string `json:"image"`
+	// Dim is the least the picture is dimmed, in percent. Oberon dims it
+	// as far as readable text needs anyway.
+	Dim int `json:"dim"`
+}
+
+// StyleConfig is the style part of the config.
+func (c *Config) StyleConfig() style.Config {
+	return style.Config{Style: c.Style, Styles: c.Styles, Image: c.Wallpaper.Image, Dim: c.Wallpaper.Dim}
 }
 
 // Screensaver config.
@@ -282,6 +306,9 @@ func (c *Config) fill() error {
 		if h == "" || strings.ContainsAny(h, "/:@ ") {
 			errs = append(errs, fmt.Errorf("allowedHosts: %q is not a host name", h))
 		}
+	}
+	if err := c.StyleConfig().Check(); err != nil {
+		errs = append(errs, err)
 	}
 	if c.Screensaver.App != "" {
 		if _, ok := c.Apps[c.Screensaver.App]; !ok {

@@ -20,6 +20,7 @@ import (
 
 	"github.com/OmarDardery/oberon/internal/apps"
 	"github.com/OmarDardery/oberon/internal/config"
+	"github.com/OmarDardery/oberon/internal/style"
 	"github.com/OmarDardery/oberon/internal/umbriel"
 	"github.com/OmarDardery/oberon/internal/wl"
 )
@@ -49,6 +50,7 @@ type Daemon struct {
 	log  *slog.Logger
 	umb  Compositor
 	apps *apps.Manager
+	look *style.Manager
 
 	inMu  sync.Mutex
 	input Input // nil until connected
@@ -139,6 +141,10 @@ func New(cfg *config.Config, log *slog.Logger, umb Compositor) *Daemon {
 		subs:   map[chan struct{}]struct{}{},
 	}
 	d.apps = apps.New(cfg, log, d.changed)
+	var err error
+	if d.look, err = style.NewManager(cfg.StyleConfig(), cfg.StateDir); err != nil {
+		log.Warn("some style settings were left out", "err", err)
+	}
 	return d
 }
 
@@ -1347,9 +1353,11 @@ type State struct {
 	Keyboard    bool              `json:"keyboard"`
 	Pointer     bool              `json:"pointer"`
 	Theme       *umbriel.Theme    `json:"theme"`
-	Connected   bool              `json:"connected"`
-	HomeLoaded  bool              `json:"homeLoaded"`
-	RemoteURLs  []string          `json:"remoteURLs,omitempty"`
+	// Style is the look the pages use; its colours are in /theme.css.
+	Style      style.State `json:"style"`
+	Connected  bool        `json:"connected"`
+	HomeLoaded bool        `json:"homeLoaded"`
+	RemoteURLs []string    `json:"remoteURLs,omitempty"`
 }
 
 // PairingState is shown on the home screen. Code is only sent to the home
@@ -1363,6 +1371,7 @@ type PairingState struct {
 func (d *Daemon) Snapshot(withCode bool) State {
 	in, _ := d.in()
 	loaded := d.HomeToken() != ""
+	look := d.look.State()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	view := d.viewLocked()
@@ -1376,6 +1385,7 @@ func (d *Daemon) Snapshot(withCode bool) State {
 		Keyboard:    in != nil,
 		Pointer:     in != nil && in.HasPointer(),
 		Theme:       d.theme,
+		Style:       look,
 		Connected:   d.workspaces != nil,
 		HomeLoaded:  loaded,
 	}

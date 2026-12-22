@@ -71,6 +71,14 @@ pkgs.testers.runNixOSTest {
         machine.succeed(tv("oberon home"))
         status_has("^showing: +home$", 60)
 
+    with subtest("The style changes, and the wallpaper is read"):
+        machine.succeed(tv("oberon style") + " | grep -F '* noctalia'")
+        machine.succeed(tv("oberon style wallpaper"))
+        machine.succeed(tv("oberon style") + " | grep -F 'wallpaper: oberon'")
+        machine.sleep(3)
+        machine.screenshot("wallpaper")
+        machine.succeed(tv("oberon style claude"))
+
     with subtest("Opening a tile turns a dark screen on"):
         machine.succeed(tv("oberon screen off"))
         status_has("on=false", 60)
@@ -87,6 +95,11 @@ pkgs.testers.runNixOSTest {
             machine.wait_until_succeeds(tv(f"systemctl --user show -P MainPID umbriel | grep -vx -e 0 -e {old}"), timeout=300)
             tv_is_up()
     machine.screenshot("after-crash")
+
+    with subtest("The style outlives the restarts, until it is reset"):
+        machine.succeed(tv("oberon style") + " | grep -F '* claude'")
+        machine.succeed(tv("oberon style reset"))
+        machine.succeed(tv("oberon style") + " | grep -F '* noctalia'")
 
     machine.fail("journalctl -b | grep -i 'ordering cycle'")
   '';

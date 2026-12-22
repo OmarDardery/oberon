@@ -176,10 +176,15 @@
           # `umbriel config validate`.
           module-config =
             pkgs.runCommand "oberon-module-config"
-              { nativeBuildInputs = [ oberon (umbrielFor pkgs) ]; }
+              { nativeBuildInputs = [ oberon (umbrielFor pkgs) pkgs.jq pkgs.imagemagick ]; }
               ''
                 export HOME=$TMPDIR
-                oberon check --config ${nixos.config.systemd.user.services.oberon.environment.OBERON_CONFIG} > /dev/null
+                config=${nixos.config.systemd.user.services.oberon.environment.OBERON_CONFIG}
+                oberon check --config $config > /dev/null
+                # The style options arrive, only as far as they are set.
+                test "$(jq -c '[.style, .styles.claude, .styles.vercel.colors, .wallpaper.dim]' $config)" = \
+                  '["claude",{"colors":{"accent":"#E0A040"},"roundness":30},{},0]'
+                test "$(magick identify -format '%m %w' "$(jq -r .wallpaper.image $config)")" = "JPEG 2560"
                 mkdir -p $TMPDIR/xdg/umbriel
                 cp ${etc."oberon/umbriel.toml".source} $TMPDIR/xdg/umbriel/config.toml
                 cp ${etc."oberon/umbriel-apps.toml".source} $TMPDIR/xdg/umbriel/umbriel-apps.toml

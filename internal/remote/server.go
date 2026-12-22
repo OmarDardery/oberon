@@ -149,7 +149,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // csp keeps the pages to their own scripts and their own server.
 func csp(host string) string {
 	return "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
-		"img-src 'self' data:; font-src 'self'; connect-src 'self' ws://" + host + " wss://" + host + "; " +
+		"img-src 'self' data: blob:; font-src 'self'; connect-src 'self' ws://" + host + " wss://" + host + "; " +
 		"object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 }
 
@@ -188,8 +188,8 @@ func requestToken(r *http.Request) string {
 	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
 		return strings.TrimPrefix(h, "Bearer ")
 	}
-	if r.Method == http.MethodGet && (r.URL.Path == "/api/events" || r.URL.Path == "/api/ws") {
-		// EventSource and WebSocket can't set headers in browsers.
+	if r.Method == http.MethodGet && (r.URL.Path == "/api/events" || r.URL.Path == "/api/ws" || r.URL.Path == "/api/wallpaper") {
+		// EventSource, WebSocket and pictures can't set headers in browsers.
 		return r.URL.Query().Get("token")
 	}
 	return ""
@@ -235,12 +235,21 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /", http.FileServer(http.FS(remoteFS)))
 	s.mux.Handle("GET /tv/", http.StripPrefix("/tv/", http.FileServer(http.FS(tvFS))))
 
+	fontFS, _ := fs.Sub(web.FS, "fonts")
+	s.mux.Handle("GET /fonts/", http.StripPrefix("/fonts/", http.FileServer(http.FS(fontFS))))
+	s.mux.HandleFunc("GET /theme.css", s.theme)
+
 	s.mux.HandleFunc("GET /api/state", s.need(Remote, s.state))
 	s.mux.HandleFunc("GET /api/events", s.need(Remote, s.events))
 	s.mux.HandleFunc("GET /api/ws", s.need(Remote, s.ws))
 	s.mux.HandleFunc("POST /api/apps/{id}/{action}", s.need(Remote, s.appAction))
 	s.mux.HandleFunc("POST /api/shortcuts", s.need(Remote, s.addShortcut))
 	s.mux.HandleFunc("DELETE /api/shortcuts/{id}", s.need(Remote, s.removeShortcut))
+	s.mux.HandleFunc("GET /api/style", s.need(Remote, s.style))
+	s.mux.HandleFunc("PATCH /api/style", s.need(Remote, s.setStyle))
+	s.mux.HandleFunc("DELETE /api/style", s.need(Remote, s.resetStyle))
+	s.mux.HandleFunc("GET /api/wallpaper", s.need(Remote, s.wallpaper))
+	s.mux.HandleFunc("PUT /api/wallpaper", s.need(Remote, s.setWallpaper))
 	s.mux.HandleFunc("POST /api/home", s.need(Remote, s.simple(s.d.UserHome)))
 	s.mux.HandleFunc("POST /api/overview", s.need(Remote, s.simple(s.d.Overview)))
 	s.mux.HandleFunc("POST /api/key", s.need(Remote, s.key))

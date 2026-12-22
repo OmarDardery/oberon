@@ -8,18 +8,19 @@ Oberon turns any Linux machine into a TV: a home screen of big tiles that you co
 
 - **Home screen:** rows of big tiles for your apps and websites, a "Running" row, quick buttons (pair a phone, all windows, screen off), an options menu on every tile, and a screensaver with a drifting clock and orbiting moons. In the spirit of Plasma Bigscreen.
 - **Apps and websites open fullscreen and keep running.** Each one lives on its own workspace, so switching back is instant. Websites run in their own kiosk browser profile, like installed apps.
+- **Five styles** for the TV and the remote: Noctalia, Claude, Vercel, Dardery (navy and cream) and one that takes its colours from your wallpaper. Set them in Nix, change them from the phone or the TV. See [Styles](#styles).
 - **Phone remote**, like a TV maker's remote app but for any application:
   - d-pad, OK, Back (hold for Home), Options, Home, volume, media keys, all windows, screen on and off;
   - **touchpad:** drag to move, tap to click, two-finger tap to right click, two-finger drag to scroll, hold then drag to select;
   - **keyboard:** opens your phone's keyboard and types into the app on the TV as you go, in any language;
   - **apps:** open, restart and stop apps, and **add any website as a tile**;
-  - **settings:** touchpad speed, natural scrolling, vibration, unpair.
+  - **settings:** style and wallpaper, touchpad speed, natural scrolling, vibration, unpair.
 - **Installable remote:** over HTTPS, Android and iPhone install the remote as an app. Plain HTTP works too.
 - **Pairing** with a 6-digit code shown on the TV.
 - **Idle:** screensaver after 5 minutes, screen off after 30 (configurable). Anything you do on the phone counts as activity, and on a dark screen the first key only wakes it. Other programs can hold the screen on, for example while a 3D print runs; it goes off when they are done.
 - **A login session called "Oberon"**, next to your usual desktop, like Plasma Bigscreen's.
 
-<img src="docs/img/remote.png" alt="The Oberon phone remote" width="280"> <img src="docs/img/remote-apps.png" alt="Apps and the website form on the remote" width="280">
+<img src="docs/img/remote.png" alt="The Oberon phone remote" width="280"> <img src="docs/img/remote-apps.png" alt="Apps and the website form on the remote" width="280"> <img src="docs/img/remote-style.png" alt="The style sheet on the remote" width="280">
 
 ## Install on NixOS
 
@@ -71,6 +72,7 @@ Don't also import Umbriel's own NixOS module; Oberon's includes it. If you alrea
 | `listenAddress`, `port` | `127.0.0.1`, `8095` | Where the remote is served |
 | `openFirewall` | `false` | Open the remote's port |
 | `idle.screensaverAfter`, `idle.screenOffAfter` | `300`, `1800` | Seconds of no input; `0` turns one off |
+| `style`, `styles.<name>.*`, `wallpaper.*` | `"noctalia"` | The look; see [Styles](#styles) |
 | `screensaver.app` | built-in clock | An app to show as the screensaver instead |
 | `output` | focused screen | The screen to use, for example `"HDMI-A-1"` |
 | `browser`, `browserPackage` | Chromium | `"firefox"` works too |
@@ -83,6 +85,42 @@ Don't also import Umbriel's own NixOS module; Oberon's includes it. If you alrea
 | `user`, `createUser`, `autoLogin` | `tv`, `true`, `true` | The TV user and automatic login |
 
 Icons: printer, cube, cpu, server, globe, terminal, code, play, film, music, tv, chart, shield, camera, gamepad, home, settings, clock, calendar, cloud, folder, mail, book, wifi, moon. Anything else shows its first letter.
+
+### Styles
+
+![The five styles](docs/img/styles.png)
+
+| `style` | Where its colours come from |
+|---|---|
+| `noctalia` (default) | The dark "Noctalia" palette of the [Noctalia shell](https://github.com/noctalia-dev/noctalia) |
+| `claude` | The warm greys and clay of claude.com's dark theme |
+| `vercel` | The black, white and hairlines of vercel.com |
+| `dardery` | The branding of Oberon's author: navy, cream and blue |
+| `wallpaper` | Your wallpaper |
+
+```nix
+programs.oberon = {
+  style = "claude";
+
+  # Change any part of any style. What you leave out stays as it is.
+  styles.claude = {
+    colors.accent = "#E0A040";
+    roundness = 30;               # corners, 0 (square) to 100
+    headingFont = "Newsreader";
+  };
+
+  # A picture behind the home screen, in every style.
+  wallpaper.image = ./wallpaper.jpg;
+  wallpaper.dim = 20;             # percent, at least
+};
+```
+
+- **Colours** in `styles.<name>.colors`: `background`, `surface`, `raised`, `line`, `text`, `muted`, `accent`, `onAccent`, `ring` and `error`, each as `"#RRGGBB"`.
+- **Fonts** in `headingFont` and `bodyFont`: Geist, Geist Mono and Newsreader come with Oberon. Add any other to `fonts.packages`; a phone that doesn't have it shows Geist.
+- **`wallpaper.image`** takes a file next to your config in any format ImageMagick reads, a path on the machine as a string (`"/home/tv/pic.jpg"`, PNG or JPEG), or `"oberon"` for the picture that comes with Oberon. The `wallpaper` style uses that one too when none is set.
+- **Readable text:** the built-in styles and the colours taken from a wallpaper meet WCAG AA (4.5:1), and a wallpaper is dimmed as far as its text needs. If your own colours don't, the remote says which.
+
+**From the phone or the TV.** The remote's Settings › Style has all of the above, and can send a picture from the phone. The TV's **Style** button switches between the five. What you choose there wins over the Nix settings and stays after a restart. **Reset to the NixOS settings** drops it all, including the picture. Choosing the value that Nix has drops only that one. On the command line: `oberon style`, `oberon style vercel`, `oberon style reset`.
 
 ### Installing the remote as an app (HTTPS)
 
@@ -112,6 +150,7 @@ oberon screen wake|off        screen power
 oberon screen idle            for an external idle service: off, but not during a hold
 oberon hold printing 600      keep the screen on for 10 minutes
 oberon screensaver on|off     for an external idle service
+oberon style [NAME|reset]     show or change the style
 oberon pair                   show a pairing code and print it
 oberon devices                paired phones
 oberon unpair NAME|--all      forget one phone, or every one
@@ -148,6 +187,7 @@ The name comes from Umbriel's neighbour among the moons of Uranus.
 - Every API call needs a paired token, except asking for a pairing code, entering one, and the health check. Tokens are random, stored hashed, and never expire until you forget the phone.
 - Five wrong codes from one device lock that device out for 10 minutes; other phones can still pair. Thirty wrong codes an hour from all devices together lock pairing for everyone for 10 minutes. Guesses while no code is showing don't count. One device can ask for a new code (which shows the home screen on the TV) at most every 30 seconds, and the app it interrupted comes back when the code goes.
 - Requests must name this machine: an IP address, `localhost`, its host name (also with `.local` and `.lan`), the `publicURL` host or one in `allowedHosts`. This stops a web page from reaching the remote by pointing its own name at the TV (DNS rebinding).
+- The style's colours can be read without pairing, so the pages look right from the start. The wallpaper, which may be a private photo, can't. A picture sent from the phone is scaled down on the phone first, which also drops the place it was taken.
 - With `https`, nginx doesn't log `/api/` requests, because the event stream and the input socket carry the token in the address.
 - The pages send a strict Content-Security-Policy.
 
@@ -155,13 +195,13 @@ The name comes from Umbriel's neighbour among the moons of Uranus.
 
 ## What is tested
 
-- `go test ./...`: config, the Umbriel client against a fake socket, the Wayland wire protocol against a fake compositor (including long mixed-script text and a compositor that stops answering), pairing limits, host checks, what a phone may send, the HTTP and WebSocket API, website shortcuts, window placement, and the daemon's idle timers, screensaver, holds, views, app opening and restart after a compositor crash.
+- `go test ./...`: config, the Umbriel client against a fake socket, the Wayland wire protocol against a fake compositor (including long mixed-script text and a compositor that stops answering), pairing limits, host checks, the contrast of every style and of palettes from difficult wallpapers, style overrides and resets, what a phone may send, the HTTP and WebSocket API, website shortcuts, window placement, and the daemon's idle timers, screensaver, holds, views, app opening and restart after a compositor crash.
 - `nix flake check`:
   - `virtual-input`: a headless wlroots compositor (sway) with `wev` receives "Hi é", Ctrl+V, Enter, pointer motion, a click and a scroll from Oberon, and its idle notifications fire and end on a key press;
   - `module-config`: the module's config passes `oberon check`, the session's Umbriel config passes the pinned Umbriel's `umbriel config validate`, and the daemon's PATH finds system packages;
   - `https-config`: the HTTPS option sets up nginx and the certificate, keeps tokens out of the log, and refuses a DNS token in the Nix store;
-  - `phone-page`: the remote's page in a headless Chromium at phone size: the website form, and typing the way Android keyboards compose words;
-  - `boot`: a virtual machine boots into the TV. The login works, the home page loads, tiles open, a dark screen wakes, and everything comes back after Umbriel is killed;
+  - `phone-page`: the remote's page in a headless Chromium at phone size: the website form, typing the way Android keyboards compose words, and changing the style and wallpaper there and on the TV page;
+  - `boot`: a virtual machine boots into the TV. The login works, the home page loads, tiles open, a dark screen wakes, a chosen style survives restarts, and everything comes back after Umbriel is killed;
   - `example-host`: a whole NixOS system with Oberon builds.
 - Not covered by tests: real graphics hardware, sound, and the remote on a real phone.
 
@@ -174,3 +214,5 @@ The name comes from Umbriel's neighbour among the moons of Uranus.
 ## License
 
 Not chosen yet. MIT would match Umbriel.
+
+Oberon includes the fonts Geist, Geist Mono and Newsreader under the SIL Open Font License (`web/fonts`). Its wallpaper is drawn by `tools/wallpaper`. The Noctalia palette comes from Noctalia (MIT). The Claude and Vercel styles only take after those sites; Oberon has no connection with Anthropic or Vercel.
