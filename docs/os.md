@@ -6,7 +6,7 @@ The Oberon ISO turns a PC or an old laptop into a TV. You need no Linux or Nix k
 
 **You need** a 64-bit Intel or AMD computer with 4 GB of memory and a disk of 30 GB or more, and a USB stick of 4 GB or more. **The disk you choose is erased completely.** Oberon can't share a disk with Windows.
 
-1. Get the ISO. Until there is a release, it is the `oberon-iso` artifact of the newest [CI run](https://github.com/OmarDardery/oberon/actions/workflows/ci.yml); you have to be signed in to GitHub, and the download is a zip with the ISO in it.
+1. Get the ISO from [the newest release](https://github.com/OmarDardery/oberon/releases/latest). For one of a pull request, take the artifact `oberon-iso` of its [CI run](https://github.com/OmarDardery/oberon/actions/workflows/ci.yml).
 2. Write it to the stick with [balenaEtcher](https://etcher.balena.io) or Rufus (in Rufus choose "DD image"). This erases the stick.
 3. Start the computer from the stick. Most computers show a boot menu for F12, F11, F9 or Esc right after the power button. If it refuses the stick, turn off Secure Boot in its setup.
 4. Answer the questions:
@@ -62,7 +62,7 @@ sudo nixos-rebuild switch --flake /etc/nixos#default
 
 Apps from **Get apps** aren't in these files. Oberon adds them with `nix profile add` to a profile of its own, `/nix/var/nix/profiles/oberon/apps`, from the same nixpkgs as the system. An update of the system brings them along. If the config brings an app itself, it leaves the profile. The remote says for each app which of the two it is.
 
-The config can also come from a repository: see **[Your config on GitHub](github.md)**.
+All of it can also be in a repository, with the apps and websites from the screen: see **[Your setup in a repository](config.md)**.
 
 ## Variables and backup
 
@@ -72,7 +72,7 @@ The config can also come from a repository: see **[Your config on GitHub](github
 
 ## On a NixOS machine you already have
 
-The ISO isn't needed for the app installer. With `programs.oberon` imported as in the [README](../README.md):
+The ISO isn't needed for the app installer. With `programs.oberon` imported as in [Oberon on NixOS](nixos.md):
 
 ```nix
 programs.oberon.store = {
@@ -91,7 +91,7 @@ Rebuild, then set the PIN with `sudo oberon store set-pin`. For updates the serv
 
 An installed app runs as the `tv` user and can do what that user can. So installing is more than pressing buttons on a remote, and it is held to more:
 
-- **Everything that changes the system, a variable, or a backup takes the PIN**, from the phone and from the TV itself. A paired phone alone isn't enough, so pairing a guest's phone doesn't let the guest install things. Five wrong PINs lock it for ten minutes, and a restart doesn't reset that.
+- **Everything that changes the system, a variable, a backup or an export takes the PIN**, from the phone and from the TV itself. A paired phone alone isn't enough, so pairing a guest's phone doesn't let the guest install things. Five wrong PINs lock it for ten minutes, and a restart doesn't reset that.
 - **The part with root rights is a small service of its own.** It accepts a short list of requests: install or remove an app, update, go back, connect a repository, restart and turn off. The last two need no PIN, and turning off works only from the TV itself. An app is named by its entry in Oberon's list, and a repository by its name on GitHub; it takes no other address, no file and no Nix code.
 - **Connecting a repository hands the system to whoever can push to it.** That is what it is for, so the remote shows the repository and its newest commit and says so before it asks for the PIN.
 - **Only root and the TV's own user can reach it**, over a local socket. Websites can't: the remote refuses requests for other host names and without a paired token.
@@ -115,7 +115,7 @@ Build the ISO yourself with `nix build .#iso`.
 
 `nix/install-test.nix` runs in CI on every pull request, once for a computer with EFI and once for an old one. It starts a virtual computer from the stick, answers the questions with the keyboard, checks that the second disk is untouched, restarts, installs an app on the TV with the PIN, opens it, edits `configuration.nix` by hand, rebuilds, restarts, and checks that both are still there. That computer has no internet.
 
-`nix/github-test.nix` does it from a private repository, with a stand-in for GitHub: signing in on the stick, a sync, configs with a mistake, that don't build, without Oberon and that break the network, no internet, a wrong name, variables, sops-nix, going back, a renewed and a revoked sign-in, a deploy key, and the way back to the config on the TV.
+`nix/github-test.nix` does it from a private repository, with a stand-in for GitHub: signing in on the stick, a sync, configs with a mistake, that don't build, without Oberon and that break the network, no internet, a wrong name, variables, sops-nix, going back, a renewed and a revoked sign-in, a deploy key, and the way back to the config on the TV. Then it exports what was added on the screen, follows that, and installs another computer from it, which has to look the same.
 
 Only a real computer can show:
 

@@ -1,30 +1,21 @@
-# Your config on GitHub
+# Following a repository
 
-A TV can take its NixOS config from a repository on GitHub and follow it. You push, it syncs. The repository can stay private. Everything is on the remote's page under **Settings › Config from GitHub**, and the installer offers it on its Internet screen, so a new TV starts from your config.
+How a TV follows a repository on GitHub, in detail. To make one from your TV, and for what goes into it, see [Your setup in a repository](config.md).
+
+Everything here is on the remote's page under **Settings › Setup on GitHub**, and the installer offers it on its Internet screen.
 
 <img src="img/github-sign-in.png" alt="Signing in to GitHub in the installer with a QR code" width="480"> <img src="img/github-phone.png" alt="The TV's config on the phone remote" width="150">
 
-## What goes into the repository
+## What the TV can use
 
 A flake with one of these; when there are several, you choose:
 
-- `nixosConfigurations.NAME`: a whole system, with Oberon in it.
+- `nixosConfigurations.NAME`: a whole system, with Oberon in it. An export is one.
 - `nixosModules.NAME`: a part of one that imports Oberon. The TV builds the system around it with the `nixpkgs` input of your flake, or else Oberon's.
-
-The easiest start is a TV set up without it. Copy `flake.nix`, `flake.lock` and `configuration.nix` from its `/etc/nixos`, take `./machine.nix` out of `flake.nix`, and push:
-
-```nix
-{
-  inputs.oberon.url = "github:OmarDardery/oberon";
-  outputs = { oberon, ... }: {
-    nixosConfigurations = oberon.lib.tv [ ./configuration.nix ];
-  };
-}
-```
 
 **What belongs to one computer stays on it**, in `/etc/nixos/machine.nix`: its disks, how it starts, its parts, and the user `admin`. It is added to your config and wins over it, so one repository can serve several TVs. A config that needs another disk than those is refused.
 
-Apps from **Get apps**, websites and variables added on the remote aren't in the repository either; **Settings › Backup** keeps those. On the home screen's options and in the remote's app list each app says where it comes from.
+Apps, websites and the look from the screen come on top of the repository. If it brings the same app or website, that one counts, and the TV's own copy is removed once the new config works. **Stop using GitHub** goes back to the config on the TV, so apps and websites that are only in the repository leave it then.
 
 ## How it syncs
 
@@ -50,14 +41,16 @@ The TV pulls. With [deploy-rs](https://github.com/serokell/deploy-rs) your lapto
 
 Either is kept in `/var/lib/oberon-store`, which only root can read. It is never in the Nix store, in a log or on a page.
 
-### Registering the GitHub App
+### The GitHub App
 
-Signing in needs a GitHub App, which has to be registered once for Oberon. Until then there is only the key. On GitHub, open **Settings › Developer settings › GitHub Apps › New GitHub App**:
+Signing in uses Oberon's own GitHub App, [Oberon TV](https://github.com/apps/oberon-tv). There is nothing to set up. It may read the files of the repositories that you pick, and nothing else, and it has no server: the TV talks to GitHub directly.
+
+To use an app of your own instead, open **Settings › Developer settings › GitHub Apps › New GitHub App**:
 
 | Field | Value |
 |---|---|
-| GitHub App name | A free name of at most 34 characters, for example `oberon-tv` |
-| Homepage URL | `https://github.com/OmarDardery/oberon` |
+| GitHub App name | A free name of at most 34 characters, for example `my-oberon` |
+| Homepage URL | Any page of yours |
 | Callback URL | Leave it empty |
 | Expire user authorization tokens | Leave it on |
 | Request user authorization (OAuth) during installation | Leave it off |
@@ -66,13 +59,13 @@ Signing in needs a GitHub App, which has to be registered once for Oberon. Until
 | Permissions › Repository permissions › **Contents** | **Read-only** (Metadata is added by itself) |
 | Where can this GitHub App be installed? | Any account, or only yours if nobody else will use it |
 
-Create it. You need no client secret and no private key. Put the **Client ID** and the App's short name (the end of its address, github.com/apps/**oberon-tv**) into [`nix/github.nix`](../nix/github.nix), for the installer and every TV, or into one config:
+Create it. You need no client secret and no private key. Put the **Client ID** and the App's short name (the end of its address, github.com/apps/**my-oberon**) into your config:
 
 ```nix
-programs.oberon.store.github = { clientId = "Iv23li…"; app = "oberon-tv"; };
+programs.oberon.store.github = { clientId = "Iv23li…"; app = "my-oberon"; };
 ```
 
-Both are public.
+Both are public. Oberon's own are in [`nix/github.nix`](../nix/github.nix), where a fork changes them for its installer too. With `clientId = "";` the TV only offers the key.
 
 ## Secrets
 
