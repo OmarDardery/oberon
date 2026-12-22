@@ -107,20 +107,38 @@ func (a *Added) Set(app, name, value string) error {
 			return err
 		}
 	}
+	return a.change(func(all map[string]map[string]string) {
+		if value == "" {
+			delete(all[app], name)
+			return
+		}
+		merge(all, map[string]map[string]string{app: {name: value}})
+	})
+}
+
+// Merge sets many variables at once, by app and name.
+func (a *Added) Merge(vars map[string]map[string]string) error {
+	return a.change(func(all map[string]map[string]string) { merge(all, vars) })
+}
+
+func merge(all, more map[string]map[string]string) {
+	for app, vars := range more {
+		if all[app] == nil {
+			all[app] = map[string]string{}
+		}
+		maps.Copy(all[app], vars)
+	}
+}
+
+// change saves what fn does to the variables.
+func (a *Added) change(fn func(map[string]map[string]string)) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	all, err := a.load()
 	if err != nil {
 		return err
 	}
-	if value == "" {
-		delete(all[app], name)
-	} else {
-		if all[app] == nil {
-			all[app] = map[string]string{}
-		}
-		all[app][name] = value
-	}
+	fn(all)
 	data, err := json.Marshal(all)
 	if err != nil {
 		return err
@@ -152,6 +170,13 @@ func (a *Added) List() ([]Var, error) {
 		}
 	}
 	return out, err
+}
+
+// All returns every variable, by app and name.
+func (a *Added) All() (map[string]map[string]string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.load()
 }
 
 // For returns the variables for one app, or with "" those for all.

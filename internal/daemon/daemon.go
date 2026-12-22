@@ -550,14 +550,7 @@ func (d *Daemon) superviseHome(ctx context.Context) {
 		url := d.homeURL
 		d.mu.Unlock()
 		boot, ready := d.newHomeBoot()
-		page := url + "#boot=" + boot
-		if d.cfg.Page != "" {
-			// Another program's page. It gets no token, and there is no
-			// telling when it has loaded.
-			page = d.cfg.Page
-			d.ExchangeHomeBoot(boot)
-		}
-		args := apps.BrowserCommand(d.cfg, config.HomeAppID, page, d.cfg.StateDir+"/profiles/home")
+		args := apps.BrowserCommand(d.cfg, config.HomeAppID, url+"#boot="+boot, d.cfg.StateDir+"/profiles/home")
 		started := time.Now()
 		if err := d.startHome(args); err != nil {
 			d.log.Error("start home screen", "err", err)

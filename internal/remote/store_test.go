@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -72,6 +73,7 @@ func startFakeStore(t *testing.T) (*fakeStore, string) {
 		var b struct {
 			Package, App, PIN, Repo, Output, Commit string
 			Key                                     bool
+			Packages                                []string
 		}
 		json.NewDecoder(r.Body).Decode(&b)
 		if b.PIN != "1234" && r.PathValue("action") != "restart" {
@@ -79,7 +81,7 @@ func startFakeStore(t *testing.T) (*fakeStore, string) {
 			return
 		}
 		f.mu.Lock()
-		f.got = append(f.got, r.PathValue("action")+" "+b.Package+b.App+strings.TrimSpace(b.Repo+" "+b.Output+" "+b.Commit))
+		f.got = append(f.got, r.PathValue("action")+" "+b.Package+b.App+strings.Join(b.Packages, "+")+strings.TrimSpace(b.Repo+" "+b.Output+" "+b.Commit))
 		say, ok := f.say[r.PathValue("action")]
 		f.mu.Unlock()
 		if ok {
@@ -103,7 +105,12 @@ func setupStore(t *testing.T, icons string) (*env, *fakeStore) {
 		raw, _ := json.Marshal(e.d.Config())
 		var m map[string]any
 		json.Unmarshal(raw, &m)
-		delete(m["apps"].(map[string]any), "vlc")
+		// The file has neither the apps from the profile nor the websites.
+		for _, a := range e.d.Config().Sorted() {
+			if a.Installed != "" || a.Shortcut {
+				delete(m["apps"].(map[string]any), a.ID)
+			}
+		}
 		raw, _ = json.Marshal(m)
 		next, err := config.Parse(raw)
 		if err != nil {
@@ -265,7 +272,8 @@ func TestSystemPages(t *testing.T) {
 	hub(can)
 	src := &source.Following{Repo: source.Repo{Owner: "omar", Name: "tv"}, Output: "nixosConfigurations.living-room", Commit: commit, Date: 1798000000}
 
-	step := runPage(t, e, chromium, "system.mjs", e.pair(), e.d.NewHomeBoot())
+	downloads := t.TempDir()
+	step := runPage(t, e, chromium, "system.mjs", e.pair(), e.d.NewHomeBoot(), downloads)
 	expect := func(name, want string) {
 		t.Helper()
 		step(name)
@@ -303,6 +311,43 @@ func TestSystemPages(t *testing.T) {
 	expect("variable removed", "pin ")
 	if vars, _ := e.d.Vars(); len(vars) != 0 {
 		t.Error(vars)
+	}
+	// A backup, and the way back on a TV that lost everything but one variable.
+	e.d.SetVar(t.Context(), "", "API_KEY", "s3cret", "1234")
+	id, err := e.d.AddShortcut("News", "https://news.example", "globe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addVLC(t, e, f, redSVG)
+	step("backup")
+	step("exported")
+	files, _ := filepath.Glob(filepath.Join(downloads, "*.age"))
+	if len(files) != 1 {
+		t.Fatal("no file: ", files)
+	}
+	if data, _ := os.ReadFile(files[0]); strings.Contains(string(data), "s3cret") || strings.Contains(string(data), "API_KEY") {
+		t.Error("the file isn't locked")
+	}
+	os.Rename(files[0], filepath.Join(downloads, "tv.age"))
+	os.WriteFile(filepath.Join(downloads, "bad.age"), []byte("no backup"), 0o644)
+	e.d.SetVar(t.Context(), "", "API_KEY", "another", "1234")
+	if err := e.d.RemoveShortcut(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(e.d.Config().Store.Profile + "/manifest.json")
+	f.set(func(st *store.Status) { st.Apps = "none" })
+	waitFor(t, func() bool { _, ok := e.d.Config().App("vlc"); return !ok })
+	f.mu.Lock()
+	f.got = nil
+	f.mu.Unlock()
+	step("lost")
+	expect("looked", "pin , pin , pin ")
+	expect("imported", "pin , restore vlc")
+	if raw, _ := os.ReadFile(filepath.Join(e.d.Config().StateDir, "env.json")); !strings.Contains(string(raw), "s3cret") {
+		t.Error("the variable didn't come back")
+	}
+	if !slices.ContainsFunc(e.d.Config().Sorted(), func(a config.App) bool { return a.URL == "https://news.example" }) {
+		t.Error("the website didn't come back")
 	}
 	hub(can)
 	expect("tv sign in", "signin ")

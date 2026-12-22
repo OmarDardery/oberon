@@ -88,6 +88,8 @@ in
     };
   };
 
+  environment.systemPackages = [ (umbriel pkgs) ];
+
   systemd.tmpfiles.rules = [
     "d ${dirOf keyboardFile} 0755 root root"
     "f ${keyboardFile} 0644 root root"

@@ -491,6 +491,50 @@ func (m *Manager) Reset() error {
 	return m.save(overrides{})
 }
 
+// Export returns the overrides and the uploaded picture, both nil without any.
+func (m *Manager) Export() (json.RawMessage, []byte) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.over.empty() {
+		return nil, nil
+	}
+	data, _ := json.Marshal(m.over)
+	if p := m.pics[ImageUpload]; p != nil && m.over.Wallpaper == ImageUpload {
+		return data, p.data
+	}
+	return data, nil
+}
+
+// Import takes over what Export gave. With dry it only checks it.
+func (m *Manager) Import(over json.RawMessage, wallpaper []byte, dry bool) error {
+	var o overrides
+	if err := json.Unmarshal(over, &o); err != nil {
+		return err
+	}
+	if err := (Config{Style: o.Style, Styles: o.Styles}).Check(); err != nil {
+		return err
+	}
+	var p *picture
+	if wallpaper != nil {
+		var err error
+		if p, err = readPicture(wallpaper); err != nil {
+			return err
+		}
+	}
+	if dry {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if p != nil {
+		if err := writeFile(m.uploadPath(), wallpaper); err != nil {
+			return err
+		}
+		m.pics[ImageUpload] = p
+	}
+	return m.save(o)
+}
+
 // save writes the overrides and applies them. mu is held.
 func (m *Manager) save(o overrides) error {
 	if o.empty() {

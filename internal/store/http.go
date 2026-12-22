@@ -24,6 +24,8 @@ type Request struct {
 	PIN     string `json:"pin,omitempty"`
 	Package string `json:"package,omitempty"`
 	Unfree  bool   `json:"unfree,omitempty"`
+	// Packages are the apps of a backup.
+	Packages []string `json:"packages,omitempty"`
 	// Repo, and Key to read it with this computer's key.
 	Repo string `json:"repo,omitempty"`
 	Key  bool   `json:"key,omitempty"`
@@ -53,7 +55,7 @@ func (s *Service) Handler() http.Handler {
 	locked := func(fn func(context.Context, Request) (any, error)) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			var q Request
-			if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&q); err != nil {
+			if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&q); err != nil {
 				http.Error(w, "bad request", http.StatusBadRequest)
 				return
 			}
@@ -68,6 +70,7 @@ func (s *Service) Handler() http.Handler {
 		}
 	}
 	mux.HandleFunc("POST /install", locked(func(_ context.Context, q Request) (any, error) { return s.Install(q.Package, q.Unfree) }))
+	mux.HandleFunc("POST /restore", locked(func(_ context.Context, q Request) (any, error) { return s.Restore(q.Packages) }))
 	mux.HandleFunc("POST /remove", locked(func(_ context.Context, q Request) (any, error) { return s.Remove(q.Package) }))
 	mux.HandleFunc("POST /update", locked(func(_ context.Context, q Request) (any, error) { return s.Update(q.Later) }))
 	mux.HandleFunc("POST /look", locked(func(ctx context.Context, q Request) (any, error) { return s.Look(ctx, q.Repo, q.Key) }))

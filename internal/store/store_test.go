@@ -205,6 +205,22 @@ func TestInstallAndRemove(t *testing.T) {
 	}
 }
 
+// One app of a backup that can't be had doesn't keep the others away.
+func TestRestore(t *testing.T) {
+	s, sys := setup(t)
+	if _, err := s.Restore([]string{"vlc", "nope"}); !errors.Is(err, ErrUnknown) {
+		t.Fatal(err)
+	}
+	s.Install("vlc", false)
+	wait(t, s)
+	if _, err := s.Restore([]string{"spotify", "vlc", "kdePackages.kate"}); err != nil {
+		t.Fatal(err)
+	}
+	if j := wait(t, s); j.Phase != "failed" || j.Error != "VLC is missing: VLC is already installed." || len(sys.apps) != 3 {
+		t.Fatalf("%+v %+v", j, sys.apps)
+	}
+}
+
 func TestInstallFailures(t *testing.T) {
 	for name, tc := range map[string]struct {
 		prepare func(*fakeSys)

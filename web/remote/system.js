@@ -223,6 +223,8 @@ $('repo-body').onsubmit = (e) => {
   if (typed) look(typed);
 };
 
+for (const e of document.querySelectorAll('.plain-http')) e.hidden = window.isSecureContext;
+
 // ---------- Environment variables ----------
 
 let vars = [];
@@ -261,3 +263,74 @@ $('vars').onclick = (e) => {
   if (!v) return;
   ask({ title: `Remove ${v.name}?`, text: '', ok: 'Remove', send: async (pin) => { await api('/api/env', { app: v.app, name: v.name, value: '', pin }); loadVars(); } });
 };
+
+// ---------- Backup ----------
+
+$('backup-open').onclick = () => {
+  $('backup').hidden = false;
+  $('import-what').innerHTML = '';
+};
+$('backup-close').onclick = () => {
+  $('backup').hidden = true;
+  $('export').reset();
+  $('import').reset();
+};
+
+$('export').onsubmit = (e) => {
+  e.preventDefault();
+  const password = $('export-pass').value;
+  if (password.length < 8) return toast('The password needs at least 8 characters.');
+  if (password !== $('export-again').value) return toast('The two passwords differ.');
+  ask({
+    title: 'Export a backup?', text: 'It holds the variables with their values, locked with the password that you typed.', ok: 'Export',
+    send: async (pin) => {
+      const res = await api('/api/backup', { pin, password });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(await res.blob());
+      a.download = res.headers.get('Content-Disposition').match(/filename="?([^";]+)/)[1];
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60e3);
+      $('export').reset();
+      toast('Exported. Keep the file and its password.', 6000);
+    },
+  });
+};
+
+function restore(what, pin) {
+  const form = new FormData();
+  form.append('pin', pin);
+  form.append('password', $('import-pass').value);
+  form.append('file', $('import-file').files[0]);
+  return api('/api/backup/' + what, form);
+}
+
+$('import').onchange = () => ($('import-what').innerHTML = '');
+$('import').onsubmit = (e) => {
+  e.preventDefault();
+  if (!$('import-file').files.length) return toast('Choose the backup file.');
+  $('import-what').innerHTML = '';
+  ask({ title: 'Look into the backup', text: 'Nothing on the TV changes yet.', ok: 'Continue', quiet: true, send: async (pin) => showBackup(await restore('look', pin)) });
+};
+
+function showBackup(b) {
+  const list = (title, items) => items.length ? `<h4>${title}</h4><ul>${items.map((i) => `<li>${i}</li>`).join('')}</ul>` : '';
+  const name = (id) => state.apps.find((a) => a.id === id)?.name || id;
+  const news = b.vars.length || b.sites.length || b.style || b.apps.some((a) => !a.have && !a.gone);
+  $('import-what').innerHTML = `<div class="card"><b>${esc(b.host)}</b><span>${esc(new Date(b.made).toLocaleString())}</span>${b.repo ? `<span>Its config came from ${esc(b.repo)}. That isn’t in the file; choose it under Config from GitHub.</span>` : ''}</div>`
+    + list('Variables', b.vars.map((v) => `<code>${esc(v.name)}</code>${v.app ? ` for ${esc(name(v.app))}` : ''}${v.replaces ? ', <b>replaces the one here</b>' : ''}`))
+    + list('Apps', b.apps.map((a) => esc(a.name) + (a.gone ? ', not in nixpkgs any more' : a.have ? ', already here' : a.unfree ? ', proprietary; importing accepts its licence' : '')))
+    + list('Websites', b.sites.map(esc))
+    + (b.style ? '<h4>Style</h4><p class="muted small"><b>Replaces the style and wallpaper here.</b></p>' : '')
+    + (news ? '<button class="btn wide primary" id="import-go">Import this</button>' : '<p class="muted small">Everything in it is on this TV already.</p>');
+  $('toast').hidden = true;
+  $('import-what').scrollIntoView({ block: 'nearest' });
+  if (news) $('import-go').onclick = () => ask({
+    title: 'Import the backup?', text: 'What isn’t in the file stays as it is.', ok: 'Import',
+    send: async (pin) => {
+      const done = await restore('import', pin);
+      $('import').reset();
+      $('import-what').innerHTML = '';
+      toast(done.apps.some((a) => !a.have && !a.gone) ? 'Imported. The apps are being installed.' : 'Imported.', 6000);
+    },
+  });
+}

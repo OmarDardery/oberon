@@ -329,13 +329,6 @@ in
       '';
     };
 
-    page = mkOption {
-      type = types.nullOr types.str;
-      default = null;
-      internal = true;
-      description = "A page to show in place of the home screen, for the installer.";
-    };
-
     screensaver.app = mkOption {
       type = types.nullOr types.str;
       default = null;
@@ -385,7 +378,7 @@ in
     cfg:
     (pkgs.formats.json { }).generate "oberon-config.json" (
       lib.recursiveUpdate (dropNulls {
-        inherit (cfg) title browser publicURL allowedHosts style styles page env;
+        inherit (cfg) title browser publicURL allowedHosts style styles env;
         envFiles = cfg.environmentFiles;
         store = if (cfg.store.enable or false) then { inherit (cfg.store) socket icons system nixpkgs profile; } else null;
         # The daemon restarts for a new config when one of these changed.

@@ -13,14 +13,15 @@ buildGoModule {
     root = ../.;
     fileset = lib.fileset.unions [
       ../go.mod
+      ../go.sum
       ../cmd
       ../internal
       ../web
     ];
   };
 
-  # Standard library only.
-  vendorHash = null;
+  # Only age, for the backup, and what it needs itself.
+  vendorHash = "sha256-ubwBLDTc773LXauL5M3uPMW8+x2qdkYFch0qi/swYWQ=";
   subPackages = [ "cmd/oberon" ];
   env.CGO_ENABLED = 0;
   ldflags = [

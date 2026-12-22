@@ -209,7 +209,7 @@ details.tune summary { padding: 6px 0; font-weight: 500; }
 .stack { display: grid; gap: 10px; }
 .stack p { margin: 0; }
 a.btn { color: var(--text); display: block; text-align: center; text-decoration: none; }
-#repo-close, #env-close { margin-left: auto; }
+#repo-close, #env-close, #backup-close { margin-left: auto; }
 .card { display: grid; gap: 4px; padding: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: calc(20px * var(--round)); }
 .card span { color: var(--muted); font-size: 14px; }
 .inline { display: grid; grid-template-columns: 1fr auto; gap: 10px; }
@@ -217,6 +217,7 @@ a.btn { color: var(--text); display: block; text-align: center; text-decoration:
   font: 16px var(--body); color: var(--text); background: var(--surface); border: 1px solid var(--line); min-width: 0;
   border-radius: calc(17px * var(--round)); padding: 12px; user-select: text; -webkit-user-select: text;
 }
+.stack ul { margin: 0; padding-left: 18px; color: var(--soft); font-size: 14px; }
 .picks { display: grid; gap: 8px; max-height: 34dvh; overflow-y: auto; }
 .copy { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; }
 code { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }

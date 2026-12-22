@@ -74,8 +74,6 @@ type Config struct {
 	EnvFiles []string          `json:"envFiles"`
 	// Store is the app installer.
 	Store Store `json:"store"`
-	// Page is shown in place of the home screen, for the installer's screen.
-	Page string `json:"page"`
 	// Build names the programs this config belongs to. When it changes, the
 	// daemon has to start again to use the config, see Reload.
 	Build string `json:"build"`

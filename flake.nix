@@ -162,10 +162,10 @@
                 src = oberon.src;
               }
               ''
-                export HOME=$TMPDIR GOCACHE=$TMPDIR/go-cache GOFLAGS=-mod=mod CGO_ENABLED=0
+                export HOME=$TMPDIR GOCACHE=$TMPDIR/go-cache GOFLAGS=-mod=vendor CGO_ENABLED=0
                 export XDG_RUNTIME_DIR=$TMPDIR/run
                 mkdir -m 700 $XDG_RUNTIME_DIR
-                cp -r $src $TMPDIR/src && chmod -R u+w $TMPDIR/src
+                cp -r $src $TMPDIR/src && chmod -R u+w $TMPDIR/src && cp -r ${oberon.goModules} $TMPDIR/src/vendor
                 (cd $TMPDIR/src && go test -c -o $TMPDIR/wltest ./internal/wl)
 
                 echo "exec stdbuf -oL wev > $TMPDIR/wev.log 2>&1" > $TMPDIR/sway.conf
@@ -206,15 +206,15 @@
                 src = oberon.src;
               }
               ''
-                export HOME=$TMPDIR GOCACHE=$TMPDIR/go-cache GOFLAGS=-mod=mod CGO_ENABLED=0
+                export HOME=$TMPDIR GOCACHE=$TMPDIR/go-cache GOFLAGS=-mod=vendor CGO_ENABLED=0
                 export FONTCONFIG_FILE=${pkgs.makeFontsConf { fontDirectories = [ pkgs.geist-font ]; }}
                 export OBERON_CHROMIUM=${nixpkgs.lib.getExe pkgs.chromium}
                 export OBERON_ICONS=${nixos.config.programs.oberon.store.icons}
                 export OBERON_XKB=${pkgs.xkeyboard_config}/share/X11/xkb
                 export OBERON_ZONEINFO=${pkgs.tzdata}/share/zoneinfo
-                cp -r $src $TMPDIR/src && chmod -R u+w $TMPDIR/src && cd $TMPDIR/src
+                cp -r $src $TMPDIR/src && chmod -R u+w $TMPDIR/src && cp -r ${oberon.goModules} $TMPDIR/src/vendor && cd $TMPDIR/src
                 go test ./internal/remote ./internal/installer -run 'Page|TestLocales' -v | tee log
-                for t in TestPhonePage TestStorePages TestInstallerPage TestLocales; do
+                for t in TestPhonePage TestStorePages TestSystemPages TestInstallerPage TestInstallerPageGitHub TestLocales; do
                   grep -q -- "--- PASS: $t" log
                 done
                 touch $out

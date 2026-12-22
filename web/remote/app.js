@@ -34,11 +34,13 @@ function saveSettings() {
 
 async function api(path, body, method) {
   const file = body instanceof Blob;
+  const form = body instanceof FormData; // the browser sets its type
   const res = await fetch(path, {
     method: method || (body === undefined ? 'GET' : 'POST'),
-    headers: { Authorization: 'Bearer ' + token, 'Content-Type': file ? body.type : 'application/json' },
-    body: body === undefined || file ? body : JSON.stringify(body),
+    headers: { Authorization: 'Bearer ' + token, ...(form ? {} : { 'Content-Type': file ? body.type : 'application/json' }) },
+    body: body === undefined || file || form ? body : JSON.stringify(body),
   });
+  if (res.ok && res.headers.get('Content-Disposition')) return res;
   const data = await res.json().catch(() => ({}));
   if (res.status === 401) {
     forget();

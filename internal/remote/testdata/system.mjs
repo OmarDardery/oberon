@@ -2,7 +2,7 @@
 // on the TV page, for TestSystemPages.
 import { click, cmd, done, js, press, screen, shot, until } from './driver.mjs';
 
-const [, url, token, boot] = process.argv.slice(2);
+const [, url, token, boot, downloads] = process.argv.slice(2);
 const shown = (id) => `!document.getElementById(${JSON.stringify(id)}).hidden`;
 const has = (t, sel = '#repo-body') => until(`document.querySelector(${JSON.stringify(sel)}).textContent.includes(${JSON.stringify(t)})`);
 const act = (what) => click(`#repo-body [data-do="${what}"]`);
@@ -77,6 +77,45 @@ await click('#vars [data-i]');
 await go();
 await until(`!document.querySelector('#vars code')`);
 await done('variable removed');
+
+// The backup.
+await cmd('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads });
+await click('#env-close');
+await click('#backup-open');
+const fill = (id, v) => js(`document.getElementById(${JSON.stringify(id)}).value = ${JSON.stringify(v)}`);
+await done('backup');
+await fill('export-pass', 'correct horse');
+await fill('export-again', 'correct hose');
+await click('#export button');
+await until(`document.getElementById('toast').textContent.includes('differ')`);
+await fill('export-again', 'correct horse');
+await shot('phone-backup-0');
+await click('#export button');
+await go();
+await until(`document.getElementById('toast').textContent.startsWith('Exported')`);
+await done('exported');
+await done('lost');
+const choose = async (name, password) => {
+  const { root } = await cmd('DOM.getDocument');
+  const { nodeId } = await cmd('DOM.querySelector', { nodeId: root.nodeId, selector: '#import-file' });
+  await cmd('DOM.setFileInputFiles', { nodeId, files: [`${downloads}/${name}`] });
+  await fill('import-pass', password);
+  await click('#import button');
+};
+await choose('bad.age', 'correct horse');
+await until(`document.getElementById('toast').textContent.includes('isn’t a backup')`);
+await choose('tv.age', 'wrong horse');
+await until(`document.getElementById('toast').textContent.includes('password is wrong')`);
+await choose('tv.age', 'correct horse');
+await has('replaces the one here', '#import-what');
+await has('VLC', '#import-what');
+await has('News', '#import-what');
+await shot('phone-backup-1');
+await done('looked');
+await click('#import-go');
+await go();
+await until(`document.getElementById('toast').textContent.includes('being installed')`);
+await done('imported');
 
 // The TV.
 await cmd('Emulation.setTouchEmulationEnabled', { enabled: false });

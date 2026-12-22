@@ -55,7 +55,7 @@ type Service struct {
 // Job is an installation, a removal or an update, running or just finished.
 type Job struct {
 	ID      int64  `json:"id"`
-	Kind    string `json:"kind"` // install, remove, update, connect, sync, disconnect or back
+	Kind    string `json:"kind"` // install, restore, remove, update, connect, sync, disconnect or back
 	Package string `json:"package,omitempty"`
 	Name    string `json:"name,omitempty"`
 	// Phase is checking, downloading, applying, done or failed.
@@ -190,42 +190,69 @@ func (s *Service) Install(pkg string, unfree bool) (Job, error) {
 		return Job{}, fmt.Errorf("%s has a proprietary licence; confirm that first", a.Name)
 	}
 	return s.start(Job{Kind: "install", Package: pkg, Name: a.Name}, func(ctx context.Context) (string, error) {
-		have, err := s.Sys.Installed()
-		if err != nil {
-			return "", err
-		}
-		priority := 5
-		for _, h := range have {
-			if h.Package == pkg {
-				return "", failf("", "%s is already installed.", a.Name)
-			}
-			priority = max(priority, h.Priority)
-		}
-		nixpkgs, err := s.nixpkgs(s.Sys.Current())
-		if err != nil {
-			return "", err
-		}
-		t := Target{What: "nixpkgs#" + pkg, Nixpkgs: nixpkgs, Unfree: a.Unfree}
-		paths, err := s.fetch(ctx, t, a.Name, true)
-		if err != nil {
-			return "", err
-		}
-		window := false
-		for _, p := range paths {
-			_, err := desktop.Find(p, "")
-			window = window || err == nil
-		}
-		if !window {
-			return "", failf("", "%s has no window to show on a TV.", a.Name)
-		}
-		s.update(func(j *Job) { j.Phase, j.Progress = "applying", 1 })
-		// Two apps may bring the same file. With a priority of its own each
-		// can still be added: the newer one gives way.
-		if err := s.Sys.AddApp(ctx, t, priority+1); err != nil {
-			return "", err
-		}
-		return "It’s on the home screen.", nil
+		return "It’s on the home screen.", s.add(ctx, a)
 	})
+}
+
+// Restore starts installing several apps, for a backup. One that can't be had
+// doesn't keep the others away.
+func (s *Service) Restore(pkgs []string) (Job, error) {
+	for _, p := range pkgs {
+		if a, ok := s.Catalog.Get(p); !ok || a.Config != "" {
+			return Job{}, ErrUnknown
+		}
+	}
+	return s.start(Job{Kind: "restore", Name: "the apps"}, func(ctx context.Context) (string, error) {
+		var bad []string
+		for _, p := range pkgs {
+			a, _ := s.Catalog.Get(p)
+			s.update(func(j *Job) { j.Name, j.Phase = a.Name, "checking" })
+			if err := s.add(ctx, a); err != nil {
+				s.Log.Warn("an app from the backup is missing", "app", p, "err", err)
+				bad = append(bad, a.Name+" is missing: "+err.Error())
+			}
+		}
+		if len(bad) > 0 {
+			return "", failf("", "%s", strings.Join(bad, " "))
+		}
+		return "The apps from the backup are on the home screen.", nil
+	})
+}
+
+// add puts an app into the profile.
+func (s *Service) add(ctx context.Context, a CatalogApp) error {
+	have, err := s.Sys.Installed()
+	if err != nil {
+		return err
+	}
+	priority := 5
+	for _, h := range have {
+		if h.Package == a.ID {
+			return failf("", "%s is already installed.", a.Name)
+		}
+		priority = max(priority, h.Priority)
+	}
+	nixpkgs, err := s.nixpkgs(s.Sys.Current())
+	if err != nil {
+		return err
+	}
+	t := Target{What: "nixpkgs#" + a.ID, Nixpkgs: nixpkgs, Unfree: a.Unfree}
+	paths, err := s.fetch(ctx, t, a.Name, true)
+	if err != nil {
+		return err
+	}
+	window := false
+	for _, p := range paths {
+		_, err := desktop.Find(p, "")
+		window = window || err == nil
+	}
+	if !window {
+		return failf("", "%s has no window to show on a TV.", a.Name)
+	}
+	s.update(func(j *Job) { j.Phase, j.Progress = "applying", 1 })
+	// Two apps may bring the same file. With a priority of its own each
+	// can still be added: the newer one gives way.
+	return s.Sys.AddApp(ctx, t, priority+1)
 }
 
 // nixpkgs is the nixpkgs that a system was built from. Apps come from the same
@@ -388,7 +415,7 @@ func (s *Service) start(j Job, run func(context.Context) (string, error)) (Job, 
 			}
 		} else {
 			s.job.Phase, s.job.Note = "done", note
-			if j.Kind != "install" && j.Kind != "remove" {
+			if !slices.Contains([]string{"install", "remove", "restore"}, j.Kind) {
 				s.failed = ""
 			}
 			s.Log.Info("done", "job", j.Kind)

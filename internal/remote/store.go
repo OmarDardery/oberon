@@ -2,6 +2,7 @@ package remote
 
 import (
 	"errors"
+	"io"
 	"mime"
 	"net/http"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/OmarDardery/oberon/internal/backup"
 	"github.com/OmarDardery/oberon/internal/network"
 	"github.com/OmarDardery/oberon/internal/store"
 )
@@ -36,6 +38,8 @@ func (s *Server) storeRoutes() {
 			respond(w, s.d.SetVar(r.Context(), b.App, b.Name, b.Value, b.PIN))
 		}
 	}))
+	s.mux.HandleFunc("POST /api/backup", s.need(Remote, s.backup))
+	s.mux.HandleFunc("POST /api/backup/{action}", s.need(Remote, s.restore))
 	s.mux.HandleFunc("POST /api/store/restart", s.need(Remote, s.simple(s.d.RestartSystem)))
 	s.mux.HandleFunc("POST /api/store/poweroff", s.need(Home, s.simple(s.d.PowerOff)))
 	// Only from the TV itself: a phone could cut itself off.
@@ -96,6 +100,54 @@ func (s *Server) storeAsk(action string) http.HandlerFunc {
 		}
 		writeJSON(w, out)
 	}
+}
+
+// backup answers with the backup file.
+func (s *Server) backup(w http.ResponseWriter, r *http.Request) {
+	var b struct{ PIN, Password string }
+	if !readJSON(w, r, &b) {
+		return
+	}
+	file, name, err := s.d.Backup(r.Context(), b.PIN, b.Password)
+	if err != nil {
+		respond(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+	_, _ = w.Write(file)
+}
+
+// restore takes a backup file: "look" says what is in it, "import" uses it.
+func (s *Server) restore(w http.ResponseWriter, r *http.Request) {
+	action := r.PathValue("action")
+	if action != "look" && action != "import" {
+		writeErr(w, http.StatusNotFound, errors.New("no such thing"))
+		return
+	}
+	// The whole form stays in memory: the limits are the same.
+	r.Body = http.MaxBytesReader(w, r.Body, backup.MaxBytes)
+	if err := r.ParseMultipartForm(backup.MaxBytes); err != nil {
+		writeErr(w, http.StatusBadRequest, errors.New("the file is too large, or it didn’t arrive whole"))
+		return
+	}
+	f, _, err := r.FormFile("file")
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, errors.New("choose the backup file"))
+		return
+	}
+	defer f.Close()
+	data, err := io.ReadAll(f)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	out, err := s.d.Restore(r.Context(), r.PostFormValue("pin"), r.PostFormValue("password"), data, action == "look")
+	if err != nil {
+		respond(w, err)
+		return
+	}
+	writeJSON(w, out)
 }
 
 // storeIcon serves the picture of an app that can be installed.

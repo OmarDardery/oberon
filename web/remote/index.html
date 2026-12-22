@@ -123,6 +123,7 @@
     <div id="system" class="system" hidden>
       <button id="repo-open" class="btn wide row-link"><span>Config from GitHub</span><span id="repo-now" class="val"></span><span aria-hidden="true">›</span></button>
       <button id="env-open" class="btn wide row-link"><span>Environment variables</span><span class="val"></span><span aria-hidden="true">›</span></button>
+      <button id="backup-open" class="btn wide row-link"><span>Backup</span><span class="val"></span><span aria-hidden="true">›</span></button>
       <p id="update-note" class="muted small"></p>
       <div class="pair">
         <button id="update" class="btn">Look for updates</button>
@@ -177,7 +178,8 @@
       <span>Environment variables</span>
       <button class="icon-btn" id="env-close" aria-label="Close">✕</button>
     </div>
-    <p class="muted small">Settings that some apps read when they start. They stay on this TV and aren’t in its config. There, use programs.oberon.env, and environmentFiles for secrets.</p>
+    <p class="muted small">Settings that some apps read when they start. They stay on this TV and in its backups, not in its config. There, use programs.oberon.env, and environmentFiles for secrets.</p>
+    <p class="warn plain-http" hidden>This page isn’t encrypted on your network. Someone else on it could read what you type here. Do this only at home, or turn on programs.oberon.https.</p>
     <ul id="vars" class="devices"></ul>
     <form id="env-form" class="stack">
       <select id="env-app" aria-label="For which app"></select>
@@ -185,6 +187,30 @@
       <input id="env-value" type="text" placeholder="Value" aria-label="Value" autocapitalize="none" autocomplete="off" autocorrect="off" spellcheck="false">
       <button class="btn wide primary">Set</button>
     </form>
+  </div>
+
+  <!-- Backup: system.js -->
+  <div id="backup" class="sheet tall" hidden>
+    <div class="sheet-head">
+      <span>Backup</span>
+      <button class="icon-btn" id="backup-close" aria-label="Close">✕</button>
+    </div>
+    <p class="muted small">One file with what you added here: variables, apps, websites and the style. The Nix config, the PIN, the Wi-Fi, paired phones and the sign-in to GitHub aren’t in it.</p>
+    <p class="warn plain-http" hidden>This page isn’t encrypted on your network. Someone else on it could read the password and the PIN that you type here. Do this only at home, or turn on programs.oberon.https.</p>
+    <h4>Export</h4>
+    <form id="export" class="stack">
+      <input id="export-pass" type="password" autocomplete="new-password" placeholder="A password for the file" aria-label="A password for the file" minlength="8">
+      <input id="export-again" type="password" autocomplete="new-password" placeholder="The password again" aria-label="The password again">
+      <p class="muted small">At least 8 characters; a few words are better. <b>Nobody can recover a lost password, and without it the file is useless.</b></p>
+      <button class="btn wide primary">Export</button>
+    </form>
+    <h4>Import</h4>
+    <form id="import" class="stack">
+      <input id="import-file" type="file" aria-label="The backup file">
+      <input id="import-pass" type="password" autocomplete="off" placeholder="The file’s password" aria-label="The file’s password">
+      <button class="btn wide">Look inside</button>
+    </form>
+    <div id="import-what" class="stack"></div>
   </div>
 
   <!-- Keyboard sheet -->
