@@ -1,0 +1,329 @@
+# A TV whose config is in a private repository: installs it from the stick with a
+# sign-in to a stand-in for GitHub, then syncs, with everything that can go wrong.
+{ pkgs, installer, self, lock }:
+
+let
+  inherit (pkgs) lib;
+
+  # GitHub's certificate, from an authority that only this test knows.
+  certs = pkgs.runCommand "github-certs" { nativeBuildInputs = [ pkgs.openssl ]; } ''
+    mkdir $out && cd $out
+    openssl req -x509 -newkey rsa:2048 -nodes -days 36500 -subj "/CN=Test authority" -keyout ca.key -out ca.pem
+    openssl req -newkey rsa:2048 -nodes -subj "/CN=github.com" -keyout key.pem -out req.pem
+    openssl x509 -req -in req.pem -CA ca.pem -CAkey ca.key -days 36500 -out cert.pem \
+      -extfile <(echo "subjectAltName=DNS:github.com,DNS:api.github.com")
+    ${pkgs.openssh}/bin/ssh-keygen -q -t ed25519 -N "" -f host
+    echo "github.com $(cut -d' ' -f1,2 host.pub)" > known_hosts
+  '';
+
+  # sops-nix is not part of Oberon. This shows that a config can bring it along.
+  sops-nix = builtins.fetchGit {
+    url = "https://github.com/Mic92/sops-nix";
+    rev = "031cadb3ecf121a36c6808fd920bc7475e4215e7";
+  };
+  sops-install-secrets = (pkgs.callPackage sops-nix { }).sops-install-secrets;
+
+  configuration = pkgs.writeText "configuration.nix" ''
+    { pkgs, lib, ... }:
+    {
+      networking.hostName = "living-room";
+      time.timeZone = "Africa/Cairo";
+      programs.oberon.apps.first = { name = "First"; url = "http://localhost/"; };
+      programs.oberon.store.github = {
+        clientId = "Iv1.test";
+        app = "oberon-tv";
+        knownHosts = ./known_hosts;
+      };
+      security.pki.certificateFiles = [ ./ca.pem ];
+      # more
+    }
+  '';
+  # The whole repository: like /etc/nixos on a TV, without machine.nix.
+  template = pkgs.callPackage ./template.nix { inherit self lock; extra = "nix/install-test-host.nix"; };
+  repo = pkgs.runCommand "repo" { } ''
+    mkdir $out && cd $out
+    sed 's| ./machine.nix||' ${template}/flake.nix > flake.nix
+    cp ${template}/flake.lock flake.lock
+    cp ${configuration} configuration.nix
+    cp ${certs}/ca.pem ${certs}/known_hosts .
+    ! grep -F "[ ./configuration.nix ./machine.nix" flake.nix
+  '';
+  # What the first system of that repository needs beyond the stick, which would
+  # come from the internet.
+  bundle = (self.lib.tv [
+    {
+      nixpkgs.hostPlatform = "x86_64-linux";
+      fileSystems."/".device = "/dev/none";
+      boot.loader.grub.enable = false;
+      system.stateVersion = lib.trivial.release;
+      security.pki.certificateFiles = [ "${certs}/ca.pem" ];
+    }
+  ]).default.config.security.pki.caBundle;
+
+  vm = import ./install-vm.nix {
+    inherit pkgs;
+    installer = args: installer (args // { github = import ./github.nix // { clientId = "Iv1.test"; app = "oberon-tv"; }; });
+    efi = true;
+    cached = [ sops-install-secrets bundle ];
+    live = [
+      {
+        security.pki.certificateFiles = [ "${certs}/ca.pem" ];
+        isoImage.storeContents = [ bundle ];
+      }
+    ];
+    network = "-netdev vde,id=net,sock=$QEMU_VDE_SOCKET_1 -device virtio-net-pci,netdev=net";
+  };
+in
+pkgs.testers.runNixOSTest {
+  name = "oberon-github";
+  globalTimeout = 5 * 3600;
+
+  # The home network's router and GitHub in one.
+  nodes.github = {
+    networking.firewall.enable = false;
+    services.dnsmasq = {
+      enable = true;
+      settings = {
+        interface = "eth1";
+        dhcp-range = "192.168.1.100,192.168.1.200";
+        address = "/github.com/192.168.1.1";
+        no-resolv = true;
+      };
+    };
+    systemd.services.fake-github = {
+      wantedBy = [ "multi-user.target" ];
+      path = [ pkgs.gitMinimal ];
+      environment.GIT_CONFIG_COUNT = "1";
+      environment.GIT_CONFIG_KEY_0 = "safe.directory";
+      environment.GIT_CONFIG_VALUE_0 = "*";
+      serviceConfig.RuntimeDirectory = "github";
+      serviceConfig.RuntimeDirectoryPreserve = true;
+      serviceConfig.ExecStart = "${pkgs.python3}/bin/python ${./fake-github.py} ${certs}";
+    };
+    # For the deploy key.
+    services.openssh = {
+      enable = true;
+      hostKeys = [ { type = "ed25519"; path = "/etc/ssh/github"; } ];
+    };
+    environment.etc."ssh/github" = { source = "${certs}/host"; mode = "0400"; };
+    users.users.git = { isNormalUser = true; shell = "${pkgs.gitMinimal}/bin/git-shell"; };
+    programs.git = {
+      enable = true;
+      config = {
+        user.name = "Omar";
+        user.email = "omar@example.org";
+        safe.directory = "*";
+        init.defaultBranch = "main";
+      };
+    };
+    environment.systemPackages = [ pkgs.sops pkgs.age ];
+  };
+
+  testScript = vm.testScript ''
+    github.start()
+    github.wait_for_unit("fake-github.service")
+    github.succeed(
+        "cp -r ${repo} /root/tv && chmod -R u+w /root/tv",
+        "git init --bare /omar/tv.git && chown -R git /omar",
+        "cd /root/tv && git init && git add -A && git commit -m first && git remote add origin /omar/tv.git && git push origin main",
+    )
+
+    def push(change, message):
+        github.succeed(f"cd /root/tv && {change} && git add -A && git commit -m '{message}' && git push origin main")
+        return github.succeed("git -C /root/tv rev-parse HEAD").strip()
+
+    def config(line):
+        "Replaces the last lines of the config."
+        return f"sed -i '/# more/,$d' configuration.nix && printf '%s\\n' '# more' '{line}' '}}' >> configuration.nix"
+
+    with subtest("The installer reads a private repository"):
+        stick.start()
+        stick.wait_for_unit("oberon-installer.service", timeout=300 * slow)
+        step("Language", 300)
+        press(stick, "down", "ret", "ret")
+        step("Keyboard")
+        press(stick, "ret")
+        step("Internet")
+        stick.wait_until_succeeds("curl -sf --max-time 5 https://github.com/ -o /dev/null -w '%{http_code}' | grep 404 || curl -s https://github.com | grep 'Not Found'", timeout=60 * slow)
+        stick.screenshot("installer-internet")
+        press(stick, "shift-tab", "shift-tab", "ret")
+        step("GitHub")
+        # From the field past "Look" to "Sign in to GitHub".
+        press(stick, "tab", "tab", "ret")
+        stick.wait_until_succeeds("curl -s http://127.0.0.1:8096/api/github | grep WDJB-MJHT", timeout=30 * slow)
+        pause(2)
+        stick.screenshot("installer-github-code")
+        github.succeed("touch /run/github/approved")
+        stick.wait_until_succeeds("curl -s http://127.0.0.1:8096/api/github | grep '\"user\":\"omar\"'", timeout=60 * slow)
+        pause(4)
+        stick.screenshot("installer-github-repos")
+        press(stick, "ret")  # the only repository
+        pause(10)
+        stick.screenshot("installer-github-look")
+        press(stick, "ret")
+        step("Names", 600)
+        stick.send_chars("2468")
+        press(stick, "tab")
+        stick.send_chars("correct horse")
+        press(stick, "tab")
+        stick.send_chars("correct horse")
+        press(stick, "ret")
+        step("Disk")
+        press(stick, "down", "ret", "ret")
+        step("Check")
+        stick.send_chars("erase")
+        press(stick, "ret")
+        step("Installing")
+        installed()
+        press(stick, "ret")
+        stick.wait_for_shutdown()
+
+    def store(command, timeout=900):
+        return tv.succeed(f"oberon store {command} 2>&1", timeout=timeout * slow)
+
+    def refused(command, why, timeout=900):
+        said = tv.fail(f"oberon store {command} 2>&1", timeout=timeout * slow)
+        print(said)
+        assert why in said, f"expected {why!r}"
+
+    def running():
+        return tv.succeed("readlink /run/current-system /nix/var/nix/profiles/system").split()[0]
+
+    def commit():
+        return json.loads(tv.succeed("cat /etc/nixos/flake.lock"))["nodes"]["config"]["locked"]["rev"]
+
+    with subtest("The TV starts with the config from the repository"):
+        tv.start()
+        home()
+        tv.screenshot("tv-first-start")
+        tv.succeed("test $(hostname) = living-room")
+        status_has("first")
+        first = commit()
+        print(store("status"))
+        tv.succeed("test $(stat -c %a:%U /var/lib/oberon-store/github.json) = 600:root")
+        # No token in the config, the Nix store's own files of it, or the log.
+        tv.fail("grep -r ghu_ /etc/nixos || journalctl | grep -E 'gh[ur]_'")
+
+    with subtest("A sync uses a new commit without a restart"):
+        second = push(config('programs.oberon.apps.second = { name = "Second"; url = "http://localhost/2"; };'), "second")
+        print(store("sync"))
+        assert commit() == second
+        status_has("second")
+        home()
+        tv.screenshot("tv-synced")
+        good = running()
+
+    with subtest("An app from the TV stays through syncs"):
+        store("install galculator")
+        status_has("galculator")
+
+    with subtest("Environment variables reach an app"):
+        tv.succeed("umask 077; echo 'FROM_FILE=file' > /run/tv.env; chown tv /run/tv.env")
+        push(config('programs.oberon.env.FROM_CONFIG = "config"; programs.oberon.environmentFiles = [ "/run/tv.env" ];'), "variables")
+        store("sync")
+        tv.succeed(f"{TV} oberon open galculator")
+        tv.wait_until_succeeds("pgrep -u tv galculator", timeout=60 * slow)
+        found = tv.succeed("tr '\\0' '\\n' < /proc/$(pgrep -u tv galculator | head -1)/environ")
+        assert "FROM_CONFIG=config" in found and "FROM_FILE=file" in found, found
+        tv.succeed(f"{TV} oberon home")
+        good, last = running(), commit()
+
+    def unchanged():
+        assert running() == good and commit() == last, f"{running()} {commit()}"
+
+    with subtest("A config with a mistake changes nothing"):
+        push(config("this is not Nix"), "typo")
+        refused("sync", "The configuration has an error")
+        unchanged()
+
+    with subtest("One that doesn't build changes nothing"):
+        push(config('system.extraDependencies = [ (pkgs.runCommand "broken" { } "echo broken on purpose; exit 1") ];'), "broken")
+        refused("sync", "Building it failed")
+        unchanged()
+
+    with subtest("One without Oberon is refused"):
+        push(config("programs.oberon.enable = lib.mkForce false;"), "no TV")
+        refused("sync", "take the TV’s screen away")
+        unchanged()
+
+    with subtest("One that breaks the network is undone"):
+        push(config('networking.hosts."127.0.0.9" = [ "github.com" "api.github.com" ];'), "no network")
+        refused("sync", "couldn’t reach the internet any more")
+        unchanged()
+        home()
+        tv.succeed("curl -s https://github.com | grep 'Not Found'")
+
+    with subtest("Without the internet it says so"):
+        github.succeed("systemctl stop fake-github dnsmasq")
+        refused("sync", "can’t reach")
+        unchanged()
+        github.succeed("systemctl start dnsmasq fake-github")
+
+    with subtest("A repository that isn't there"):
+        refused("connect omar/nope", "GitHub finds no omar/nope")
+        refused("connect not-a-repo", "OWNER/NAME")
+
+    with subtest("sops-nix in the repository works"):
+        tv.succeed("mkdir -p /var/lib/sops && ${pkgs.age}/bin/age-keygen -o /var/lib/sops/key 2>/dev/null")
+        key = tv.succeed("${pkgs.age}/bin/age-keygen -y /var/lib/sops/key").strip()
+        push(
+            "cp -r ${sops-nix} sops-nix && chmod -R u+w sops-nix && echo 'env: TOPSECRET=yes' > secrets.yaml && "
+            + f"SOPS_AGE_RECIPIENTS={key} sops encrypt -i secrets.yaml && "
+            + "sed -i 's|^{ pkgs, lib, ... }:|{ config, pkgs, lib, ... }:|' configuration.nix && "
+            + config('imports = [ ./sops-nix/modules/sops ]; sops = { defaultSopsFile = ./secrets.yaml; age.keyFile = "/var/lib/sops/key"; age.sshKeyPaths = [ ]; gnupg.sshKeyPaths = [ ]; secrets.env.owner = "tv"; }; programs.oberon.environmentFiles = [ config.sops.secrets.env.path ];'),
+            "secrets",
+        )
+        print(store("sync"))
+        tv.succeed("grep TOPSECRET=yes /run/secrets/env")
+        tv.succeed(f"{TV} oberon restart galculator || {TV} oberon open galculator")
+        tv.wait_until_succeeds("tr '\\0' '\\n' < /proc/$(pgrep -u tv galculator | head -1)/environ | grep TOPSECRET=yes", timeout=60 * slow)
+        tv.succeed(f"{TV} oberon home")
+        good, last = running(), commit()
+
+    with subtest("Going back, and forth again"):
+        store("back")
+        assert running() != good
+        tv.fail("test -e /run/secrets/env")
+        store("back")
+        unchanged()
+
+    with subtest("An old sign-in is renewed, and a revoked one is said"):
+        github.succeed("echo 60 > /run/github/lifetime")
+        # Two renewals: the first still gets a long one.
+        tv.succeed("sed -i 's/\"expires\":\"[^\"]*\"/\"expires\":\"2026-01-01T00:00:00Z\"/' /var/lib/oberon-store/github.json")
+        before = github.succeed("cat /run/github/count")
+        store("sync")
+        store("sync")
+        assert int(github.succeed("cat /run/github/count")) >= int(before) + 2
+        github.succeed("rm /run/github/valid")
+        refused("sync", "Sign in again")
+        unchanged()
+
+    with subtest("A deploy key instead of a sign-in"):
+        key = store("deploy-key").strip().splitlines()[-1]
+        assert key.startswith("ssh-ed25519 "), key
+        refused("connect --key omar/tv < /dev/null", "Add the key to that repository")
+        github.succeed(f"install -d -o git -m 700 /home/git/.ssh && echo '{key}' > /home/git/.ssh/authorized_keys && chown git /home/git/.ssh/authorized_keys")
+        print(tv.succeed("echo yes | oberon store connect --key omar/tv default 2>&1", timeout=900 * slow))
+        assert "git+ssh" in tv.succeed("cat /etc/nixos/flake.nix")
+        third = push(config('programs.oberon.apps.third = { name = "Third"; url = "http://localhost/3"; };'), "third")
+        store("sync")
+        assert commit() == third
+        status_has("third")
+
+    with subtest("Everything is there after a restart"):
+        tv.shutdown()
+        tv.start()
+        home()
+        status_has("third")
+        status_has("galculator")
+        tv.screenshot("tv-second-start")
+
+    with subtest("Back to the config on the TV"):
+        print(store("disconnect"))
+        assert "Oberon TV" in tv.succeed("cat /etc/nixos/flake.nix")
+        status_has("galculator")
+        tv.fail(f"{TV} oberon status | grep third")
+        home()
+  '';
+}

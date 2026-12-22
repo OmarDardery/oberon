@@ -294,6 +294,8 @@
           };
           # Installs from the ISO on an empty computer, and gets an app.
           install-efi = import ./nix/install-test.nix { inherit pkgs installer; efi = true; };
+          # A config in a private repository, on a stand-in for GitHub.
+          github = import ./nix/github-test.nix { inherit pkgs installer self lock; };
           install-bios = import ./nix/install-test.nix { inherit pkgs installer; efi = false; };
         }
       );

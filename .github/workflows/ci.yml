@@ -61,6 +61,20 @@ jobs:
           name: install-${{ matrix.firmware }}-pictures
           path: result/*.png
 
+  # A TV whose config is in a private repository, on a stand-in for GitHub.
+  github:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/nix
+      - name: Install from a repository, and sync
+        run: nix build -L .#checks.x86_64-linux.github -o result
+      - name: Keep the pictures
+        uses: actions/upload-artifact@v4
+        with:
+          name: github-pictures
+          path: result/*.png
+
   # The installer for a USB stick. It is an artifact of this run, for people
   # who can see the repository's Actions; nothing is published.
   iso:

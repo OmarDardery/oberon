@@ -1,12 +1,11 @@
 # The USB stick: NixOS's own minimal installer, which has no desktop, with one
 # program on its screen, the setup. What it carries beyond that is the system it
 # installs, so that works without the internet.
-{ self, template, systems, umbriel }:
+{ self, template, systems, umbriel, github }:
 { config, lib, pkgs, modulesPath, ... }:
 
 let
   oberon = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
-  github = import ./github.nix;
   installed = pkgs.closureInfo { rootPaths = [ (lib.head systems) ]; };
   keyboardFile = "/run/oberon-keyboard/umbriel.toml";
 

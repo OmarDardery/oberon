@@ -16,7 +16,9 @@ Oberon turns any Linux machine into a TV: a home screen of big tiles that you co
   - **apps:** open, restart and stop apps, and **add any website as a tile**;
   - **settings:** style and wallpaper, touchpad speed, natural scrolling, vibration, unpair.
 - **Installable remote:** over HTTPS, Android and iPhone install the remote as an app. Plain HTTP works too.
-- **Get apps:** search about 2,700 programs from nixpkgs on the TV or the phone, install them with a PIN, and keep them declarative in a small JSON file next to your Nix config. Off by default on your own NixOS; see [docs/os.md](docs/os.md).
+- **Get apps:** search about 2,700 programs from nixpkgs on the TV or the phone, and install them with a PIN. Off by default on your own NixOS; see [docs/os.md](docs/os.md).
+- **Your config on GitHub:** the TV follows a flake in a repository, which can stay private: sign in with a QR code, sync from the phone, and it goes back by itself if the new config doesn't work. See [docs/github.md](docs/github.md).
+- **Environment variables and a backup** on the phone: one file, locked with a password, for the next TV.
 - **Pairing** with a 6-digit code shown on the TV.
 - **Idle:** screensaver after 5 minutes, screen off after 30 (configurable). Anything you do on the phone counts as activity, and on a dark screen the first key only wakes it. Other programs can hold the screen on, for example while a 3D print runs; it goes off when they are done.
 - **A login session called "Oberon"**, next to your usual desktop, like Plasma Bigscreen's.
@@ -25,7 +27,7 @@ Oberon turns any Linux machine into a TV: a home screen of big tiles that you co
 
 ## Install it as the whole system
 
-The Oberon ISO turns any PC or old laptop into a TV, with no Linux or Nix knowledge: write it to a USB stick, start from it and answer seven questions. **Get apps** on the TV or the phone then installs programs from nixpkgs behind a PIN, writes them into `/etc/nixos/apps.json`, and you can still edit the whole config by hand. See **[Oberon as an operating system](docs/os.md)**.
+The Oberon ISO turns any PC or old laptop into a TV, with no Linux or Nix knowledge: write it to a USB stick, start from it and answer seven questions. **Get apps** on the TV or the phone then installs programs from nixpkgs behind a PIN, and you can still edit the whole config by hand, or [keep it on GitHub](docs/github.md) and let the TV follow it. See **[Oberon as an operating system](docs/os.md)**.
 
 <img src="docs/img/installer.png" alt="The installer's question about the disk" width="420"> <img src="docs/img/store.png" alt="Get apps on the TV" width="420">
 
@@ -90,7 +92,9 @@ Don't also import Umbriel's own NixOS module; Oberon's includes it. If you alrea
 | `apps.<id>.backKey` | `alt+left` for websites, `escape` for programs | What the remote's Back button sends; `"@home"` goes to the home screen instead |
 | `screen.dimCommand` | none | Runs when the screen-off timer fires during a hold, for example `[ "brightnessctl" "set" "30%" ]` |
 | `apps.<id>.package`, `apps.<id>.program` | none | A nixpkgs package to install and open; its name and picture come from its menu entry |
-| `store.enable`, `store.file` | `false`, none | Installing apps from the TV and the phone; see [docs/os.md](docs/os.md) |
+| `store.enable` | `false` | Installing apps from the TV and the phone, and a [config from GitHub](docs/github.md); see [docs/os.md](docs/os.md) |
+| `store.syncEvery` | none | How often to look for a new commit, such as `"15min"` |
+| `env`, `environmentFiles` | none | Environment variables for all apps; each app has them too |
 | `user`, `createUser`, `autoLogin` | `tv`, `true`, `true` | The TV user and automatic login |
 
 Icons: printer, cube, cpu, server, globe, terminal, code, play, film, music, tv, chart, shield, camera, gamepad, home, settings, clock, calendar, cloud, folder, mail, book, wifi, moon. Anything else shows its first letter.
@@ -180,7 +184,7 @@ The name comes from Umbriel's neighbour among the moons of Uranus.
 - **Umbriel IPC.** Oberon follows Umbriel's `windows`, `workspaces` and `outputs` events and uses its workspace, focus, fullscreen, overview and screen power actions.
 - **Placement.** Chromium (`--kiosk --class`) and Firefox (`--kiosk --name`) both set the window name the rules match; this was checked with real browsers. A window that doesn't is matched by process ID and moved.
 - **Remote input.** The daemon is a small Wayland client with a virtual keyboard and a virtual pointer, which Umbriel provides. Its keymap is built on the fly with one key per character, so any language types without a layout. Umbriel reports over the same connection when input at the machine stops (`ext_idle_notifier_v1`), and the daemon counts the idle time from that or from the last thing a phone did.
-- **The phone** gets state over Server-Sent Events and sends input over a WebSocket. The home screen and remote are plain HTML, CSS and JS embedded in the Go binary. No JS build step and no Go dependencies.
+- **The phone** gets state over Server-Sent Events and sends input over a WebSocket. The home screen and remote are plain HTML, CSS and JS embedded in the Go binary. No JS build step, and one Go dependency: [age](https://age-encryption.org), for the backup.
 - **Security.** See below.
 
 ## Security
@@ -200,7 +204,7 @@ The name comes from Umbriel's neighbour among the moons of Uranus.
 - With `https`, nginx doesn't log `/api/` requests, because the event stream and the input socket carry the token in the address.
 - The pages send a strict Content-Security-Policy.
 
-**Installing apps** (`store.enable`, off by default) takes a PIN every time, and goes through a small root service that accepts only names from Oberon's app list. [What it accepts and why](docs/os.md#who-may-install-and-why).
+**Installing apps and following a repository** (`store.enable`, off by default) takes a PIN, and goes through a small root service that accepts only names from Oberon's app list and of repositories on GitHub. [What it accepts and why](docs/os.md#who-may-install-and-why).
 
 **On the machine.** The home screen browser gets a one-time token on its command line, which other local users could read, and swaps it at once for a session token that only works from this machine. The local socket is owner-only. Virtual input cannot approve Umbriel's permission prompts, by Umbriel's own design.
 
@@ -213,6 +217,7 @@ The name comes from Umbriel's neighbour among the moons of Uranus.
   - `https-config`: the HTTPS option sets up nginx and the certificate, keeps tokens out of the log, and refuses a DNS token in the Nix store;
   - `pages`: in a headless Chromium, the remote's page at phone size (the website form, typing the way Android keyboards compose words, style and wallpaper), the app store on the phone and on the TV with keys only, and the installer from the first question to the last;
   - `catalog`: every app in the list is in the pinned nixpkgs;
+  - `github`: a virtual computer is installed from a private repository on a stand-in for GitHub, and syncs with everything that can go wrong;
   - `install-efi`, `install-bios`: a virtual computer is installed from the ISO, starts, gets an app from the TV, is edited by hand and rebuilt; see [docs/os.md](docs/os.md#what-is-tested-and-what-isnt);
   - `boot`: a virtual machine boots into the TV. The login works, the home page loads, tiles open, a dark screen wakes, a chosen style survives restarts, and everything comes back after Umbriel is killed;
   - `example-host`: a whole NixOS system with Oberon builds.

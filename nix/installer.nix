@@ -4,7 +4,7 @@
 # modules for the live system, and a path in Oberon's sources that is imported
 # into the installed one.
 { nixpkgs, self, lock, umbriel }:
-{ live ? [ ], extra ? null }:
+{ live ? [ ], extra ? null, github ? import ./github.nix }:
 
 let
   inherit (nixpkgs) lib;
@@ -35,7 +35,7 @@ lib.nixosSystem {
   modules = [
     { nixpkgs.hostPlatform = "x86_64-linux"; }
     (import ./iso.nix {
-      inherit self umbriel;
+      inherit self umbriel github;
       template = pkgs.callPackage ./template.nix { inherit self lock extra; };
       systems = map installed [
         {
