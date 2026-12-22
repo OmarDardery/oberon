@@ -8,6 +8,7 @@ with pkgs;
   ckbcomp # the console's keyboard
   findXMLCatalogs
   getconf
+  jq.dev
   kmod.dev
   libcap-text-verifier
   libxslt.bin
