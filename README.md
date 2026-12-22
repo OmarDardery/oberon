@@ -66,7 +66,7 @@ Good to know: Oberon can't share a disk with Windows, and streaming services wit
 
 ## Built on Umbriel
 
-Oberon is built on [Umbriel](https://github.com/noctalia-dev/umbriel), the Wayland compositor from the [Noctalia](https://github.com/noctalia-dev) developers, and it exists because Umbriel is unusually pleasant to build on. Its IPC gives full JSON snapshots of windows, workspaces and outputs, with typed actions and clear errors. Optional config includes let Oberon add workspaces and window rules without touching anyone's config. It ships `umbriel config validate`, which Oberon's CI runs on every config it generates. Its virtual keyboard and pointer follow the same security rules as everything else, and its NixOS module made bundling it straightforward.
+Oberon is built on [Umbriel](https://github.com/noctalia-dev/umbriel), the Wayland compositor (the program that puts windows on the screen) from the [Noctalia](https://github.com/noctalia-dev) developers, and it exists because Umbriel is unusually pleasant to build on. Its IPC gives full JSON snapshots of windows, workspaces and outputs, with typed actions and clear errors. Optional config includes let Oberon add workspaces and window rules without touching anyone's config. It ships `umbriel config validate`, which Oberon's CI runs on every config it generates. Its virtual keyboard and pointer follow the same security rules as everything else, and its NixOS module made bundling it straightforward.
 
 Oberon changes nothing inside the compositor. Everything here was possible with what Umbriel already offers, which says a lot about how carefully it was designed. Thank you to everyone working on Umbriel and Noctalia.
 
