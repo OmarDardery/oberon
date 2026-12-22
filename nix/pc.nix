@@ -1,5 +1,7 @@
 # What the TV and the installer share: firmware for any PC, as far as its
-# licence lets it be passed on, and where Nix gets ready made programs.
+# licence lets it be passed on, letters for every language, and where Nix gets
+# ready made programs.
+{ lib, pkgs, ... }:
 {
   nixpkgs.overlays = [
     (final: prev: {
@@ -17,4 +19,15 @@
     extra-substituters = [ "https://noctalia.cachix.org" ];
     extra-trusted-public-keys = [ "noctalia.cachix.org-1:pCOR47nnMEo5thcxNDtzWpOxNFQsBRglJzxWPp3dkU4=" ];
   };
+
+  # Any PC: firmware for Wi-Fi, graphics and processors.
+  hardware.enableRedistributableFirmware = lib.mkDefault true;
+  hardware.graphics.enable = lib.mkDefault true;
+
+  # Left out for size, so the ISO stays below the 2 GB that GitHub allows a
+  # release's files: voices (700 MB) for programs that read text aloud, and a
+  # second set of Chinese, Japanese and Korean letters.
+  services.speechd.enable = lib.mkOverride 900 false;
+  fonts.enableDefaultPackages = lib.mkOverride 900 false;
+  fonts.packages = with pkgs; [ dejavu_fonts liberation_ttf noto-fonts-cjk-sans noto-fonts-color-emoji ];
 }

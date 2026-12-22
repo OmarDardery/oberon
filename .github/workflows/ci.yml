@@ -32,11 +32,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/nix
-      - name: Build the package (runs the Go tests)
-        run: nix build -L .#default
       - name: Everything evaluates
         run: nix flake check --no-build
-      - name: Checks
+      - name: Checks (the package runs the Go tests)
         run: |
           nix build -L --no-link --keep-going $(for c in \
             package virtual-input pages catalog module-config https-config example-host boot

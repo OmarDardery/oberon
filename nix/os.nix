@@ -39,9 +39,6 @@ in
     };
   };
 
-  # Any PC: firmware for Wi-Fi, graphics and processors.
-  hardware.enableRedistributableFirmware = mkDefault true;
-  hardware.graphics.enable = mkDefault true;
   hardware.bluetooth.enable = mkDefault true;
   services.fwupd.enable = mkDefault false;
 
@@ -85,15 +82,10 @@ in
   # What this system was built from, so building it again needs no download.
   system.extraDependencies = sources;
 
-  # Left out for size, so the ISO stays below the 2 GB that GitHub allows a
-  # release's files: manuals to read offline, voices (700 MB) for programs that
-  # read text aloud, and a second set of Chinese, Japanese and Korean letters.
-  fonts.enableDefaultPackages = lib.mkOverride 900 false;
-  fonts.packages = with pkgs; [ dejavu_fonts liberation_ttf noto-fonts-cjk-sans noto-fonts-color-emoji ];
+  # Left out for size, see pc.nix: manuals to read offline.
   documentation.nixos.enable = mkDefault false;
   documentation.doc.enable = mkDefault false;
   documentation.info.enable = mkDefault false;
   programs.command-not-found.enable = mkDefault false;
-  services.speechd.enable = lib.mkOverride 900 false;
   environment.systemPackages = [ pkgs.nano ];
 }

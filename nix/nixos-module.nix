@@ -21,6 +21,19 @@ let
     ${lib.getExe cfg.package} fragment --config ${configFile} > $out
   '';
   session = pkgs.callPackage ./session.nix { inherit umbriel; };
+  vhost = config.services.nginx.virtualHosts.${cfg.https.domain};
+  # What a timer asks the app installer for.
+  ask = description: command: {
+    inherit description;
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = "${lib.getExe cfg.package} store ${command}";
+    };
+    after = [ "network-online.target" "oberon-store.service" ];
+    wants = [ "network-online.target" ];
+    restartIfChanged = false;
+    stopIfChanged = false;
+  };
 in
 {
   options.programs.oberon = shared.options // {
@@ -285,7 +298,6 @@ in
       wantedBy = [ "graphical-session.target" ];
       partOf = [ "graphical-session.target" ];
       after = [ "graphical-session.target" "umbriel.service" ];
-      path = [ cfg.browserPackage ] ++ cfg.extraPackages;
       # NixOS sets a user service's PATH to `path` and a few core tools
       # only. Add the system's and the user's profiles, so an app command
       # like `foot` finds whatever is installed, as in a terminal.
@@ -362,17 +374,7 @@ in
       };
     };
 
-    systemd.services.oberon-store-update = mkIf cfg.store.autoUpdate {
-      description = "Fetches updates for the Oberon TV";
-      serviceConfig = {
-        Type = "oneshot";
-        ExecStart = "${lib.getExe cfg.package} store update --later";
-      };
-      after = [ "network-online.target" "oberon-store.service" ];
-      wants = [ "network-online.target" ];
-      restartIfChanged = false;
-      stopIfChanged = false;
-    };
+    systemd.services.oberon-store-update = mkIf cfg.store.autoUpdate (ask "Fetches updates for the Oberon TV" "update --later");
     systemd.timers.oberon-store-update = mkIf cfg.store.autoUpdate {
       wantedBy = [ "timers.target" ];
       timerConfig = {
@@ -382,17 +384,7 @@ in
       };
     };
 
-    systemd.services.oberon-store-sync = mkIf (cfg.store.syncEvery != null) {
-      description = "Looks for a new config for the Oberon TV on GitHub";
-      serviceConfig = {
-        Type = "oneshot";
-        ExecStart = "${lib.getExe cfg.package} store sync --if-new";
-      };
-      after = [ "network-online.target" "oberon-store.service" ];
-      wants = [ "network-online.target" ];
-      restartIfChanged = false;
-      stopIfChanged = false;
-    };
+    systemd.services.oberon-store-sync = mkIf (cfg.store.syncEvery != null) (ask "Looks for a new config for the Oberon TV on GitHub" "sync --if-new");
     systemd.timers.oberon-store-sync = mkIf (cfg.store.syncEvery != null) {
       wantedBy = [ "timers.target" ];
       timerConfig = {
@@ -443,13 +435,8 @@ in
         # the query string (browsers can't set headers there), so keep these
         # requests out of the access log.
         locations."/api/" = {
-          proxyPass = "http://127.0.0.1:${toString cfg.port}";
-          proxyWebsockets = true;
-          extraConfig = ''
-            proxy_buffering off;
-            proxy_read_timeout 1h;
-            access_log off;
-          '';
+          inherit (vhost.locations."/") proxyPass proxyWebsockets;
+          extraConfig = vhost.locations."/".extraConfig + "access_log off;\n";
         };
       };
     };

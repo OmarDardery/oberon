@@ -55,8 +55,6 @@
         default = nixpkgs.lib.nixosSystem { modules = [ self.nixosModules.os ] ++ modules; };
       };
 
-      overlays.default = final: _: { oberon = packageFor final; };
-
       # Oberon with the pinned Umbriel release and its NixOS module. Import
       # this one; don't import Umbriel's flake module as well.
       nixosModules.default = {
@@ -82,7 +80,7 @@
             go
             gopls
             libxkbcommon # xkbcli, for the keymap test
-            bun # for JS tooling, should the web UI ever need it
+            nodejs # runs the page tests
           ];
         };
       });
@@ -95,51 +93,43 @@
           system = pkgs.stdenv.hostPlatform.system;
           oberon = self.packages.${system}.default;
           # A homeserver-style system that imports Oberon the way a user would.
-          nixos = nixpkgs.lib.nixosSystem {
+          host = extra: nixpkgs.lib.nixosSystem {
             inherit system;
             modules = [
               self.nixosModules.default
               ./nix/example-host.nix
+              extra
             ];
           };
+          nixos = host { };
           etc = nixos.config.environment.etc;
           # The same host with HTTPS for the remote (example values only).
-          nixosHttps = nixpkgs.lib.nixosSystem {
-            inherit system;
-            modules = [
-              self.nixosModules.default
-              ./nix/example-host.nix
-              {
-                programs.oberon.https = {
-                  enable = true;
-                  domain = "tv.example.com";
-                  credentialsFile = "/run/secrets/cloudflare-dns";
-                };
-                security.acme.acceptTerms = true;
-                security.acme.defaults.email = "admin@example.com";
-              }
-            ];
+          httpsHost = credentialsFile: host {
+            programs.oberon.https = {
+              enable = true;
+              domain = "tv.example.com";
+              inherit credentialsFile;
+            };
+            security.acme.acceptTerms = true;
+            security.acme.defaults.email = "admin@example.com";
           };
+          nixosHttps = httpsHost "/run/secrets/cloudflare-dns";
           vhost = nixosHttps.config.services.nginx.virtualHosts."tv.example.com";
           # The same host with the DNS token given as a Nix path: evaluation
           # must fail, by type or by assertion.
           storeSecretRefused =
-            !(builtins.tryEval (nixpkgs.lib.nixosSystem {
-              inherit system;
-              modules = [
-                self.nixosModules.default
-                ./nix/example-host.nix
-                {
-                  programs.oberon.https = {
-                    enable = true;
-                    domain = "tv.example.com";
-                    credentialsFile = "${pkgs.writeText "cf.env" "CF_DNS_API_TOKEN=x"}";
-                  };
-                  security.acme.acceptTerms = true;
-                  security.acme.defaults.email = "admin@example.com";
-                }
-              ];
-            }).config.system.build.toplevel.drvPath).success;
+            !(builtins.tryEval
+              (httpsHost "${pkgs.writeText "cf.env" "CF_DNS_API_TOKEN=x"}").config.system.build.toplevel.drvPath
+            ).success;
+          # Runs Go tests that need more than the package's own.
+          goCheck = name: tools: script:
+            pkgs.runCommand name { nativeBuildInputs = [ pkgs.go ] ++ tools; } ''
+              export HOME=$TMPDIR GOCACHE=$TMPDIR/go-cache GOFLAGS=-mod=vendor CGO_ENABLED=0
+              cp -r ${oberon.src} $TMPDIR/src && chmod -R u+w $TMPDIR/src && cd $TMPDIR/src
+              cp -r ${oberon.goModules} vendor
+              ${script}
+              touch $out
+            '';
         in
         {
           package = oberon;
@@ -147,69 +137,53 @@
           # Types and clicks through the virtual keyboard and pointer into
           # wev on a headless wlroots compositor (sway), and checks what wev saw.
           virtual-input =
-            pkgs.runCommand "oberon-virtual-input"
-              {
-                nativeBuildInputs = with pkgs; [ go sway-unwrapped wev coreutils gnugrep ];
-                src = oberon.src;
-              }
-              ''
-                export HOME=$TMPDIR GOCACHE=$TMPDIR/go-cache GOFLAGS=-mod=vendor CGO_ENABLED=0
-                export XDG_RUNTIME_DIR=$TMPDIR/run
-                mkdir -m 700 $XDG_RUNTIME_DIR
-                cp -r $src $TMPDIR/src && chmod -R u+w $TMPDIR/src && cp -r ${oberon.goModules} $TMPDIR/src/vendor
-                (cd $TMPDIR/src && go test -c -o $TMPDIR/wltest ./internal/wl)
+            goCheck "oberon-virtual-input" (with pkgs; [ sway-unwrapped wev ]) ''
+              export XDG_RUNTIME_DIR=$TMPDIR/run
+              mkdir -m 700 $XDG_RUNTIME_DIR
+              go test -c -o $TMPDIR/wltest ./internal/wl
 
-                echo "exec stdbuf -oL wev > $TMPDIR/wev.log 2>&1" > $TMPDIR/sway.conf
-                WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
-                  sway -c $TMPDIR/sway.conf > $TMPDIR/sway.log 2>&1 &
-                sock=""
-                for i in $(seq 100); do
-                  sock=$(cd $XDG_RUNTIME_DIR && ls wayland-? 2>/dev/null | head -n1)
-                  [ -n "$sock" ] && break
-                  sleep 0.2
-                done
-                [ -n "$sock" ] || { cat $TMPDIR/sway.log; exit 1; }
-                # Wait for wev's window to be mapped, not a fixed time: CI
-                # runners can be slow.
-                for i in $(seq 100); do
-                  grep -q "xdg_surface] configure" $TMPDIR/wev.log 2>/dev/null && break
-                  sleep 0.2
-                done
-                sleep 1
-                WAYLAND_DISPLAY=$sock OBERON_LIVE_WAYLAND=1 $TMPDIR/wltest -test.run TestLive -test.v \
-                  || { cat $TMPDIR/sway.log $TMPDIR/wev.log; exit 1; }
-                sleep 1
-                kill %1 || true
-                grep -q "utf8: 'é'" $TMPDIR/wev.log || { cat $TMPDIR/wev.log; exit 1; }
-                grep -q "depressed: 00000004: Control" $TMPDIR/wev.log
-                grep -q "sym: Return" $TMPDIR/wev.log
-                grep -q "button: 272 (left), state: 1" $TMPDIR/wev.log
-                grep -q "axis: 0 (vertical), value: 15" $TMPDIR/wev.log
-                touch $out
-              '';
+              echo "exec stdbuf -oL wev > $TMPDIR/wev.log 2>&1" > $TMPDIR/sway.conf
+              WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
+                sway -c $TMPDIR/sway.conf > $TMPDIR/sway.log 2>&1 &
+              sock=""
+              for i in $(seq 100); do
+                sock=$(cd $XDG_RUNTIME_DIR && ls wayland-? 2>/dev/null | head -n1)
+                [ -n "$sock" ] && break
+                sleep 0.2
+              done
+              [ -n "$sock" ] || { cat $TMPDIR/sway.log; exit 1; }
+              # Wait for wev's window to be mapped, not a fixed time: CI
+              # runners can be slow.
+              for i in $(seq 100); do
+                grep -q "xdg_surface] configure" $TMPDIR/wev.log 2>/dev/null && break
+                sleep 0.2
+              done
+              sleep 1
+              WAYLAND_DISPLAY=$sock OBERON_LIVE_WAYLAND=1 $TMPDIR/wltest -test.run TestLive -test.v \
+                || { cat $TMPDIR/sway.log $TMPDIR/wev.log; exit 1; }
+              sleep 1
+              kill %1 || true
+              grep -q "utf8: 'é'" $TMPDIR/wev.log || { cat $TMPDIR/wev.log; exit 1; }
+              grep -q "depressed: 00000004: Control" $TMPDIR/wev.log
+              grep -q "sym: Return" $TMPDIR/wev.log
+              grep -q "button: 272 (left), state: 1" $TMPDIR/wev.log
+              grep -q "axis: 0 (vertical), value: 15" $TMPDIR/wev.log
+            '';
 
           # The phone's page, the app store on both screens and the installer in
           # a real browser: the *Page tests in internal/.
           pages =
-            pkgs.runCommand "oberon-pages"
-              {
-                nativeBuildInputs = with pkgs; [ go nodejs ];
-                src = oberon.src;
-              }
-              ''
-                export HOME=$TMPDIR GOCACHE=$TMPDIR/go-cache GOFLAGS=-mod=vendor CGO_ENABLED=0
-                export FONTCONFIG_FILE=${pkgs.makeFontsConf { fontDirectories = [ pkgs.geist-font ]; }}
-                export OBERON_CHROMIUM=${nixpkgs.lib.getExe pkgs.chromium}
-                export OBERON_ICONS=${nixos.config.programs.oberon.store.icons}
-                export OBERON_XKB=${pkgs.xkeyboard_config}/share/X11/xkb
-                export OBERON_ZONEINFO=${pkgs.tzdata}/share/zoneinfo
-                cp -r $src $TMPDIR/src && chmod -R u+w $TMPDIR/src && cp -r ${oberon.goModules} $TMPDIR/src/vendor && cd $TMPDIR/src
-                go test ./internal/remote ./internal/installer -run 'Page|TestLocales' -v | tee log
-                for t in TestPhonePage TestStorePages TestSystemPages TestInstallerPage TestInstallerPageGitHub TestLocales; do
-                  grep -q -- "--- PASS: $t" log
-                done
-                touch $out
-              '';
+            goCheck "oberon-pages" [ pkgs.nodejs ] ''
+              export FONTCONFIG_FILE=${pkgs.makeFontsConf { fontDirectories = [ pkgs.geist-font ]; }}
+              export OBERON_CHROMIUM=${nixpkgs.lib.getExe pkgs.chromium}
+              export OBERON_ICONS=${nixos.config.programs.oberon.store.icons}
+              export OBERON_XKB=${pkgs.xkeyboard_config}/share/X11/xkb
+              export OBERON_ZONEINFO=${pkgs.tzdata}/share/zoneinfo
+              go test ./internal/remote ./internal/installer -run 'Page|TestLocales' -v | tee log
+              for t in TestPhonePage TestStorePages TestSystemPages TestInstallerPage TestInstallerPageGitHub TestLocales; do
+                grep -q -- "--- PASS: $t" log
+              done
+            '';
 
           # Every app in the list is still in nixpkgs.
           catalog =

@@ -67,16 +67,10 @@ in
   system.installer.channel.enable = false;
   programs.git.enable = false;
 
-  # More than it has, for the screen: graphics, and letters for the names of the
-  # languages. But no sound and no desktop. Ctrl+Alt+F2 has the minimal
-  # installer's command line.
-  hardware.graphics.enable = true;
-  hardware.enableRedistributableFirmware = true;
+  # More than it has, for the screen. But no sound and no desktop. Ctrl+Alt+F2
+  # has the minimal installer's command line.
   fonts.fontconfig.enable = true;
-  fonts.enableDefaultPackages = false;
-  fonts.packages = with pkgs; [ dejavu_fonts liberation_ttf noto-fonts-cjk-sans noto-fonts-color-emoji ];
   boot.kernelParams = [ "quiet" ];
-  services.speechd.enable = false;
   services.pipewire.enable = false;
   services.displayManager.enable = false;
   services.greetd = {
