@@ -12,6 +12,8 @@ With it, the TV's whole setup is in a few files on GitHub, and the TV follows th
 
 ## From the screen to a repository
 
+<img src="img/export-phone.png" alt="After an export, the phone says what to do with the files" width="220" align="right">
+
 Set the TV up as you like it first: apps, websites, style. Then:
 
 1. **Export.** On the phone, or on a computer that is paired like one, open **Settings › Setup on GitHub** and press **Export this TV's setup**. You get a zip file. Unzip it.
