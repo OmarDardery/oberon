@@ -285,7 +285,7 @@ func (d *Daemon) follow(ctx context.Context) error {
 // homePatience is how long the home page may take to load before its browser
 // is restarted. It is long, because a first start on a slow machine takes a
 // while and a restart begins from nothing, and it doubles every time.
-const homePatience = 90 * time.Second
+const homePatience = time.Minute
 
 // startBootApps starts the boot apps one after the other once the home page
 // has loaded. Browsers that all start at once compete for the machine, and
@@ -698,7 +698,31 @@ func (d *Daemon) Home(ctx context.Context) error {
 // a switch alone would leave the overview up.
 func (d *Daemon) switchTo(ctx context.Context, workspace string) error {
 	d.closeOverview(ctx)
-	return d.umb.SwitchWorkspace(ctx, workspace)
+	if err := d.umb.SwitchWorkspace(ctx, workspace); err != nil {
+		return err
+	}
+	// Umbriel has switched; don't wait for its event to know it.
+	d.mu.Lock()
+	d.setActiveLocked(workspace)
+	d.mu.Unlock()
+	d.changed()
+	return nil
+}
+
+func (d *Daemon) setActiveLocked(workspace string) {
+	list := slices.Clone(d.workspaces)
+	i := slices.IndexFunc(list, func(ws umbriel.Workspace) bool { return ws.Name == workspace })
+	if i < 0 {
+		return
+	}
+	for j := range list {
+		if j != i && list[j].Output == list[i].Output && list[j].Active {
+			list[i].Focused = list[j].Focused
+			list[j].Active, list[j].Focused = false, false
+		}
+	}
+	list[i].Active = true
+	d.workspaces = list
 }
 
 func (d *Daemon) overviewOpen() bool {
@@ -707,15 +731,22 @@ func (d *Daemon) overviewOpen() bool {
 	return d.overview
 }
 
+// closeOverview closes the overview with Escape. Umbriel's overview-close
+// would show the highlighted window once the closing animation ends, over
+// whatever was switched to in the meantime.
 func (d *Daemon) closeOverview(ctx context.Context) {
 	if !d.overviewOpen() {
+		return
+	}
+	closed := func() bool { return !d.overviewOpen() }
+	if in, err := d.in(); err == nil && in.Tap(0, "escape") == nil && d.waitFor(ctx, time.Second, closed) {
 		return
 	}
 	if err := d.umb.Action(ctx, "overview-close", nil); err != nil {
 		d.log.Warn("close the overview", "err", err)
 		return
 	}
-	d.waitFor(ctx, time.Second, func() bool { return !d.overviewOpen() })
+	d.waitFor(ctx, time.Second, closed)
 }
 
 // UserOpen is Open for a person: it wakes the screen first.
@@ -762,10 +793,12 @@ func (d *Daemon) Stop(ctx context.Context, id string) error {
 }
 
 // Overview wakes the screen and toggles Umbriel's overview of all windows.
+// Closing it this way shows the highlighted one.
 func (d *Daemon) Overview(ctx context.Context) error {
 	d.wake(ctx, true)
 	d.newNav()
-	return d.umb.Action(ctx, "overview-toggle", nil)
+	// The spread shows all windows in one grid, which suits a d-pad.
+	return d.umb.Action(ctx, "overview-toggle", map[string]any{"mode": "spread"})
 }
 
 // RemoteKeys are the keys the remote's buttons send.

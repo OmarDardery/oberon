@@ -119,6 +119,15 @@ in
       [input.cursor]
       # The remote's touchpad brings the pointer back.
       hide_timeout_ms = 3000
+
+      [overview]
+      # No number badges and close buttons: there is a d-pad, not a mouse.
+      shortcuts = false
+      close_buttons = false
+      background_blur = false
+
+      [overview.spread]
+      workspace_strip = false
     '';
     environment.etc."oberon/umbriel.toml".text = ''
       # Umbriel config for the Oberon session, written by the Oberon NixOS module.

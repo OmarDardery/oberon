@@ -137,7 +137,20 @@ type RequestError struct{ Msg string }
 func (e *RequestError) Error() string { return "umbriel: " + e.Msg }
 
 // Do sends one request and decodes the "ok" value into out (if not nil).
+// Umbriel drops a connection it couldn't serve within a second, which happens
+// when it is busy drawing on a slow machine. A reset means it never read the
+// request, so that one is sent again.
 func (c *Client) Do(ctx context.Context, req map[string]any, out any) error {
+	for try := 1; ; try++ {
+		err := c.do(ctx, req, out)
+		reset := errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE)
+		if !reset || try == 4 || ctx.Err() != nil {
+			return err
+		}
+	}
+}
+
+func (c *Client) do(ctx context.Context, req map[string]any, out any) error {
 	var d net.Dialer
 	conn, err := d.DialContext(ctx, "unix", c.Path)
 	if err != nil {

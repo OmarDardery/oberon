@@ -96,6 +96,35 @@ func TestSubscribe(t *testing.T) {
 	}
 }
 
+// A busy Umbriel drops a connection before reading it; the request is sent
+// again.
+func TestDroppedRequestIsSentAgain(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.sock")
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		for i := 0; ; i++ {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			if i < 2 {
+				time.Sleep(50 * time.Millisecond) // the request arrives, unread
+			} else {
+				bufio.NewReader(c).ReadBytes('\n')
+				c.Write([]byte(`{"ok":true}` + "\n"))
+			}
+			c.Close()
+		}
+	}()
+	if err := (&Client{Path: path, Timeout: 2 * time.Second}).SwitchWorkspace(context.Background(), "home"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A subscription notices that another process now runs the compositor.
 func TestSubscribeSeesANewCompositor(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "s.sock")

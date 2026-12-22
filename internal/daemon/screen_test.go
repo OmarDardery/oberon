@@ -254,14 +254,25 @@ func TestOverview(t *testing.T) {
 	}
 	umb.reset()
 	go func() {
-		for !umb.has("overview-close") {
+		for in.log() != "escape escape" {
 			time.Sleep(5 * time.Millisecond)
 		}
-		event(d, "overview", `{"open":false,"mode":"workspaces"}`)
+		if umb.has("switch") {
+			t.Error("switched before the overview closed")
+		}
+		event(d, "overview", `{"open":false,"mode":"spread"}`)
 	}()
 	d.Key(ctx, "home")
-	if l := umb.log(); !strings.HasPrefix(l[0], "overview-close") || umb.last() != "switch map[to:home]" {
-		t.Fatalf("home in the overview: %v", l)
+	if umb.has("overview-close") || umb.last() != "switch map[to:home]" {
+		t.Fatalf("home in the overview: %v", umb.log())
+	}
+	// Without a virtual keyboard it falls back to Umbriel's action.
+	event(d, "overview", `{"open":true,"mode":"spread"}`)
+	d.SetInput(nil)
+	umb.reset()
+	d.UserHome(ctx)
+	if !umb.has("overview-close") || umb.last() != "switch map[to:home]" {
+		t.Fatalf("home without a keyboard: %v", umb.log())
 	}
 }
 
@@ -317,5 +328,21 @@ func TestBackHome(t *testing.T) {
 	}
 	if in.log() != "" || umb.last() != "switch map[to:home]" {
 		t.Fatalf("%q %v", in.log(), umb.log())
+	}
+}
+
+// The view is right as soon as a switch succeeded, before Umbriel's event.
+func TestViewAfterSwitch(t *testing.T) {
+	d, _, _ := idleTest(t, "")
+	event(d, "workspaces", `[
+		{"id":"1","name":"app-tv","active":true,"focused":true,"output":"HDMI-A-1"},
+		{"id":"2","name":"home","active":false,"focused":false,"output":"HDMI-A-1"},
+		{"id":"3","name":"9","active":true,"focused":false,"output":"DP-9"}]`)
+	d.Home(context.Background())
+	if v := d.View(); v != "home" {
+		t.Fatalf("view %q", v)
+	}
+	if n := len(d.workspaces); n != 3 || !d.workspaces[2].Active {
+		t.Fatalf("%+v", d.workspaces)
 	}
 }
