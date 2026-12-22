@@ -3,7 +3,7 @@ import { cmd, done, js, press, screen, shot, until } from '../../remote/testdata
 
 const has = (t) => until(`document.querySelector('main').textContent.includes(${JSON.stringify(t)})`);
 const title = (t) => until(`document.querySelector('h1')?.textContent.includes(${JSON.stringify(t)})`);
-const button = (t) => js(`[...document.querySelectorAll('main button')].find((b) => b.textContent.includes(${JSON.stringify(t)})).click()`);
+const button = (t) => until(`(() => { const b = [...document.querySelectorAll('main button:enabled')].find((b) => b.textContent.includes(${JSON.stringify(t)})); b?.click(); return !!b; })()`);
 const next = () => js(`document.getElementById('next').click()`);
 const type = async (text) => { for (const c of text) await press(c); };
 const focus = (sel) => js(`document.querySelector(${JSON.stringify(sel)}).focus()`);

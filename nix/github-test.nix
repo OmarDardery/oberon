@@ -34,7 +34,9 @@ let
         app = "oberon-tv";
         knownHosts = ./known_hosts;
       };
-      security.pki.certificateFiles = [ ./ca.pem ];
+      # Another authority for the whole system would rebuild Nix's own list,
+      # which needs the internet.
+      systemd.services.oberon-store.environment = rec { SSL_CERT_FILE = "''${./ca.pem}"; NIX_SSL_CERT_FILE = SSL_CERT_FILE; };
       # more
     }
   '';
@@ -48,29 +50,13 @@ let
     cp ${certs}/ca.pem ${certs}/known_hosts .
     ! grep -F "[ ./configuration.nix ./machine.nix" flake.nix
   '';
-  # What the first system of that repository needs beyond the stick, which would
-  # come from the internet.
-  bundle = (self.lib.tv [
-    {
-      nixpkgs.hostPlatform = "x86_64-linux";
-      fileSystems."/".device = "/dev/none";
-      boot.loader.grub.enable = false;
-      system.stateVersion = lib.trivial.release;
-      security.pki.certificateFiles = [ "${certs}/ca.pem" ];
-    }
-  ]).default.config.security.pki.caBundle;
 
   vm = import ./install-vm.nix {
     inherit pkgs;
     installer = args: installer (args // { github = import ./github.nix // { clientId = "Iv1.test"; app = "oberon-tv"; }; });
     efi = true;
-    cached = [ sops-install-secrets bundle ];
-    live = [
-      {
-        security.pki.certificateFiles = [ "${certs}/ca.pem" ];
-        isoImage.storeContents = [ bundle ];
-      }
-    ];
+    cached = [ sops-install-secrets ];
+    live = [ { security.pki.certificateFiles = [ "${certs}/ca.pem" ]; } ];
     network = "-netdev vde,id=net,sock=$QEMU_VDE_SOCKET_1 -device virtio-net-pci,netdev=net";
   };
 in
@@ -255,7 +241,7 @@ pkgs.testers.runNixOSTest {
         refused("sync", "couldn’t reach the internet any more")
         unchanged()
         home()
-        tv.succeed("curl -s https://github.com | grep 'Not Found'")
+        tv.succeed("curl -sk https://github.com | grep 'Not Found'")
 
     with subtest("Without the internet it says so"):
         github.succeed("systemctl stop fake-github dnsmasq")
@@ -268,8 +254,9 @@ pkgs.testers.runNixOSTest {
         refused("connect not-a-repo", "OWNER/NAME")
 
     with subtest("sops-nix in the repository works"):
-        tv.succeed("mkdir -p /var/lib/sops && ${pkgs.age}/bin/age-keygen -o /var/lib/sops/key 2>/dev/null")
-        key = tv.succeed("${pkgs.age}/bin/age-keygen -y /var/lib/sops/key").strip()
+        secret = github.succeed("age-keygen 2>/dev/null | tee /root/key").strip().splitlines()[-1]
+        key = github.succeed("age-keygen -y /root/key").strip()
+        tv.succeed(f"mkdir -p /var/lib/sops && echo {secret} > /var/lib/sops/key")
         push(
             "cp -r ${sops-nix} sops-nix && chmod -R u+w sops-nix && echo 'env: TOPSECRET=yes' > secrets.yaml && "
             + f"SOPS_AGE_RECIPIENTS={key} sops encrypt -i secrets.yaml && "

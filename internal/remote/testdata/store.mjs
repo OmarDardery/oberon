@@ -67,6 +67,7 @@ await done('installed');
 // The remote's Home leaves the store at once, from any depth.
 await press('Enter');
 await until(`!document.getElementById('store').hidden && document.querySelectorAll('.app-card').length > 5`);
+await until(focused('Kodi'));
 await press('Enter');
 await until(shown('menu'));
 await done('press home');
