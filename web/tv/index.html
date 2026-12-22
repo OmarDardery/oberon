@@ -14,10 +14,12 @@
   <header class="top">
     <h1 id="title">Oberon</h1>
     <nav class="actions" aria-label="Quick actions">
+      <button class="act nav" data-act="store" data-row="top" id="store-open" hidden>Get apps</button>
       <button class="act nav" data-act="pair" data-row="top">Pair a phone</button>
       <button class="act nav" data-act="overview" data-row="top">All windows</button>
       <button class="act nav" data-act="style" data-row="top">Style</button>
       <button class="act nav" data-act="screen-off" data-row="top">Screen off</button>
+      <button class="act nav" data-act="restart" data-row="top" id="restart" hidden>Restart to update</button>
     </nav>
     <div class="top-right">
       <span id="status" class="pill" hidden></span>
@@ -49,9 +51,23 @@
   </footer>
 </main>
 
+<section id="store" class="store" aria-label="Get apps" hidden>
+  <header class="store-top">
+    <h1>Get apps</h1>
+    <input id="store-q" class="nav" data-key="store:q" type="text" placeholder="Search" aria-label="Search for apps" autocomplete="off" spellcheck="false">
+    <button class="act nav" data-act="store-close" data-key="store:close">Back</button>
+  </header>
+  <div id="store-cats" class="cats"></div>
+  <div id="store-list" class="store-list"></div>
+  <p id="store-empty" class="empty" hidden></p>
+</section>
+
+<div id="job" class="job" role="status" hidden></div>
+
 <div id="menu" class="overlay" hidden>
   <div class="card menu-card" role="menu">
     <p id="menu-title" class="eyebrow"></p>
+    <div id="menu-text" class="menu-text" hidden></div>
     <div id="menu-items" class="menu-items"></div>
     <p class="muted small">Back closes this menu.</p>
   </div>
@@ -63,6 +79,16 @@
     <div id="code" class="code"></div>
     <p class="muted">Open <span id="pair-url" class="mono"></span> on your phone and type this code. Back closes it.</p>
     <div class="bar"><div id="code-left"></div></div>
+  </div>
+</div>
+
+<div id="pin" class="overlay" hidden>
+  <div class="card pin-card">
+    <p class="eyebrow">PIN for installing apps</p>
+    <p id="pin-what" class="muted"></p>
+    <div id="pin-dots" class="dots" aria-live="polite"></div>
+    <div id="pin-pad" class="pad"></div>
+    <p id="pin-error" class="pin-error" role="alert"></p>
   </div>
 </div>
 

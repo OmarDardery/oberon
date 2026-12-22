@@ -184,3 +184,34 @@ details.tune summary { padding: 6px 0; font-weight: 500; }
 .row-set .undo { background: none; border: 0; color: var(--muted); font-size: 18px; padding: 6px 8px; min-width: 34px; }
 .row-set .undo:disabled { display: none; }
 ::placeholder { color: var(--muted); opacity: .85; }
+
+/* App store, PIN and progress. */
+.pic { width: 100%; height: 100%; object-fit: contain; }
+.app .ic:has(.pic) { background: none; }
+.app .ic .pic { width: 40px; height: 40px; }
+.app .st { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.sheet.tall { height: 92dvh; max-height: 92dvh; align-content: start; }
+.sheet.over { z-index: 7; }
+#store-close { margin-left: auto; }
+#store-q {
+  font: 16px var(--body); color: var(--text); background: var(--surface); border: 1px solid var(--line); width: 100%;
+  border-radius: calc(17px * var(--round)); padding: 12px; user-select: text; -webkit-user-select: text; appearance: none;
+}
+.chips.scroll { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -14px; padding: 0 14px; }
+.chips.scroll .btn { flex: none; }
+#pin-form { display: grid; gap: 12px; }
+#pin-form h3 { margin: 4px 0 0; font-family: var(--heading); font-weight: var(--heading-weight); font-size: 21px; }
+#pin-form .code-input { width: 100%; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.btn.primary.danger { background: var(--error); border-color: var(--error); color: var(--deep); }
+.btn:disabled { opacity: .5; }
+.system { display: grid; gap: 8px; padding: 4px 0 8px; }
+.job {
+  position: sticky; bottom: 49px; z-index: 6; background: var(--raised); border-top: 1px solid var(--line);
+  padding: 10px 16px 12px; font-size: 14px;
+}
+.job-bar { height: 4px; background: var(--line); border-radius: 4px; overflow: hidden; margin-top: 8px; }
+.job-bar > div { height: 100%; background: var(--accent); transition: width .5s linear; }
+.job-bar.busy > div { animation: breathe 1.6s ease-in-out infinite; }
+@keyframes breathe { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .job-bar.busy > div { animation: none; } }

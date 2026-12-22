@@ -51,6 +51,8 @@ type Daemon struct {
 	umb  Compositor
 	apps *apps.Manager
 	look *style.Manager
+	// store is nil when installing apps is turned off.
+	store *storeSide
 
 	inMu  sync.Mutex
 	input Input // nil until connected
@@ -141,6 +143,10 @@ func New(cfg *config.Config, log *slog.Logger, umb Compositor) *Daemon {
 		subs:   map[chan struct{}]struct{}{},
 	}
 	d.apps = apps.New(cfg, log, d.changed)
+	d.store = newStoreSide(cfg)
+	for _, w := range cfg.Warnings {
+		log.Warn(w)
+	}
 	var err error
 	if d.look, err = style.NewManager(cfg.StyleConfig(), cfg.StateDir); err != nil {
 		log.Warn("some style settings were left out", "err", err)
@@ -243,6 +249,7 @@ func (d *Daemon) Run(ctx context.Context, homeURL string) error {
 	go d.showHomeAtStart(ctx)
 	go d.startBootApps(ctx)
 	go d.tickLoop(ctx)
+	go d.followStore(ctx)
 	var err error
 	select {
 	case <-ctx.Done():
@@ -535,8 +542,14 @@ func (d *Daemon) superviseHome(ctx context.Context) {
 		url := d.homeURL
 		d.mu.Unlock()
 		boot, ready := d.newHomeBoot()
-		args := apps.BrowserCommand(d.cfg, config.HomeAppID, url+"#boot="+boot,
-			d.cfg.StateDir+"/profiles/home")
+		page := url + "#boot=" + boot
+		if d.cfg.Page != "" {
+			// Another program's page. It gets no token, and there is no
+			// telling when it has loaded.
+			page = d.cfg.Page
+			d.ExchangeHomeBoot(boot)
+		}
+		args := apps.BrowserCommand(d.cfg, config.HomeAppID, page, d.cfg.StateDir+"/profiles/home")
 		started := time.Now()
 		if err := d.startHome(args); err != nil {
 			d.log.Error("start home screen", "err", err)
@@ -1335,9 +1348,13 @@ type AppState struct {
 	Web      bool   `json:"web"`
 	Hidden   bool   `json:"hidden,omitempty"`
 	Shortcut bool   `json:"shortcut,omitempty"`
-	URL      string `json:"url,omitempty"`
-	Running  bool   `json:"running"`
-	Showing  bool   `json:"showing"`
+	// Installed apps can be removed from the TV and the remote.
+	Installed bool `json:"installed,omitempty"`
+	// Picture means that /api/apps/ID/icon has the app's own icon.
+	Picture bool   `json:"picture,omitempty"`
+	URL     string `json:"url,omitempty"`
+	Running bool   `json:"running"`
+	Showing bool   `json:"showing"`
 }
 
 // State is what /api/state returns.
@@ -1358,6 +1375,8 @@ type State struct {
 	Connected  bool        `json:"connected"`
 	HomeLoaded bool        `json:"homeLoaded"`
 	RemoteURLs []string    `json:"remoteURLs,omitempty"`
+	// Store is there when apps can be installed.
+	Store *StoreState `json:"store,omitempty"`
 }
 
 // PairingState is shown on the home screen. Code is only sent to the home
@@ -1388,6 +1407,7 @@ func (d *Daemon) Snapshot(withCode bool) State {
 		Style:       look,
 		Connected:   d.workspaces != nil,
 		HomeLoaded:  loaded,
+		Store:       d.storeStateLocked(),
 	}
 	now := time.Now()
 	for r, t := range d.holds {
@@ -1408,7 +1428,7 @@ func (d *Daemon) Snapshot(withCode bool) State {
 	for _, a := range d.cfg.Sorted() {
 		s.Apps = append(s.Apps, AppState{
 			ID: a.ID, Name: a.Name, Icon: a.Icon, Color: a.Color, Web: a.IsWeb(),
-			Hidden: a.Hidden, Shortcut: a.Shortcut, URL: shortcutURL(a), Running: d.apps.Running(a.ID), Showing: view == a.ID,
+			Hidden: a.Hidden, Shortcut: a.Shortcut, Installed: a.Installed, Picture: a.IconFile != "" && a.Icon == "", URL: shortcutURL(a), Running: d.apps.Running(a.ID), Showing: view == a.ID,
 		})
 	}
 	return s

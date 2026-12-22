@@ -57,6 +57,7 @@ Usage:
   oberon pair                     show a pairing code on the TV and print it
   oberon devices                  list paired phones
   oberon unpair NAME|ID|--all     forget a paired phone, or every one
+  oberon store ...                install and remove apps; see oberon store
   oberon version
 
 The config file defaults to $OBERON_CONFIG, then $XDG_CONFIG_HOME/oberon/config.json.
@@ -76,6 +77,10 @@ func main() {
 		err = runCheck(args)
 	case "fragment":
 		err = runFragment(args)
+	case "store":
+		err = runStore(args)
+	case "store-service":
+		err = runStoreService(args)
 	case "version", "--version":
 		fmt.Println("oberon", version)
 	case "help", "-h", "--help":
@@ -189,6 +194,8 @@ func runDaemon(args []string) error {
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Listen(ctx, cfg.Listen, sock) }()
 	go keepRemoteURLs(ctx, d)
+	restart := make(chan error, 1)
+	go reloadOnHangup(ctx, d, path, log, restart)
 	ran := make(chan error, 1)
 	go func() { ran <- d.Run(ctx, homeURL) }()
 	select {
@@ -196,6 +203,10 @@ func runDaemon(args []string) error {
 		err = <-errc
 	case err = <-errc:
 		stop()
+	case err = <-restart:
+		stop()
+		<-ran
+		return errors.Join(err, <-errc)
 	case err = <-ran:
 		// Umbriel is gone. Exit with an error: the session, or systemd's
 		// restart, starts a fresh daemon that belongs to the new one.
@@ -208,6 +219,36 @@ func runDaemon(args []string) error {
 	case <-time.After(10 * time.Second):
 	}
 	return err
+}
+
+// reloadOnHangup reads the config again on SIGHUP, which NixOS sends when a
+// rebuild changed it. Only the apps change in place. For anything else the
+// daemon ends with an error, and systemd starts the new one.
+func reloadOnHangup(ctx context.Context, d *daemon.Daemon, path string, log *slog.Logger, restart chan<- error) {
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-hup:
+		}
+		next, err := config.Load(path)
+		if err == nil {
+			err = d.Reload(ctx, next)
+		}
+		if errors.Is(err, config.ErrRestart) {
+			restart <- err
+			return
+		}
+		if err != nil {
+			log.Error("reload the config", "err", err)
+			continue
+		}
+		if _, _, err := umbriel.WriteFragments(d.Config()); err != nil {
+			log.Error("write Umbriel fragment", "err", err)
+		}
+	}
 }
 
 // keepRemoteURLs keeps the address on the TV current: the network may come up

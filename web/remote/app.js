@@ -6,6 +6,8 @@
 import { iconSVG, esc, ICON_NAMES } from './icons.js';
 import { followTheme } from './theme.js';
 import { initStyle, styleChanged } from './style.js';
+import { appIcon } from './jobs.js';
+import { initStore, removeApp, storeChanged } from './store.js';
 
 const $ = (id) => document.getElementById(id);
 let token = localStorage.getItem('oberon-token') || '';
@@ -45,12 +47,12 @@ async function api(path, body, method) {
   return data;
 }
 
-function toast(text) {
+function toast(text, ms = 3500) {
   const t = $('toast');
   t.textContent = text;
   t.hidden = false;
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => (t.hidden = true), 3500);
+  toast.timer = setTimeout(() => (t.hidden = true), ms);
 }
 
 function buzz() {
@@ -229,6 +231,7 @@ function render() {
   if (!state) return;
   followTheme(state.style);
   styleChanged(state.style);
+  storeChanged(state);
   $('tv-title').textContent = state.title || 'Oberon';
   const showing = state.apps.find((a) => a.showing);
   let now = showing ? showing.name : state.view === 'home' ? 'Home' : 'Something else';
@@ -242,19 +245,20 @@ function render() {
   // button isn't replaced under the finger.
   const list = $('apps');
   const shown = state.apps.filter((a) => !a.hidden);
-  const ids = shown.map((a) => `${a.id}:${a.name}:${a.icon}`).join(',');
+  const ids = shown.map((a) => `${a.id}:${a.name}:${a.icon}:${a.picture}`).join(',');
   if (list.dataset.ids !== ids) {
     list.dataset.ids = ids;
     list.innerHTML = shown
       .map(
         (a) => `<li class="app" data-id="${esc(a.id)}">
-        <div class="ic">${iconSVG(a.icon, a.name)}</div>
+        <div class="ic">${appIcon(a, token)}</div>
         <div><div class="nm">${esc(a.name)}</div><div class="st"></div></div>
         <div class="acts">
           <button class="btn" data-act="open">Open</button>
           <button class="btn" data-act="restart" aria-label="Restart" hidden>↻</button>
           <button class="btn" data-act="stop" aria-label="Stop" hidden>■</button>
           ${a.shortcut ? '<button class="btn danger" data-act="remove" aria-label="Remove website">✕</button>' : ''}
+          ${a.installed && state.store ? '<button class="btn danger" data-act="uninstall" aria-label="Remove app">✕</button>' : ''}
         </div></li>`,
       )
       .join('');
@@ -279,6 +283,10 @@ $('apps').addEventListener('click', async (e) => {
   const act = b.dataset.act;
   if (act === 'open') {
     send({ t: 'open', id });
+    return;
+  }
+  if (act === 'uninstall') {
+    removeApp(state.apps.find((x) => x.id === id));
     return;
   }
   try {
@@ -702,6 +710,7 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
 // ---------- Style ----------
 
 initStyle({ api, toast, getToken: () => token });
+initStore({ api, toast, getToken: () => token, openApp: (id) => send({ t: 'open', id }) });
 
 // ---------- Boot ----------
 

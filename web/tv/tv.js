@@ -3,7 +3,8 @@
 // through Umbriel's virtual keyboard, so navigation is ordinary keydown
 // handling: arrows move, Enter opens, the Menu key opens options, Escape
 // (the remote's Back) closes whatever is open.
-import { iconSVG, esc } from '../icons.js';
+import { esc } from '../icons.js';
+import { appIcon, jobText, jobWatcher, storeIcon } from '../jobs.js';
 import { followTheme, wallpaperURL } from '../theme.js';
 
 const $ = (id) => document.getElementById(id);
@@ -55,12 +56,13 @@ async function act(label, fn) {
   }
 }
 
-function toast(text) {
+function toast(text, good = false) {
   const t = $('toast');
   t.textContent = text;
+  t.classList.toggle('good', good);
   t.hidden = false;
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => (t.hidden = true), 5000);
+  toast.timer = setTimeout(() => (t.hidden = true), good ? 5000 : 9000);
 }
 
 function connect() {
@@ -85,11 +87,11 @@ const appById = (id) => (state?.apps || []).find((a) => a.id === id);
 
 function tileHTML(a, row) {
   return `<div class="tile nav" role="button" tabindex="-1" data-row="${row}" data-key="${row}:${esc(a.id)}" data-id="${esc(a.id)}"${a.color ? ` style="--app:${esc(a.color)}"` : ''}>
-    ${iconSVG(a.icon, a.name)}<div class="name">${esc(a.name)}</div><span class="dot" hidden></span></div>`;
+    ${appIcon(a, token)}<div class="name">${esc(a.name)}</div><span class="dot" hidden></span></div>`;
 }
 
 function syncRow(el, list, row) {
-  const ids = list.map((a) => a.id).join(',');
+  const ids = list.map((a) => `${a.id}:${a.name}:${a.picture}`).join(',');
   if (el.dataset.ids !== ids) {
     el.dataset.ids = ids;
     el.innerHTML = list.map((a) => tileHTML(a, row)).join('');
@@ -113,7 +115,9 @@ function render() {
   if (!all.length) {
     tiles.dataset.ids = '';
     tiles.innerHTML =
-      '<p class="empty">No apps yet. Add some to <code>programs.oberon.apps</code> in your NixOS config, or add a website from the phone remote’s Apps tab.</p>';
+      state.store
+        ? '<p class="empty">No apps yet. Choose “Get apps” at the top, or add a website from the phone remote’s Apps tab.</p>'
+        : '<p class="empty">No apps yet. Add some to <code>programs.oberon.apps</code> in your NixOS config, or add a website from the phone remote’s Apps tab.</p>';
   } else {
     syncRow(tiles, all, 'apps');
   }
@@ -121,8 +125,15 @@ function render() {
   $('row-running').hidden = running.length === 0;
   syncRow($('running'), running, 'running');
 
+  $('store-open').hidden = !state.store;
+  $('restart').hidden = !state.store?.restart;
+  watchJob(state.store?.job);
+  if (!$('store').hidden) markInstalled();
+
   // Keep focus on something that still exists.
-  if (!focusKey || !document.querySelector(`[data-key="${CSS.escape(focusKey)}"]`)) {
+  if (!$('store').hidden) {
+    // The store looks after its own.
+  } else if (!focusKey || !document.querySelector(`[data-key="${CSS.escape(focusKey)}"]`)) {
     const first = document.querySelector('#tiles .tile') || document.querySelector('.act');
     focusKey = first ? first.dataset.key || keyOf(first) : null;
   }
@@ -165,15 +176,18 @@ function keyOf(el) {
 }
 
 function navEls() {
-  return [...document.querySelectorAll('.nav')].filter((el) => el.offsetParent !== null);
+  const layer = $('store').hidden ? $('home') : $('store');
+  return [...layer.querySelectorAll('.nav')].filter((el) => el.offsetParent !== null);
 }
 
 function paintFocus() {
   for (const el of navEls()) {
     const on = keyOf(el) === focusKey;
     el.classList.toggle('focused', on);
-    if (on && el.classList.contains('tile')) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (on && !el.closest('.actions')) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
+  if (focusKey === 'store:q' && !$('store').hidden) $('store-q').focus();
+  else $('store-q').blur();
   const el = document.querySelector(`[data-key="${CSS.escape(focusKey || '')}"]`);
   const a = el?.dataset.id ? appById(el.dataset.id) : null;
   if (a) {
@@ -246,7 +260,18 @@ async function open(id) {
 function choose(el) {
   if (!el) return;
   if (el.dataset.id) return open(el.dataset.id);
+  if (el.dataset.pkg) return showStoreApp(found.find((a) => a.id === el.dataset.pkg));
+  if (el.dataset.cat !== undefined) return searchStore('', el.dataset.cat);
   switch (el.dataset.act) {
+    case 'store':
+      return openStore();
+    case 'store-close':
+      return closeStore();
+    case 'restart':
+      return showMenu('Restart the TV?', [
+        { label: 'Restart now', run: () => act('Couldn’t restart', () => api('/api/store/restart', {})) },
+        { label: 'Later', run: () => {} },
+      ]);
     case 'pair':
       return act('Couldn’t start pairing', () => api('/api/pair/start', {}));
     case 'overview':
@@ -276,6 +301,7 @@ function openMenu(el) {
       run: () => act('Couldn’t remove', () => api(`/api/shortcuts/${encodeURIComponent(a.id)}`, undefined, 'DELETE')),
     });
   }
+  if (a.installed && state.store) items.push({ label: 'Remove this app', danger: true, run: () => removeApp(a) });
   items.push({ label: 'Cancel', run: () => {} });
   showMenu(a.name, items);
 }
@@ -298,9 +324,11 @@ function openStyleMenu() {
   showMenu('Style', items, Math.max(0, items.findIndex((it) => it.on)));
 }
 
-function showMenu(title, items, index = 0) {
+function showMenu(title, items, index = 0, text = '') {
   menu = { items, index };
   $('menu-title').textContent = title;
+  $('menu-text').innerHTML = text;
+  $('menu-text').hidden = !text;
   $('menu').hidden = false;
   paintMenu();
 }
@@ -322,6 +350,173 @@ function runMenu(i) {
   it.run();
 }
 
+// ---------- App store ----------
+
+let found = []; // the apps in the list
+let foundAll = 0; // how many there are in all
+let search = { q: '', cat: '' };
+let searchTimer;
+
+function openStore() {
+  $('store').hidden = false;
+  $('store-q').value = '';
+  searchStore('', '').then(() => {
+    focusKey = found.length ? 'pkg:' + found[0].id : 'store:q';
+    paintFocus();
+  });
+}
+
+function closeStore() {
+  $('store').hidden = true;
+  focusKey = 'act:store';
+  render();
+}
+
+async function searchStore(q, cat, more = false) {
+  const mine = (search = { q, cat });
+  if (!q) $('store-q').value = '';
+  const offset = more ? found.length : 0;
+  let r;
+  try {
+    r = await api(`/api/store?q=${encodeURIComponent(q)}&category=${encodeURIComponent(cat)}&offset=${offset}`);
+  } catch (err) {
+    return toast(err.message);
+  }
+  if (search !== mine) return; // a newer search is on its way
+  found = more ? found.concat(r.apps) : r.apps;
+  foundAll = r.total;
+  $('store-cats').innerHTML = [['', 'Good on a TV'], ...r.categories.map((c) => [c, c])]
+    .map(([id, name]) => `<button class="act nav${!q && id === cat ? ' on' : ''}" data-cat="${esc(id)}" data-key="cat:${esc(id)}">${esc(name)}</button>`)
+    .join('');
+  const cards = r.apps
+    .map(
+      (a) => `<div class="app-card nav" role="button" data-pkg="${esc(a.id)}" data-key="pkg:${esc(a.id)}">
+        <div class="ic">${storeIcon(a, token)}</div><div><b>${esc(a.name)}</b><small></small></div></div>`,
+    )
+    .join('');
+  if (more) $('store-list').insertAdjacentHTML('beforeend', cards);
+  else {
+    $('store-list').innerHTML = cards;
+    $('store-list').scrollTop = 0;
+  }
+  $('store-empty').hidden = found.length > 0;
+  $('store-empty').textContent = `Nothing found for “${q}”.`;
+  markInstalled();
+  if (!navEls().some((el) => keyOf(el) === focusKey)) focusKey = 'store:q';
+  paintFocus();
+}
+
+// An installed app has a tile with its package's name.
+const tileOf = (a) => (state?.apps || []).find((t) => t.id === a.app && t.installed);
+
+function markInstalled() {
+  for (const el of $('store-list').children) {
+    const a = found.find((f) => f.id === el.dataset.pkg);
+    const small = el.querySelector('small');
+    const have = !!tileOf(a);
+    small.textContent = have ? 'Installed' : a.summary || '';
+    small.classList.toggle('have', have);
+  }
+}
+
+function showStoreApp(a) {
+  if (!a) return;
+  const tile = tileOf(a);
+  const items = tile
+    ? [
+        { label: 'Open', run: () => open(tile.id) },
+        { label: 'Remove this app', danger: true, run: () => removeApp(tile) },
+      ]
+    : [{ label: a.unfree ? 'Accept its licence and install' : 'Install', run: () => installApp(a) }];
+  items.push({ label: 'Back', run: () => {} });
+  const note = a.unfree
+    ? '<p class="note">This app is proprietary: its maker’s licence limits what you may do with it, and nobody else can check what it does.</p>'
+    : '';
+  showMenu('', items, 0, `${storeIcon(a, token)}<h3>${esc(a.name)}</h3><p>${esc(a.summary || '')}</p>${note}`);
+}
+
+function installApp(a) {
+  askPIN(`To install ${a.name}`, (pin) => api('/api/store/install', { package: a.id, unfree: !!a.unfree, pin }));
+}
+
+function removeApp(tile) {
+  askPIN(`To remove ${tile.name}`, (pin) => api('/api/store/remove', { app: tile.id, pin }));
+}
+
+const watchJob = jobWatcher($('job'), async (j) => {
+  toast(jobText(j), j.phase === 'done');
+  if ($('store').hidden || j.phase !== 'done') return;
+  // Learn which packages are installed now.
+  const a = found.find((f) => f.id === j.package || f.app === j.app);
+  if (a) a.app = j.kind === 'install' ? j.app : '';
+  markInstalled();
+});
+
+// ---------- PIN ----------
+
+let pin = null; // { digits, index, send }
+const PAD = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '⌫', '0', 'OK'];
+
+function askPIN(what, send) {
+  if (state?.store && !state.store.pinSet) {
+    toast('No PIN is set yet. On the TV’s own command line, run: sudo oberon store set-pin');
+    return;
+  }
+  pin = { digits: '', index: 4, send, busy: false };
+  $('pin-what').textContent = what;
+  $('pin-error').textContent = '';
+  $('pin-pad').innerHTML = PAD.map((k, i) => `<button data-pad="${i}"${k === '⌫' ? ' aria-label="Delete"' : ''}>${k}</button>`).join('');
+  $('pin').hidden = false;
+  paintPIN();
+}
+
+function paintPIN() {
+  $('pin-dots').innerHTML = '<i></i>'.repeat(pin.digits.length);
+  [...$('pin-pad').children].forEach((b, i) => b.classList.toggle('focused', i === pin.index));
+}
+
+function closePIN() {
+  pin = null;
+  $('pin').hidden = true;
+}
+
+async function pressPad(k) {
+  if (!pin || pin.busy) return;
+  if (k === '⌫') pin.digits = pin.digits.slice(0, -1);
+  else if (k !== 'OK') pin.digits = (pin.digits + k).slice(0, 8);
+  else if (pin.digits.length >= 4) {
+    const mine = pin;
+    pin.busy = true;
+    try {
+      await pin.send(pin.digits);
+      if (pin === mine) closePIN();
+      return;
+    } catch (err) {
+      if (pin !== mine) return;
+      pin.busy = false;
+      pin.digits = '';
+      $('pin-error').textContent = err.message;
+    }
+  } else $('pin-error').textContent = 'The PIN has 4 to 8 digits.';
+  paintPIN();
+}
+
+function pinKey(e, dir) {
+  e.preventDefault();
+  if (/^[0-9]$/.test(e.key)) return pressPad(e.key);
+  if (e.key === 'Backspace') return pressPad('⌫');
+  if (e.key === 'Escape') return closePIN();
+  if (e.key === 'Enter' || e.key === ' ') {
+    // Someone who types the digits means OK, not the button in the middle.
+    return pressPad(pin.typed ? 'OK' : PAD[pin.index]);
+  }
+  if (!dir) return;
+  pin.typed = false;
+  const [r, c] = [Math.floor(pin.index / 3), pin.index % 3];
+  pin.index = { left: r * 3 + Math.max(0, c - 1), right: r * 3 + Math.min(2, c + 1), up: Math.max(0, r - 1) * 3 + c, down: Math.min(3, r + 1) * 3 + c }[dir];
+  paintPIN();
+}
+
 // ---------- Input ----------
 
 // A keyboard plugged into the TV types into this page even when the screen is
@@ -341,6 +536,10 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   const dir = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' }[e.key];
+  if (pin) {
+    if (/^[0-9]$/.test(e.key)) pin.typed = true;
+    return pinKey(e, dir);
+  }
   if (menu) {
     e.preventDefault();
     if (dir === 'up') menu.index = (menu.index + menu.items.length - 1) % menu.items.length;
@@ -350,6 +549,7 @@ document.addEventListener('keydown', (e) => {
     paintMenu();
     return;
   }
+  if (!$('store').hidden && storeKey(e, dir)) return;
   const focused = document.querySelector(`[data-key="${CSS.escape(focusKey || '')}"]`);
   if (dir) {
     e.preventDefault();
@@ -365,7 +565,51 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+// Keys that mean something else in the store. It returns true when the key is
+// dealt with, or belongs to the search field.
+function storeKey(e, dir) {
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    if (search.q || search.cat) searchStore('', '');
+    else closeStore();
+    return true;
+  }
+  const typing = focusKey === 'store:q';
+  if (e.ctrlKey || e.altKey || e.metaKey) return false;
+  if (e.key.length === 1 && (typing || e.key !== ' ')) {
+    // Typing anywhere searches; the letter goes into the field.
+    focusKey = 'store:q';
+    paintFocus();
+    return true;
+  }
+  if (!typing) {
+    const cards = $('store-list').children;
+    const at = [...cards].findIndex((el) => keyOf(el) === focusKey);
+    if (dir === 'down' && at >= cards.length - 6 && found.length < foundAll) searchStore(search.q, search.cat, true);
+    return false;
+  }
+  const f = $('store-q');
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    if (found.length) focusKey = 'pkg:' + found[0].id;
+    paintFocus();
+    return true;
+  }
+  // Left and right move in the text first.
+  if (dir === 'left') return f.selectionStart > 0;
+  if (dir === 'right') return f.selectionEnd < f.value.length;
+  return !dir;
+}
+
+$('store-q').addEventListener('input', () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => searchStore($('store-q').value.trim(), ''), 200);
+});
+
 document.addEventListener('click', (e) => {
+  const pad = e.target.closest('[data-pad]');
+  if (pad) return pressPad(PAD[Number(pad.dataset.pad)]);
+  if (pin) return e.target.closest('.pin-card') ? undefined : closePIN();
   const item = e.target.closest('.menu-item');
   if (item) return runMenu(Number(item.dataset.i));
   if (menu && e.target.closest('#menu') && !e.target.closest('.menu-card')) return closeMenu();

@@ -188,7 +188,8 @@ func requestToken(r *http.Request) string {
 	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
 		return strings.TrimPrefix(h, "Bearer ")
 	}
-	if r.Method == http.MethodGet && (r.URL.Path == "/api/events" || r.URL.Path == "/api/ws" || r.URL.Path == "/api/wallpaper") {
+	if p := r.URL.Path; r.Method == http.MethodGet && (p == "/api/events" || p == "/api/ws" || p == "/api/wallpaper" ||
+		strings.HasPrefix(p, "/api/store/icon/") || (strings.HasPrefix(p, "/api/apps/") && strings.HasSuffix(p, "/icon"))) {
 		// EventSource, WebSocket and pictures can't set headers in browsers.
 		return r.URL.Query().Get("token")
 	}
@@ -243,6 +244,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/events", s.need(Remote, s.events))
 	s.mux.HandleFunc("GET /api/ws", s.need(Remote, s.ws))
 	s.mux.HandleFunc("POST /api/apps/{id}/{action}", s.need(Remote, s.appAction))
+	s.storeRoutes()
 	s.mux.HandleFunc("POST /api/shortcuts", s.need(Remote, s.addShortcut))
 	s.mux.HandleFunc("DELETE /api/shortcuts/{id}", s.need(Remote, s.removeShortcut))
 	s.mux.HandleFunc("GET /api/style", s.need(Remote, s.style))

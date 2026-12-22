@@ -83,6 +83,7 @@
 
   <!-- Apps tab -->
   <div id="tab-apps" class="tab" hidden>
+    <button id="store-open" class="btn wide primary" hidden>Get apps</button>
     <ul id="apps" class="apps"></ul>
     <form id="add-site" class="add-site">
       <h3>Add a website</h3>
@@ -92,6 +93,19 @@
       <div id="site-icons" class="icon-pick" role="radiogroup" aria-label="Icon"></div>
       <button class="btn wide primary" type="submit">Add to the TV</button>
     </form>
+  </div>
+
+  <!-- App store: filled in by store.js -->
+  <div id="store" class="sheet tall" hidden>
+    <div class="sheet-head">
+      <span>Get apps</span>
+      <button class="icon-btn" id="store-close" aria-label="Close the app store">✕</button>
+    </div>
+    <input id="store-q" type="search" placeholder="Search" aria-label="Search for apps" autocapitalize="none" autocomplete="off" autocorrect="off" spellcheck="false">
+    <div id="store-cats" class="chips scroll" role="radiogroup" aria-label="Kind of app"></div>
+    <ul id="store-list" class="apps"></ul>
+    <p id="store-none" class="muted" hidden>Nothing found.</p>
+    <button id="store-more" class="btn wide" hidden>Show more</button>
   </div>
 
   <!-- Settings sheet -->
@@ -106,6 +120,13 @@
     <label class="row-set"><span>Vibrate on press</span><input id="haptics" type="checkbox" checked></label>
     <button id="install" class="btn wide" hidden>Install the remote as an app</button>
     <p id="install-hint" class="muted small"></p>
+    <div id="system" class="system" hidden>
+      <p id="update-note" class="muted small"></p>
+      <div class="pair">
+        <button id="update" class="btn">Look for updates</button>
+        <button id="restart" class="btn">Restart the TV</button>
+      </div>
+    </div>
     <p class="muted small">Paired phones</p>
     <ul id="devices" class="devices"></ul>
     <button id="unpair" class="btn wide danger">Unpair this phone</button>
@@ -158,6 +179,23 @@
     </div>
   </div>
 
+  <!-- PIN sheet -->
+  <div id="pin" class="sheet over" hidden>
+    <form id="pin-form">
+      <h3 id="pin-title"></h3>
+      <p id="pin-text" class="muted"></p>
+      <div id="pin-row">
+        <input id="pin-in" class="code-input" type="password" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="PIN" aria-label="PIN for installing apps">
+      </div>
+      <p id="pin-msg" class="msg" role="alert"></p>
+      <div class="pair">
+        <button type="button" id="pin-cancel" class="btn">Cancel</button>
+        <button type="submit" id="pin-go" class="btn primary">Install</button>
+      </div>
+    </form>
+  </div>
+
+  <div id="job" class="job" role="status" hidden></div>
   <nav class="tabs">
     <button data-tab="remote" class="on">Remote</button>
     <button data-tab="pad">Touchpad</button>

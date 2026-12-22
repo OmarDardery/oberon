@@ -6,13 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 
+	"github.com/OmarDardery/oberon/internal/desktop"
 	"github.com/OmarDardery/oberon/internal/style"
 )
 
@@ -64,11 +67,31 @@ type Config struct {
 	// allowed. Requests for any other host are refused, which stops DNS
 	// rebinding from web pages.
 	AllowedHosts []string `json:"allowedHosts"`
-	// Apps is keyed by app ID. After loading, use App, Sorted, AddShortcut
-	// and RemoveShortcut, which lock: shortcuts change it at runtime.
+	// Store is the app installer.
+	Store Store `json:"store"`
+	// Page is shown in place of the home screen, for the installer's screen.
+	Page string `json:"page"`
+	// Build names the programs this config belongs to. When it changes, the
+	// daemon has to start again to use the config, see Reload.
+	Build string `json:"build"`
+	// Apps is keyed by app ID. After loading, use App, Sorted, AddShortcut,
+	// RemoveShortcut and Reload, which lock: it changes at runtime.
 	Apps map[string]App `json:"apps"`
 
+	// Warnings says which installed apps were left out, and why.
+	Warnings []string `json:"-"`
+
 	mu sync.RWMutex
+}
+
+// Store config: how the daemon reaches the service that installs apps.
+type Store struct {
+	// Socket is the service's socket. Empty turns the app installer off.
+	Socket string `json:"socket"`
+	// Icons is a folder with pictures of the apps that can be installed.
+	Icons string `json:"icons"`
+	// System is the kind of machine, such as "x86_64-linux".
+	System string `json:"system"`
 }
 
 // Wallpaper config. The remote can replace both values.
@@ -157,6 +180,17 @@ type App struct {
 	BackKey string `json:"backKey"`
 	// Env adds environment variables.
 	Env map[string]string `json:"env"`
+	// Package is the path of an installed package. Its menu entry gives the
+	// command, name, icon and app_id that aren't set here.
+	Package string `json:"package"`
+	// Program is the name of the package's main program, which picks the
+	// right menu entry when it has several.
+	Program string `json:"program"`
+	// Installed marks an app from the file that the app installer writes. It
+	// can be removed from the remote and the TV.
+	Installed bool `json:"installed"`
+	// IconFile is the picture that comes with the package, if any.
+	IconFile string `json:"-"`
 	// Shortcut marks a website added from the remote, not from the config.
 	Shortcut bool `json:"-"`
 }
@@ -285,8 +319,17 @@ func (c *Config) fill() error {
 		if id == "home" {
 			errs = append(errs, errors.New(`app "home": the ID "home" is reserved`))
 		}
-		if (a.URL == "") == (len(a.Command) == 0) {
-			errs = append(errs, fmt.Errorf("app %q: set exactly one of url and command", id))
+		if err := a.fromPackage(); err != nil {
+			if a.Installed {
+				// Don't take the whole TV down for it; an update can
+				// change a package.
+				c.Warnings = append(c.Warnings, fmt.Sprintf("app %q was left out: %v", id, err))
+				delete(c.Apps, id)
+				continue
+			}
+			errs = append(errs, fmt.Errorf("app %q: %w; set command", id, err))
+		} else if (a.URL == "") == (len(a.Command) == 0) {
+			errs = append(errs, fmt.Errorf("app %q: set exactly one of url, command and package", id))
 		}
 		if a.Name == "" {
 			a.Name = id
@@ -316,6 +359,85 @@ func (c *Config) fill() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// fromPackage fills in what the package's menu entry says.
+func (a *App) fromPackage() error {
+	if a.Package == "" || a.URL != "" {
+		return nil
+	}
+	e, err := desktop.Find(a.Package, a.Program)
+	if err != nil {
+		if len(a.Command) > 0 {
+			return nil // it says itself how it starts
+		}
+		return err
+	}
+	a.IconFile = desktop.IconFile(a.Package, e.Icon)
+	if a.Name == "" {
+		a.Name = e.Name
+	}
+	if len(a.Command) > 0 {
+		return nil
+	}
+	a.Command = e.Exec
+	// Wayland apps use the menu entry's name as their app_id. One that
+	// doesn't is found by its process.
+	if a.AppID == "" && appIDPattern.MatchString(e.ID) {
+		a.AppID = e.ID
+	}
+	return nil
+}
+
+// ErrRestart means that a new config changes more than the apps.
+var ErrRestart = errors.New("the new config needs a restart")
+
+// Reload takes over the apps of a newer config and returns the IDs of apps
+// that are gone or start differently now. When anything else changed too, it
+// changes nothing and returns ErrRestart.
+func (c *Config) Reload(next *Config) ([]string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.rest() != next.rest() {
+		return nil, ErrRestart
+	}
+	apps := map[string]App{}
+	for id, a := range next.Apps {
+		apps[id] = a
+	}
+	var changed []string
+	for id, a := range c.Apps {
+		if a.Shortcut {
+			// A new app may have taken the ID; keep the website.
+			for base, n := id, 2; ; n++ {
+				if _, taken := apps[a.ID]; !taken {
+					break
+				}
+				a.ID = fmt.Sprintf("%s-%d", base, n)
+			}
+			apps[a.ID] = a
+			if a.ID != id {
+				changed = append(changed, id)
+			}
+			continue
+		}
+		n, ok := apps[id]
+		if !ok || a.URL != n.URL || !slices.Equal(a.Command, n.Command) || !maps.Equal(a.Env, n.Env) || a.AppID != n.AppID {
+			changed = append(changed, id)
+		}
+	}
+	c.Apps = apps
+	c.Warnings = next.Warnings
+	return changed, nil
+}
+
+// rest is everything but the apps, for comparing.
+func (c *Config) rest() string {
+	data, _ := json.Marshal(struct {
+		*Config
+		Apps any `json:"apps"`
+	}{Config: c})
+	return string(data)
 }
 
 // App returns one app.
