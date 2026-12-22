@@ -1,6 +1,6 @@
 # The "Oberon" login session: Umbriel started with Oberon's own Umbriel config,
 # with the Oberon daemon running inside it.
-{ lib, writeTextFile, symlinkJoin, writeShellScript, umbriel, systemd, coreutils }:
+{ lib, writeTextFile, symlinkJoin, writeShellScript, umbriel, systemd, coreutils, gnugrep }:
 
 let
   script = writeShellScript "oberon-session" ''
@@ -13,6 +13,11 @@ let
     # Umbriel's config includes $XDG_STATE_HOME/oberon/umbriel-shortcuts.toml,
     # where the daemon writes website shortcut rules; give it the same default.
     export XDG_STATE_HOME="''${XDG_STATE_HOME:-$HOME/.local/state}"
+    # If the last session's script died without its compositor, end that one:
+    # Umbriel refuses to start twice.
+    if ${systemd}/bin/systemctl --user show-environment | ${gnugrep}/bin/grep -qx OBERON_SESSION=1; then
+      ${systemd}/bin/systemctl --user stop umbriel.service
+    fi
     started=$(${coreutils}/bin/date +%s)
     ${umbriel}/bin/start-umbriel
     status=$?

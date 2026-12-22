@@ -159,9 +159,11 @@ in
 
     services.greetd = mkIf cfg.autoLogin {
       enable = true;
-      # The first login after boot, and every later one: greetd refuses to
-      # start without a default session, and uses it to bring the TV back
-      # after the session ends, for example when the compositor crashes.
+      # The first login after boot, and later ones: greetd refuses to start
+      # without a default session, and uses it when the first one ends, for
+      # example because the compositor crashed. When that one ends too, greetd
+      # exits, so it has to be restarted to bring the TV back every time.
+      restart = true;
       settings = lib.genAttrs [ "initial_session" "default_session" ] (_: {
         user = cfg.user;
         command = lib.getExe session;
