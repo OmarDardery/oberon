@@ -34,8 +34,8 @@ func newStoreSide(cfg *config.Config) *storeSide {
 	return &storeSide{client: store.NewClient(cfg.Store.Socket), catalog: store.NewCatalog(cfg.Store.System)}
 }
 
-// followStore keeps the installer's state current.
-func (d *Daemon) followStore(ctx context.Context) {
+// FollowStore keeps the installer's state current until ctx ends. Run starts it.
+func (d *Daemon) FollowStore(ctx context.Context) {
 	if d.store == nil {
 		return
 	}

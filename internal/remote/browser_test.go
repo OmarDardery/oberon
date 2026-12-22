@@ -22,34 +22,7 @@ func TestPhonePage(t *testing.T) {
 		t.Skip("OBERON_CHROMIUM is not set")
 	}
 	e := setup(t)
-	cmd := exec.Command("node", "testdata/page.mjs", chromium, e.srv.URL+"/", e.pair(), e.d.NewHomeBoot())
-	cmd.Stderr = os.Stderr
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	in, _ := cmd.StdinPipe()
-	out, _ := cmd.StdoutPipe()
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	// Node and the browser it started, so no connection keeps the server up.
-	kill := func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	defer kill()
-	watchdog := time.AfterFunc(2*time.Minute, kill)
-	defer watchdog.Stop()
-	lines := bufio.NewScanner(out)
-
-	// step waits for the page to finish a step and returns what the TV got.
-	step := func(name string) string {
-		t.Helper()
-		if !lines.Scan() || lines.Text() != name {
-			t.Fatalf("page: got %q, want %q", lines.Text(), name)
-		}
-		e.in.mu.Lock()
-		got := strings.Join(e.in.got, ", ")
-		e.in.got = nil
-		e.in.mu.Unlock()
-		io.WriteString(in, "\n")
-		return got
-	}
+	step := runPage(t, e, chromium, "page.mjs", e.pair(), e.d.NewHomeBoot())
 	step("ready")
 	step("website")
 	if _, ok := e.d.Config().App("web-youtube-com"); !ok {
@@ -85,5 +58,35 @@ func TestPhonePage(t *testing.T) {
 	step("reset")
 	if st := look.State(); st.ID != "noctalia" || st.Overridden {
 		t.Errorf("reset: %+v", st)
+	}
+}
+
+// runPage runs a script from testdata against the server. The function it
+// returns waits for a step of the script and returns what the TV got till then.
+func runPage(t *testing.T, e *env, chromium, script string, args ...string) func(name string) string {
+	cmd := exec.Command("node", append([]string{"testdata/" + script, chromium, e.srv.URL + "/"}, args...)...)
+	cmd.Stderr = os.Stderr
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	in, _ := cmd.StdinPipe()
+	out, _ := cmd.StdoutPipe()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	// Node and the browser it started, so no connection keeps the server up.
+	kill := func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	watchdog := time.AfterFunc(2*time.Minute, kill)
+	t.Cleanup(func() { watchdog.Stop(); kill() })
+	lines := bufio.NewScanner(out)
+	return func(name string) string {
+		t.Helper()
+		if !lines.Scan() || lines.Text() != name {
+			t.Fatalf("page: got %q, want %q", lines.Text(), name)
+		}
+		e.in.mu.Lock()
+		got := strings.Join(e.in.got, ", ")
+		e.in.got = nil
+		e.in.mu.Unlock()
+		io.WriteString(in, "\n")
+		return got
 	}
 }

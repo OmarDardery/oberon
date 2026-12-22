@@ -95,9 +95,12 @@ type env struct {
 	home   string // the home screen's session token
 }
 
-func setup(t *testing.T) *env {
+func setup(t *testing.T) *env { return setupWith(t, "") }
+
+// setupWith adds more settings to the config, each with a comma after it.
+func setupWith(t *testing.T, more string) *env {
 	dir := t.TempDir()
-	cfg, err := config.Parse([]byte(`{"fragmentPath":"-","stateDir":"` + dir + `","apps":{
+	cfg, err := config.Parse([]byte(`{` + more + `"fragmentPath":"-","stateDir":"` + dir + `","apps":{
 		"web":{"name":"Web","url":"http://127.0.0.1:1/","backKey":"alt+left","startOnBoot":false},
 		"term":{"name":"Term","command":["true"]}}}`))
 	if err != nil {

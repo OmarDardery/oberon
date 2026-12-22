@@ -5,13 +5,12 @@ let
   inherit (lib) mkOption mkEnableOption types;
 
   app = types.submodule (
-    { name, ... }:
     {
       options = {
         name = mkOption {
-          type = types.str;
-          default = name;
-          description = "Name on the tile.";
+          type = types.nullOr types.str;
+          default = null;
+          description = "Name on the tile. Default: the name in the package's menu entry, or the ID.";
         };
         icon = mkOption {
           type = types.str;
@@ -45,9 +44,26 @@ let
           default = null;
           example = [ "foot" "--app-id" "oberon.system" "btop" ];
           description = ''
-            Makes this a native app. Its window should use the app_id `oberon.<id>`
-            (or `appId`); if it doesn't, Oberon finds it by process ID.
+            Makes this a native app, or says how to start `package`. Its window
+            should use the app_id `oberon.<id>` (or `appId`); if it doesn't,
+            Oberon finds it by process ID.
           '';
+        };
+        package = mkOption {
+          type = types.nullOr types.package;
+          default = null;
+          example = lib.literalExpression "pkgs.vlc";
+          description = ''
+            Makes this an app from a package, and installs the package. Its menu
+            entry (.desktop file) gives the command, name, icon and app_id that
+            you don't set here.
+          '';
+        };
+        installed = mkOption {
+          type = types.bool;
+          default = false;
+          internal = true;
+          description = "It comes from the apps file (`store.file`), so the TV and the remote can remove it.";
         };
         appId = mkOption {
           type = types.nullOr types.str;
@@ -293,6 +309,13 @@ in
       '';
     };
 
+    page = mkOption {
+      type = types.nullOr types.str;
+      default = null;
+      internal = true;
+      description = "A page to show in place of the home screen, for the installer.";
+    };
+
     screensaver.app = mkOption {
       type = types.nullOr types.str;
       default = null;
@@ -342,7 +365,10 @@ in
     cfg:
     (pkgs.formats.json { }).generate "oberon-config.json" (
       lib.recursiveUpdate (dropNulls {
-        inherit (cfg) title browser publicURL allowedHosts style styles;
+        inherit (cfg) title browser publicURL allowedHosts style styles page;
+        store = if (cfg.store.enable or false) then { inherit (cfg.store) socket icons system; } else null;
+        # The daemon restarts for a new config when one of these changed.
+        build = "${cfg.package} ${toString cfg.extraPackages}";
         wallpaper = {
           image = wallpaperFile cfg.wallpaper.image;
           inherit (cfg.wallpaper) dim;
@@ -354,7 +380,16 @@ in
         screensaver = dropNulls { app = cfg.screensaver.app; };
         idle = { inherit (cfg.idle) screensaverAfter screenOffAfter; };
         screen = dropNulls { inherit (cfg.screen) dimCommand undimCommand; };
-        apps = lib.mapAttrs (_: a: dropNulls (removeAttrs a [ "_module" ])) cfg.apps;
+        apps = lib.mapAttrs (
+          _: a:
+          dropNulls (
+            removeAttrs a [ "_module" ]
+            // {
+              package = if a.package == null then null else "${a.package}";
+              program = a.package.meta.mainProgram or null;
+            }
+          )
+        ) cfg.apps;
       }) cfg.extraConfig
     );
 }

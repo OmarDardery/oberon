@@ -5,7 +5,7 @@
 # default logs the `tv` user straight into it. Oberon brings its own Umbriel
 # config, so a plain Umbriel session and the user's own Umbriel config are
 # left alone.
-{ package }:
+{ package, storeIcons }:
 { config, lib, pkgs, ... }:
 
 let
@@ -19,6 +19,7 @@ let
   appRules = pkgs.runCommand "oberon-umbriel-apps.toml" { } ''
     ${lib.getExe cfg.package} fragment --config ${configFile} > $out
   '';
+  store = import ./store.nix { inherit config lib pkgs; };
   session = pkgs.callPackage ./session.nix { inherit umbriel; };
 in
 {
@@ -94,6 +95,80 @@ in
       };
     };
 
+    store = {
+      enable = lib.mkEnableOption ''
+        installing apps from nixpkgs on the TV and the phone. They go into
+        `store.file`, a JSON file that you can also edit yourself. Set a PIN for it
+        on the machine with `sudo oberon store set-pin`
+      '';
+      file = mkOption {
+        type = types.nullOr types.path;
+        default = null;
+        example = lib.literalExpression "./apps.json";
+        description = ''
+          The apps file, next to your flake.nix. It holds
+          `{ "apps": { "<id>": { "package": "<name in nixpkgs>" } } }`. Each entry
+          also takes the other options of `programs.oberon.apps.<id>`. What you
+          set for the same app in Nix wins.
+        '';
+      };
+      flake = mkOption {
+        type = types.str;
+        default = "/etc/nixos";
+        description = "Folder on the machine with the flake.nix that this system is built from.";
+      };
+      path = mkOption {
+        type = types.str;
+        default = "${cfg.store.flake}/${if cfg.store.file == null then "apps.json" else baseNameOf cfg.store.file}";
+        defaultText = lib.literalExpression ''"''${flake}/<name of file>"'';
+        description = "Where `file` is on the machine. Set it if the file isn't right next to flake.nix.";
+      };
+      configuration = mkOption {
+        type = types.str;
+        default = config.networking.hostName;
+        defaultText = lib.literalExpression "config.networking.hostName";
+        description = "This system's name under `nixosConfigurations`.";
+      };
+      autoUpdate = mkOption {
+        type = types.bool;
+        default = false;
+        description = ''
+          Every night, update the flake's inputs and build the system with them.
+          The new system is used from the next restart on. When it doesn't
+          build, nothing changes.
+        '';
+      };
+      socket = mkOption {
+        type = types.str;
+        default = "/run/oberon-store/store.sock";
+        internal = true;
+      };
+      icons = mkOption {
+        type = types.str;
+        default = "${storeIcons pkgs}";
+        internal = true;
+      };
+      system = mkOption {
+        type = types.str;
+        default = pkgs.stdenv.hostPlatform.system;
+        internal = true;
+      };
+      packages = mkOption {
+        type = types.attrsOf types.str;
+        default = lib.mapAttrs (_: p: builtins.unsafeDiscardStringContext p.drvPath) store.usable;
+        internal = true;
+        readOnly = true;
+        description = "The derivations of the apps file's packages, for the service.";
+      };
+      left = mkOption {
+        type = types.attrsOf types.str;
+        default = store.left;
+        internal = true;
+        readOnly = true;
+        description = "Apps whose package can't be used, and why.";
+      };
+    };
+
     openFirewall = mkOption {
       type = types.bool;
       default = false;
@@ -104,9 +179,14 @@ in
   config = mkIf cfg.enable (lib.mkMerge [ {
     programs.umbriel.enable = true;
 
-    environment.systemPackages = [ cfg.package session ];
+    environment.systemPackages = [
+      cfg.package
+      session
+    ]
+    ++ lib.filter (p: p != null) (lib.mapAttrsToList (_: a: a.package) cfg.apps);
     services.displayManager.sessionPackages = [ session ];
 
+    environment.etc."oberon/config.json".source = configFile;
     environment.etc."oberon/umbriel-apps.toml".source = appRules;
     # In a file of its own, so `umbrielConfig` can set the same tables:
     # Umbriel merges included files, and the main file wins.
@@ -197,19 +277,99 @@ in
         "/etc/profiles/per-user/%u/bin"
         "/run/current-system/sw/bin"
       ]);
-      environment.OBERON_CONFIG = "${configFile}";
+      # Its address stays the same when a rebuild changes the apps, and the
+      # reload below makes the daemon read it again.
+      environment.OBERON_CONFIG = "/etc/oberon/config.json";
+      # A rebuild with other apps must not close the ones that are open. The
+      # daemon restarts by itself when more than the apps changed.
+      reloadIfChanged = true;
+      restartTriggers = [ configFile ];
       # Only in the Oberon session, not in a plain Umbriel session.
       unitConfig.ConditionEnvironment = "OBERON_SESSION=1";
       # It exits at once if it starts before Umbriel has set up the session
       # environment; keep restarting instead of hitting the start limit.
       unitConfig.StartLimitIntervalSec = 0;
       serviceConfig = {
-        ExecStart = "${lib.getExe cfg.package} daemon --config ${configFile}";
+        ExecStart = "${lib.getExe cfg.package} daemon --config /etc/oberon/config.json";
+        ExecReload = "${pkgs.coreutils}/bin/kill -HUP $MAINPID";
         Restart = "on-failure";
         RestartSec = 2;
       };
     };
   }
+
+  (mkIf cfg.store.enable {
+    assertions = [
+      {
+        assertion = cfg.store.file != null;
+        message = "programs.oberon.store.file must name the apps file, for example ./apps.json.";
+      }
+    ];
+    warnings = lib.mapAttrsToList (id: why: "Oberon: the app “${id}” was left out: ${why}.") store.left;
+
+    programs.oberon.apps = store.apps;
+    programs.steam = mkIf store.hasSteam {
+      enable = true;
+      package = mkDefault store.unfreePkgs.steam;
+    };
+    # Some apps still need X11.
+    programs.xwayland.enable = mkDefault true;
+
+    systemd.services.oberon-store = {
+      description = "Installs apps for the Oberon TV";
+      wantedBy = [ "multi-user.target" ];
+      # It rebuilds the system, which must not stop it halfway.
+      restartIfChanged = false;
+      stopIfChanged = false;
+      path = [
+        config.nix.package
+        config.systemd.package
+        pkgs.gitMinimal
+        pkgs.coreutils
+      ];
+      environment.HOME = "/var/lib/oberon-store";
+      serviceConfig = {
+        ExecStart = lib.escapeShellArgs [
+          (lib.getExe cfg.package) "store-service"
+          "--flake" cfg.store.flake
+          "--file" cfg.store.path
+          "--configuration" cfg.store.configuration
+          "--user" cfg.user
+          "--socket" cfg.store.socket
+        ];
+        Restart = "on-failure";
+        RestartSec = 5;
+        StateDirectory = "oberon-store";
+        StateDirectoryMode = "0700";
+        RuntimeDirectory = "oberon-store";
+        RuntimeDirectoryMode = "0755";
+        # Leave the TV its share of a slow machine.
+        Nice = 10;
+        IOSchedulingClass = "idle";
+        PrivateTmp = true;
+      };
+    };
+
+    systemd.services.oberon-store-update = mkIf cfg.store.autoUpdate {
+      description = "Fetches updates for the Oberon TV";
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${lib.getExe cfg.package} store update";
+      };
+      after = [ "network-online.target" "oberon-store.service" ];
+      wants = [ "network-online.target" ];
+      restartIfChanged = false;
+      stopIfChanged = false;
+    };
+    systemd.timers.oberon-store-update = mkIf cfg.store.autoUpdate {
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnCalendar = "04:00";
+        RandomizedDelaySec = "1h";
+        Persistent = true;
+      };
+    };
+  })
 
   (mkIf cfg.https.enable {
     assertions = [

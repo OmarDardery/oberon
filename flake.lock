@@ -1,5 +1,22 @@
 {
   "nodes": {
+    "appstream-data": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1771522738,
+        "narHash": "sha256-uXNpJv687gJMITVYsfuGOywoElKxEcZMRd6HYVHFu24=",
+        "ref": "refs/heads/main",
+        "rev": "df1a03d7d838026f3c70ca18b1d8867f605ed51c",
+        "shallow": true,
+        "type": "git",
+        "url": "https://github.com/snowfallorg/nixos-appstream-data"
+      },
+      "original": {
+        "shallow": true,
+        "type": "git",
+        "url": "https://github.com/snowfallorg/nixos-appstream-data"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1797460341,
@@ -28,6 +45,7 @@
     },
     "root": {
       "inputs": {
+        "appstream-data": "appstream-data",
         "nixpkgs": "nixpkgs",
         "umbriel": "umbriel"
       }

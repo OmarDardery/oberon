@@ -22,7 +22,7 @@ in
 
   config = lib.mkIf cfg.enable (lib.mkMerge [
     {
-      home.packages = [ cfg.package ];
+      home.packages = [ cfg.package ] ++ lib.filter (p: p != null) (lib.mapAttrsToList (_: a: a.package) cfg.apps);
       xdg.configFile."oberon/config.json".source = configFile;
 
       systemd.user.services.oberon = {

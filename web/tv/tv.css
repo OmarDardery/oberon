@@ -27,10 +27,10 @@ body.wallpapered #home {
 }
 
 .top { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 4vw; }
-.actions { display: flex; gap: 1.4vh; }
+.actions { display: flex; gap: 1.1vh; }
 .act {
   font: 500 2.1vh var(--body); color: var(--soft); background: var(--surface);
-  border: 1px solid var(--line); border-radius: var(--pill); padding: 1vh 2.2vh; cursor: pointer;
+  border: 1px solid var(--line); border-radius: var(--pill); padding: 1vh 2vh; cursor: pointer; white-space: nowrap;
   transition: transform .15s ease, background .15s ease;
 }
 .act.focused { background: var(--accent); color: var(--on-accent); border-color: var(--accent); transform: scale(1.06); }
@@ -184,6 +184,7 @@ kbd {
 .job-bar > div { height: 100%; background: var(--accent); transition: width .5s linear; }
 .job-bar.busy > div { animation: breathe 1.6s ease-in-out infinite; }
 @keyframes breathe { 50% { opacity: .35; } }
+.eyebrow:empty { display: none; }
 .menu-text { font-size: 2.1vh; line-height: 1.45; max-width: 64vh; margin: 2vh auto 0; }
 .menu-text .pic, .menu-text .letter { width: 12vh; height: 12vh; margin: 0 auto 1.6vh; display: block; }
 .menu-text .letter { font: 10vh/1.2 var(--heading); }

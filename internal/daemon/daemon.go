@@ -249,7 +249,7 @@ func (d *Daemon) Run(ctx context.Context, homeURL string) error {
 	go d.showHomeAtStart(ctx)
 	go d.startBootApps(ctx)
 	go d.tickLoop(ctx)
-	go d.followStore(ctx)
+	go d.FollowStore(ctx)
 	var err error
 	select {
 	case <-ctx.Done():

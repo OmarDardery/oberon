@@ -6,10 +6,15 @@
     # The Umbriel release Oberon is built and tested against. It keeps its own
     # pinned nixpkgs, so Umbriel is built exactly as its developers release it.
     umbriel.url = "git+https://github.com/noctalia-dev/umbriel?ref=refs/tags/v1.1.0";
+    # Names and pictures of apps, for the app installer.
+    appstream-data = {
+      url = "git+https://github.com/snowfallorg/nixos-appstream-data?shallow=1";
+      flake = false;
+    };
   };
 
   outputs =
-    { self, nixpkgs, umbriel, ... }:
+    { self, nixpkgs, umbriel, appstream-data, ... }:
     let
       systems = [ "x86_64-linux" "aarch64-linux" ];
       forEachSystem = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
@@ -18,7 +23,10 @@
       umbrielFor = pkgs: umbriel.packages.${pkgs.stdenv.hostPlatform.system}.default;
       oberonModule =
         { pkgs, ... }@args:
-        import ./nix/nixos-module.nix { package = packageFor pkgs; } args;
+        import ./nix/nixos-module.nix {
+          package = packageFor pkgs;
+          storeIcons = pkgs: pkgs.callPackage ./nix/store-icons.nix { inherit appstream-data; };
+        } args;
       homeModule =
         { pkgs, ... }@args: import ./nix/home-module.nix { package = packageFor pkgs; } args;
     in
@@ -179,7 +187,7 @@
               { nativeBuildInputs = [ oberon (umbrielFor pkgs) pkgs.jq pkgs.imagemagick ]; }
               ''
                 export HOME=$TMPDIR
-                config=${nixos.config.systemd.user.services.oberon.environment.OBERON_CONFIG}
+                config=${etc."oberon/config.json".source}
                 oberon check --config $config > /dev/null
                 # The style options arrive, only as far as they are set.
                 test "$(jq -c '[.style, .styles.claude, .styles.vercel.colors, .wallpaper.dim]' $config)" = \
