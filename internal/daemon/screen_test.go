@@ -47,6 +47,13 @@ func idleTest(t *testing.T, extra string) (*Daemon, *fakeUmb, *recInput) {
 	d.SetInput(in)
 	event(d, "outputs", screenOn)
 	event(d, "windows", `[{"id":"w1","app_id":"oberon.tv","pid":0,"workspace":"1","fullscreen":true}]`)
+	// The daemon moves the window to its workspace on the side; let it finish,
+	// so its commands don't mix with the test's.
+	for deadline := time.Now().Add(2 * time.Second); !umb.has("window-move-to-workspace-silent"); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("window not placed: %v", umb.log())
+		}
+	}
 	show(d, "app-tv")
 	return d, umb, in
 }

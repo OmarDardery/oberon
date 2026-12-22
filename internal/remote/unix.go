@@ -20,10 +20,11 @@ func listenUnix(path string) (net.Listener, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	// Create the socket owner-only from the start, not chmod it after.
-	old := syscall.Umask(0o177)
+	// SocketPath's folder is private, so nobody else gets in before the chmod.
+	// Don't narrow the umask instead: it is the whole process's, and an app
+	// started at that moment would keep it and lock itself out of the folders
+	// it makes.
 	l, err := net.Listen("unix", path)
-	syscall.Umask(old)
 	if err != nil {
 		return nil, err
 	}
