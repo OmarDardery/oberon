@@ -89,7 +89,14 @@ pkgs.testers.runNixOSTest {
         machine.sleep(3)
         machine.succeed(tv("oberon text " + shlex.quote(text)))
         # encodeURIComponent leaves the same characters alone.
-        machine.wait_until_succeeds("grep -F " + shlex.quote("/typed?" + quote(text, safe="!'()*") + " ") + " /var/log/nginx/access.log", timeout=60)
+        want = "/typed?" + quote(text, safe="!'()*") + " "
+        log = "/var/log/nginx/access.log"
+        try:
+            machine.wait_until_succeeds("grep -F " + shlex.quote(want) + " " + log, timeout=60)
+        except Exception:
+            print("wanted", want, "but the page said:", machine.execute(f"tail -n 5 {log}")[1])
+            machine.screenshot("typed")
+            raise
         machine.succeed(tv("oberon home"))
         status_has("^showing: +home$", 60)
 
