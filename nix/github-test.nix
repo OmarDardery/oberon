@@ -347,6 +347,8 @@ pkgs.testers.runNixOSTest {
         assert "Oberon TV" in tv.succeed("cat /etc/nixos/flake.nix")
         status_has("galculator")
         tv.fail(f"{TV} oberon status | grep third")
+        # Before the screensaver would bring it back.
+        status_has("^showing: +home$", timeout=20)
         home()
 
     def api(method, path, body):
@@ -365,7 +367,7 @@ pkgs.testers.runNixOSTest {
     with part("An export has what was added on the TV"):
         api("POST", "shortcuts", '{"name": "News", "url": "http://localhost/news", "icon": "globe"}')
         api("POST", "shortcuts", '{"name": "A film", "url": "http://localhost/film", "icon": "film"}')
-        api("PUT", "wallpaper", "@${../internal/style/wallpaper.jpg}")
+        api("PUT", "wallpaper", "@${self}/internal/style/wallpaper.jpg")
         api("PATCH", "style", '{"style": "claude", "tune": {"for": "claude", "roundness": 30}, "dim": 40}')
         api("POST", "env", '{"app": "", "name": "API_KEY", "value": "s3cret", "pin": "2468"}')
         mine = setup()

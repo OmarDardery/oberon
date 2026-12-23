@@ -167,6 +167,30 @@ func TestShortcutIDTakenByConfig(t *testing.T) {
 	}
 }
 
+// An app that leaves the config doesn't leave an empty screen, and one that
+// stays isn't disturbed.
+func TestReloadLeavesNoEmptyScreen(t *testing.T) {
+	for showing, home := range map[string]bool{"app-gone": true, "5": true, "home": true, "app-stays": false} {
+		dir := t.TempDir()
+		parse := func(apps string) *config.Config {
+			cfg, err := config.Parse([]byte(`{"fragmentPath":"-","stateDir":"` + dir + `","apps":{"stays":{"command":["true"]}` + apps + `}}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return cfg
+		}
+		umb := &fakeUmb{}
+		d := New(parse(`,"gone":{"url":"http://x/"}`), slog.New(slog.NewTextHandler(io.Discard, nil)), umb)
+		show(d, showing)
+		if err := d.Reload(t.Context(), parse("")); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(strings.Join(umb.log(), "\n"), "to:home"); got != home {
+			t.Errorf("showing %s: went home %v, want %v", showing, got, home)
+		}
+	}
+}
+
 // A website that went into the config with an export isn't there twice, and is
 // forgotten here only when the new config stays.
 func TestWebsiteMovesIntoTheConfig(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/OmarDardery/oberon/internal/config"
@@ -222,6 +223,10 @@ func (d *Daemon) Reload(ctx context.Context, next *config.Config) error {
 		if err := d.apps.Stop(id); err != nil {
 			d.log.Warn("stop app", "app", id, "err", err)
 		}
+	}
+	if _, there := d.cfg.App(view); len(changed) > 0 && (!there || slices.Contains(changed, view)) {
+		// With the workspace of an app gone, Umbriel may show an empty one.
+		_ = d.switchTo(ctx, config.HomeWorkspace)
 	}
 	d.mu.Lock()
 	clear(d.owners) // app IDs may belong to other apps now
