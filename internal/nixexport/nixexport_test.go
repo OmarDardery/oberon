@@ -122,6 +122,24 @@ func TestMissingAndSecrets(t *testing.T) {
 	}
 }
 
+func TestSecretURL(t *testing.T) {
+	for address, want := range map[string]bool{
+		"http://tv.lan:8123/dash?view=1":          false,
+		"https://www.youtube.com/watch?v=abc":     false,
+		"https://a.example/#/room/1":              false,
+		"https://a.example/?token=":               false,
+		"http://me:pass@cam.lan/":                 true,
+		"http://cam.lan/?api_key=abc":             true,
+		"https://a.example/d?authToken=abc":       true,
+		"https://a.example/#access_token=abc":     true,
+		"https://a.example/#/board?key=abc&kiosk": true,
+	} {
+		if SecretURL(address) != want {
+			t.Error(address, !want)
+		}
+	}
+}
+
 func TestZip(t *testing.T) {
 	data, err := Zip([]File{{"tv.nix", []byte("{ }")}, {"flake.nix", nil}})
 	if err != nil {

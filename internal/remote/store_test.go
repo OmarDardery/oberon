@@ -267,6 +267,9 @@ func TestExportAPI(t *testing.T) {
 	if _, err := e.d.AddShortcut("News", "https://news.example", ""); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := e.d.AddShortcut("Camera", "http://me:s3cret@cam.lan", ""); err != nil {
+		t.Fatal(err)
+	}
 	e.d.SetVar(t.Context(), "", "API_KEY", "s3cret", "1234")
 	if st, _ := e.do("POST", "/api/export", tok, map[string]any{"pin": "0000"}); st != 403 {
 		t.Error("wrong PIN:", st)
@@ -299,8 +302,9 @@ func TestExportAPI(t *testing.T) {
 	if x.Whole || len(files) != 1 || !strings.Contains(files["tv.nix"], "apps.vlc.package = pkgs.vlc;") || !strings.Contains(files["tv.nix"], `url = "https://news.example";`) {
 		t.Errorf("%+v %v", x, files)
 	}
-	if strings.Contains(jsonString(files), "s3cret") || !strings.Contains(strings.Join(x.Notes, " "), "API_KEY") {
-		t.Error("the variable:", x.Notes)
+	notes := strings.Join(x.Notes, " ")
+	if strings.Contains(jsonString(files), "s3cret") || !strings.Contains(notes, "API_KEY") || !strings.Contains(notes, "Camera") {
+		t.Error("the secrets:", x.Notes, files)
 	}
 
 	// A TV from the installer: a repository of its own.
@@ -310,7 +314,7 @@ func TestExportAPI(t *testing.T) {
 	if !x.Whole || len(files) != 3 || !strings.Contains(files["flake.nix"], "./tv.nix ]") {
 		t.Errorf("%+v %v", x, files)
 	}
-	if notes := strings.Join(x.Notes, " "); !strings.Contains(notes, "more.nix") || !strings.Contains(notes, "line 3") {
+	if notes = strings.Join(x.Notes, " "); !strings.Contains(notes, "more.nix") || !strings.Contains(notes, "line 3") {
 		t.Error("the notes:", notes)
 	}
 }

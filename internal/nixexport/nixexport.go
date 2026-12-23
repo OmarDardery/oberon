@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -193,6 +194,30 @@ func Secrets(code string) []int {
 		}
 	}
 	return out
+}
+
+var secretParam = regexp.MustCompile(`(?i)passw|secret|token|auth$|key$|^sig`)
+
+// SecretURL reports whether a web address seems to hold a password or a key.
+func SecretURL(address string) bool {
+	u, err := url.Parse(address)
+	if err != nil {
+		return true
+	}
+	if u.User != nil {
+		return true
+	}
+	// Some pages keep theirs behind the #.
+	_, fragment, _ := strings.Cut(u.Fragment, "?")
+	for _, q := range []string{u.RawQuery, fragment, u.Fragment} {
+		values, _ := url.ParseQuery(q)
+		for name, v := range values {
+			if v[0] != "" && secretParam.MatchString(name) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // File of an export.

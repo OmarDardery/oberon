@@ -48,6 +48,8 @@ func (d *Daemon) ExportConfig(ctx context.Context, pin string) (ConfigExport, er
 	for _, a := range d.cfg.Sorted() {
 		if a.Installed != "" {
 			shown[a.Installed] = a.ID
+		} else if a.Shortcut && nixexport.SecretURL(a.URL) {
+			note("The website %s stays on this TV, because its address seems to have a password or a key in it. A backup carries it to another TV.", a.Name)
 		} else if a.Shortcut {
 			tv.Sites = append(tv.Sites, nixexport.Site{ID: a.ID, Name: a.Name, URL: a.URL, Icon: a.Icon, Order: a.Order})
 		}

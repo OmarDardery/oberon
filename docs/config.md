@@ -30,6 +30,7 @@ The TV builds the same setup from the files. The apps and websites are in the co
 | Not in the files | Why | How it gets to another TV |
 |---|---|---|
 | Environment variables | They may be secret | **Settings › Backup** on the phone |
+| A website whose address has a password or a key in it | Anyone who reads the file could use it | **Settings › Backup** on the phone |
 | The PIN, the admin password | They are secret | You choose them when you install |
 | Wi-Fi, paired phones, the sign-in to GitHub | They belong to one TV | Set them up there |
 | Disks and how the computer starts (`machine.nix`) | They belong to one computer | The installer writes them |
