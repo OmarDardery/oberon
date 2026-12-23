@@ -1,0 +1,16 @@
+{{define "main"}}<main id="main" class="paper guide">
+  <div class="head"><h1>{{.Title}}</h1></div>
+  <div class="cols">
+    <details class="contents" id="contents">
+      <summary>On this page</summary>
+      <nav aria-label="On this page"><ul>
+      {{range .Contents}}<li{{if .Sub}} class="sub"{{end}}><a href="#{{.ID}}">{{.Text}}</a></li>
+      {{end}}</ul></nav>
+    </details>
+    <article>
+{{.Body}}
+    <p class="source">This page is made from <a href="{{.Repo}}/blob/main/docs/guide.md">docs/guide.md</a>.</p>
+    </article>
+  </div>
+</main>
+<script src="../static/guide.js"></script>{{end}}

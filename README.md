@@ -4,6 +4,8 @@ Oberon turns an old PC or laptop into a TV: a home screen of big tiles, with you
 
 ![The Oberon home screen](docs/img/home.png)
 
+**[Website](https://omardardery.github.io/oberon/)** · **[Guide: apps, Steam, a 3D printer and other services with Nix](docs/guide.md)**
+
 You don't need to know Linux to use it. If you do, and you like your setup in files, there is [a part for that](#optional-your-setup-in-files) at the end.
 
 ## What it does
@@ -55,7 +57,8 @@ Good to know: Oberon can't share a disk with Windows, and streaming services wit
 
 **Skip this if you only want a TV.** Underneath, Oberon is [NixOS](https://nixos.org), a Linux whose whole setup can be written in a few files. Keep them on GitHub, and a new TV is set up like the old one in one go, every change has a history, and a change that doesn't work is undone.
 
-- **You don't have to write them.** Set the TV up on the screen, then export it: **Settings › Setup on GitHub › Export this TV's setup**. **[The guide](docs/config.md)** goes from there to a TV that follows your repository, and shows how to add apps and settings by hand.
+- **You don't have to write them.** Set the TV up on the screen, then export it: **Settings › Setup on GitHub › Export this TV's setup**. **[Your setup in a repository](docs/config.md)** goes from there to a TV that follows your repository.
+- **You want something that isn't on the screen,** such as Steam, a 3D printer, Jellyfin or your own flake? **[Set up Oberon with Nix](docs/guide.md)** has whole files to paste.
 - **You have a repository already?** The installer and the phone can use it, private ones too: [Following a repository](docs/github.md).
 - **You have NixOS already?** Then you need no ISO: import the flake and set `programs.oberon.enable = true;`. [Oberon on NixOS](docs/nixos.md) has the options.
 
@@ -68,13 +71,13 @@ Good to know: Oberon can't share a disk with Windows, and streaming services wit
 
 Oberon is built on [Umbriel](https://github.com/noctalia-dev/umbriel), the Wayland compositor (the program that puts windows on the screen) from the [Noctalia](https://github.com/noctalia-dev) developers, and it exists because Umbriel is unusually pleasant to build on. Its IPC gives full JSON snapshots of windows, workspaces and outputs, with typed actions and clear errors. Optional config includes let Oberon add workspaces and window rules without touching anyone's config. It ships `umbriel config validate`, which Oberon's CI runs on every config it generates. Its virtual keyboard and pointer follow the same security rules as everything else, and its NixOS module made bundling it straightforward.
 
-Oberon changes nothing inside the compositor. Everything here was possible with what Umbriel already offers, which says a lot about how carefully it was designed. Thank you to everyone working on Umbriel and Noctalia.
+Oberon changes nothing inside the compositor. Everything here was possible with what Umbriel already offers, which says a lot about how carefully it was designed. Thank you to [Lemmy](https://github.com/ItsLemmy), [Lysec](https://github.com/Ly-sec) and everyone else working on Umbriel and Noctalia.
 
 The name comes from Umbriel's neighbour among the moons of Uranus.
 
 ## Credits
 
-Oberon includes the fonts Geist, Geist Mono and Newsreader under the SIL Open Font License (`web/fonts`). The Noctalia palette comes from Noctalia (MIT). The Claude and Vercel styles only take after those sites; Oberon has no connection with Anthropic or Vercel.
+Oberon includes the fonts Geist, Geist Mono and Newsreader under the SIL Open Font License (`web/fonts`). The Noctalia palette comes from Noctalia (MIT). The Claude and Vercel styles only take after those sites; Oberon has no connection with Anthropic or Vercel. The photo of the moon Oberon on the website is from NASA/JPL ([PIA00034](https://science.nasa.gov/photojournal/oberon-at-voyager-closest-approach), Voyager 2, 1986).
 
 ## License
 

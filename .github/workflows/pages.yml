@@ -1,0 +1,56 @@
+# The website, https://omardardery.github.io/oberon: the first page and the
+# guide from docs/guide.md. It needs "GitHub Actions" as the source under
+# Settings > Pages.
+name: Website
+
+on:
+  push:
+    branches: [main]
+    paths: [site/**, docs/**, web/fonts/**, .github/workflows/pages.yml]
+  # CI starts it after a release, for the download button. A run for the release
+  # itself would be on its tag, which may not change the website.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+
+jobs:
+  website:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: site/go.mod
+          cache-dependency-path: site/go.sum
+      - name: The newest release, if there is one
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # 404 means that there is none. Any other error stops here, so that a
+          # bad moment of GitHub's doesn't take the download button away.
+          if ! gh api "repos/$GITHUB_REPOSITORY/releases/latest" > "$RUNNER_TEMP/release.json" 2> "$RUNNER_TEMP/error"; then
+            grep -q "HTTP 404" "$RUNNER_TEMP/error" || { cat "$RUNNER_TEMP/error"; exit 1; }
+            : > "$RUNNER_TEMP/release.json"
+          fi
+      - name: Make the site
+        working-directory: site
+        run: go test ./... && go run . -out "$RUNNER_TEMP/site" -release "$RUNNER_TEMP/release.json"
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/site
+      - id: deploy
+        uses: actions/deploy-pages@v4

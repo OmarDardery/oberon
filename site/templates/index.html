@@ -1,0 +1,51 @@
+{{define "main"}}<main id="main">
+<section class="hero">
+  <figure class="moon">
+    <img src="static/oberon.webp" width="500" height="500" alt="Oberon, a grey moon with bright craters, half in shadow">
+    <figcaption>Oberon, moon of Uranus. Voyager 2, 24 January 1986. Photo: <a href="https://science.nasa.gov/photojournal/oberon-at-voyager-closest-approach">NASA/JPL</a></figcaption>
+  </figure>
+  <div class="intro">
+    <h1>A home server with a big home screen</h1>
+    <p>Oberon runs your services on an old PC or laptop, and shows them as tiles on its screen. Your phone is the remote. You can also use it as a TV or a monitor, with apps and websites that open fullscreen.</p>
+    {{with .Download}}<p class="act"><a class="button" href="{{.URL}}">Download Oberon {{.Version}}</a> <a class="second" href="guide/">Read the guide</a></p>
+    <p class="note">{{.Size}}, for a USB stick.{{with .Sums}} <a href="{{.}}">Checksum</a>{{end}}</p>
+    {{else}}<p class="act"><a class="button" href="guide/">Read the guide</a></p>
+    <p class="note">There is no download yet. It will be here when version 0.1.0 is out.</p>
+    {{end}}
+  </div>
+</section>
+
+<section class="screens" aria-label="Pictures">
+  <figure class="tv"><img src="static/home.webp" width="1366" height="768" alt="The home screen: tiles for a printer, AdGuard, Cockpit, YouTube and the system" loading="lazy"><figcaption>The home screen</figcaption></figure>
+  <figure class="phone"><img src="static/remote.webp" width="440" height="971" alt="The remote on a phone: arrows, OK, Back, Home and volume" loading="lazy"><figcaption>The remote, a page on your phone</figcaption></figure>
+</section>
+
+<section class="paper">
+  <div class="column">
+    <h2>What it does</h2>
+    <dl>
+      <div><dt>Runs your services</dt><dd>Films with Jellyfin, fewer ads with AdGuard Home, a 3D printer with Klipper, and whatever else NixOS has a setting for. Each gets a tile. <a href="guide/#services">How to add one</a></dd></div>
+      <div><dt>Opens apps and websites</dt><dd>Choose from about 2,700 Linux apps on the TV or the phone, or add any address as a tile. They open fullscreen and stay open while you use another.</dd></div>
+      <div><dt>Takes your phone as the remote</dt><dd>Arrows, volume, a touchpad and your phone’s own keyboard. There is nothing to install on the phone.</dd></div>
+      <div><dt>Keeps its setup in files</dt><dd>You can write down what the computer should have, keep it on GitHub, and get the same setup on the next one. You don’t have to: everything on the screen works without it.</dd></div>
+      <div><dt>Updates at night</dt><dd>New versions are used after the next restart. The versions before stay in the start menu for two weeks.</dd></div>
+    </dl>
+
+    <h2>What you need</h2>
+    <p>A PC or laptop with a 64-bit Intel or AMD processor, 4 GB of memory and a disk of 30 GB, and a USB stick of 4 GB. Oberon can’t share a disk with Windows: <strong>installing erases the whole disk that you choose.</strong></p>
+    <p>Netflix and other services with copy protection don’t play in its browser.</p>
+    <p><a href="{{.Repo}}#install-it">Install it, step by step</a></p>
+
+    <h2>Set it up in files</h2>
+    <p>The <a href="guide/">guide</a> has whole files that you can paste, for apps, websites, Steam, Jellyfin, AdGuard Home and a 3D printer. It is written for people who have never used Nix.</p>
+  </div>
+</section>
+
+<section class="thanks">
+  <div class="column">
+    <h2>Thank you, Noctalia</h2>
+    <p>Oberon runs on <a href="https://github.com/noctalia-dev/umbriel">Umbriel</a>, the program that puts its windows on the screen. Umbriel is made by <a href="https://github.com/ItsLemmy">Lemmy</a>, <a href="https://github.com/Ly-sec">Lysec</a> and the other <a href="https://noctalia.dev">Noctalia</a> developers.</p>
+    <p>The name comes from there too. Umbriel is a moon of Uranus, and Oberon is another one, further out.</p>
+  </div>
+</section>
+</main>{{end}}
