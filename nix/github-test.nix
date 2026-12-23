@@ -273,6 +273,34 @@ pkgs.testers.runNixOSTest {
         unchanged()
         home()
         tv.succeed("curl -sk https://github.com | grep 'Not Found'")
+        # The next look leaves that commit alone.
+        store("sync --if-new")
+        unchanged()
+
+    with part("One prepared at night is checked after the start, and kept"):
+        fine = push(config('programs.oberon.title = "Night";'), "night")
+        store("update --later")
+        assert running() == good
+        tv.shutdown()
+        tv.start()
+        home()
+        tv.wait_until_succeeds("test ! -e /var/lib/oberon-store/trial.json", timeout=300 * slow)
+        assert commit() == fine and running() != good, f"{running()} {commit()}"
+        good, last = running(), fine
+
+    with part("A bad one prepared at night is undone, with one restart"):
+        push(config('networking.hosts."127.0.0.9" = [ "github.com" "api.github.com" ];'), "no network at night")
+        store("update --later")
+        tv.shutdown()
+        tv.start()
+        # The TV goes back and restarts by itself, which ends this machine.
+        tv.wait_for_shutdown()
+        tv.start()
+        home()
+        unchanged()
+        tv.succeed("test ! -e /var/lib/oberon-store/trial.json")
+        store("sync --if-new")
+        unchanged()
 
     with part("Without the internet it says so"):
         github.succeed("systemctl stop fake-github dnsmasq")
