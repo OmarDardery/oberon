@@ -10,6 +10,7 @@ The test steers it with files in /run/github:
 
 import json
 import os
+import re
 import ssl
 import subprocess
 import sys
@@ -77,6 +78,9 @@ class Handler(BaseHTTPRequestHandler):
         if token and token not in read("valid").split()[:1]:
             return self.send({"message": "Bad credentials"}, 401)
         path = self.path.split("?")[0]
+        # Without a token, Nix takes the tarball of a public repository from there.
+        if m := re.fullmatch(r"/([^/]+/[^/]+)/archive/([0-9a-z]+)\.tar\.gz", path):
+            path = f"/repos/{m[1]}/tarball/{m[2]}"
         if path.startswith("/repos/OmarDardery/oberon/commits/"):
             return self.send({"sha": OBERON, "commit": {"tree": {"sha": OBERON}}})
         if path.startswith("/repos/OmarDardery/oberon/tarball/"):
