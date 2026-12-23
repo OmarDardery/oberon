@@ -1,8 +1,8 @@
 // Oberon remote service worker. It keeps the remote's own files so the app
 // opens instantly and shows its "can't reach the TV" state when offline.
 // The API is never cached: state and input always go to the daemon.
-const CACHE = 'oberon-remote-v5';
-const SHELL = ['/', '/app.js', '/style.js', '/store.js', '/system.js', '/terminal.js', '/typing.js', '/xterm/xterm.css', '/jobs.js', '/theme.js', '/style.css', '/theme.css', '/icons.js', '/fonts/fonts.css', '/fonts/geist.woff2', '/manifest.json', '/icon.svg', '/icon-192.png', '/icon-512.png'];
+const CACHE = 'oberon-remote-v6';
+const SHELL = ['/', '/app.js', '/style.js', '/store.js', '/system.js', '/terminal.js', '/scripts.js', '/typing.js', '/xterm/xterm.css', '/jobs.js', '/theme.js', '/style.css', '/theme.css', '/icons.js', '/fonts/fonts.css', '/fonts/geist.woff2', '/manifest.json', '/icon.svg', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

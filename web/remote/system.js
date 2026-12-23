@@ -351,11 +351,12 @@ $('import').onsubmit = (e) => {
 
 function showBackup(b) {
   const list = (title, items) => items.length ? `<h4>${title}</h4><ul>${items.map((i) => `<li>${i}</li>`).join('')}</ul>` : '';
-  const news = b.vars.length || b.sites.length || b.style || b.apps.some((a) => !a.have && !a.gone);
+  const news = b.vars.length || b.sites.length || b.scripts.some((s) => !s.config) || b.style || b.apps.some((a) => !a.have && !a.gone);
   $('import-what').innerHTML = `<div class="card"><b>${esc(b.host)}</b><span>${esc(new Date(b.made).toLocaleString())}</span>${b.repo ? `<span>Its config came from ${esc(b.repo)}. That isn’t in the file; choose it under Setup on GitHub.</span>` : ''}</div>`
     + list('Variables', b.vars.map((v) => `<code>${esc(v.name)}</code>${v.app ? ` for ${esc(appName(v.app))}` : ''}${v.replaces ? ', <b>replaces the one here</b>' : ''}`))
     + list('Apps', b.apps.map((a) => esc(a.name) + (a.gone ? ', not in nixpkgs any more' : a.have ? ', already here' : a.unfree ? ', proprietary; importing accepts its licence' : '')))
     + list('Websites', b.sites.map(esc))
+    + list('Scripts', b.scripts.map((s) => esc(s.name) + (s.config ? ', left out; the config has another one of that name' : s.replaces ? ', <b>replaces the one here</b>' : '')))
     + (b.style ? '<h4>Style</h4><p class="muted small"><b>Replaces the style and wallpaper here.</b></p>' : '')
     + (news ? '<button class="btn wide primary" id="import-go">Import this</button>' : '<p class="muted small">Everything in it is on this TV already.</p>');
   $('toast').hidden = true;

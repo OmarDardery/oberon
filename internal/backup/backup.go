@@ -1,6 +1,6 @@
 // Package backup keeps what was added to a TV outside its Nix config in one
-// file, locked with a password: environment variables, apps, websites and the
-// style. The file is in the format of age (age-encryption.org), so `age -d`
+// file, locked with a password: environment variables, apps, websites, scripts
+// and the style. The file is in the format of age (age-encryption.org), so `age -d`
 // opens it too.
 package backup
 
@@ -14,6 +14,8 @@ import (
 	"unicode/utf8"
 
 	"filippo.io/age"
+
+	"github.com/OmarDardery/oberon/internal/scripts"
 )
 
 // Backup is what is in the file.
@@ -29,6 +31,8 @@ type Backup struct {
 	// Apps are packages from nixpkgs.
 	Apps  []string `json:"apps,omitempty"`
 	Sites []Site   `json:"sites,omitempty"`
+	// Scripts have a button on the remote.
+	Scripts []scripts.Script `json:"scripts,omitempty"`
 	// Style is what was changed from the config, and Wallpaper a picture.
 	Style     json.RawMessage `json:"style,omitempty"`
 	Wallpaper []byte          `json:"wallpaper,omitempty"`

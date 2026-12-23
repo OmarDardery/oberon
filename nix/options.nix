@@ -291,6 +291,41 @@ in
 
     environmentFiles = envFiles "an app";
 
+    scripts = mkOption {
+      type = types.attrsOf (types.submodule {
+        options = {
+          name = mkOption {
+            type = types.str;
+            default = "";
+            description = "Name on the button. Default: the ID.";
+          };
+          text = mkOption {
+            type = types.lines;
+            description = ''
+              The script, for bash or for the program that a first line such as
+              `#!/usr/bin/env python3` names. It runs as the TV's user, with
+              `env` and `environmentFiles`, and finds the system's programs. It
+              ends up in the Nix store, where every user can read it.
+            '';
+          };
+          ask = mkOption {
+            type = types.bool;
+            default = false;
+            description = "Whether the remote asks before it runs.";
+          };
+        };
+      });
+      default = { };
+      example.sync-photos = {
+        name = "Sync the photos";
+        text = "rsync -a ~/Pictures/ nas:photos/";
+      };
+      description = ''
+        Scripts with a button on the phone remote, keyed by ID (lowercase
+        letters, digits, dashes). Any paired phone can run them.
+      '';
+    };
+
     style = mkOption {
       type = types.enum styleNames;
       default = "noctalia";
@@ -382,7 +417,7 @@ in
     cfg:
     (pkgs.formats.json { }).generate "oberon-config.json" (
       lib.recursiveUpdate (dropNulls {
-        inherit (cfg) title browser publicURL allowedHosts style styles env;
+        inherit (cfg) title browser publicURL allowedHosts style styles env scripts;
         envFiles = cfg.environmentFiles;
         store = if (cfg.store.enable or false) then { inherit (cfg.store) socket icons system nixpkgs profile flake; } else null;
         terminal = if (cfg.terminal.enable or false) then { inherit (cfg.terminal) socket users; } else null;

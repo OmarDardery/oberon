@@ -63,8 +63,9 @@ Don't also import Umbriel's own NixOS module; Oberon's includes it. If you alrea
 | `apps.<id>.package`, `apps.<id>.program` | none | A nixpkgs package to install and open; its name and picture come from its menu entry |
 | `store.enable` | `false` | Installing apps from the TV and the phone, and [following a repository](github.md); see [Oberon as an operating system](os.md) |
 | `terminal.enable`, `terminal.users` | `false`, `[]` | A [terminal on the phone](#a-terminal-on-the-phone) for the users named here |
+| `scripts.<id>` | `{}` | [Buttons on the phone](#script-buttons) that run a script: `text`, `name`, and `ask` to be asked first |
 | `store.syncEvery` | none | How often to look for a new commit, such as `"15min"` |
-| `env`, `environmentFiles` | none | Environment variables for all apps; each app has them too |
+| `env`, `environmentFiles` | none | Environment variables for all apps and scripts; each app has them too |
 | `user`, `createUser`, `autoLogin` | `tv`, `true`, `true` | The TV user and automatic login |
 
 Icons: printer, cube, cpu, server, globe, terminal, code, play, film, music, tv, chart, shield, camera, gamepad, home, settings, clock, calendar, cloud, folder, mail, book, wifi, moon. Anything else shows its first letter.
@@ -133,6 +134,20 @@ programs.oberon.terminal = {
 The remote's settings then have **Terminal**. It asks for the password that the user has on this machine and opens their shell, with buttons for Esc, Tab, Ctrl, Alt and the arrows, which phone keyboards lack. Closing the page ends the shell and what runs in it, and so does losing the connection or 15 minutes in which nothing happens. For something that takes longer, use `sudo systemd-run COMMAND`. An update of Oberon itself closes the terminal too.
 
 Without `https` the password crosses your network unencrypted. What protects it: [Security](how-it-works.md#security).
+
+## Script buttons
+
+```nix
+programs.oberon.scripts.sync-photos = {
+  name = "Sync the photos";
+  text = "rsync -a ~/Pictures/ nas:photos/";
+  ask = true; # before it runs
+};
+```
+
+It is a button under **Apps › Scripts** on the phone, which shows whether it worked and the end of what it wrote. With `store.enable` you can also add scripts there, with the PIN.
+
+A script is for bash, unless its first line names another program, such as `#!/usr/bin/env python3`. It runs as the TV's user in their home folder and gets the environment variables for all apps. For a password, use one of those (`environmentFiles`, or **Settings › Environment variables** on the phone), not the script. Who may do what: [Security](how-it-works.md#security).
 
 ## Command line
 

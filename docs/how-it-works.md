@@ -36,18 +36,25 @@
 
 A program that opens its terminal by name, such as `screen`, can't in there, as after any `su`.
 
+**Script buttons.** A script runs as the TV's user, never as root, and can do on the TV what that user can.
+
+- Any paired phone can run and stop the scripts that are there, and see what they wrote. Don't make one for what a guest shouldn't do.
+- Adding, changing, removing or reading one takes the PIN, so a paired phone alone can't bring its own. Those in the config can't be changed from a phone.
+- A script runs once at a time. **Stop** ends it with everything it started; so does a restart of Oberon. What a script leaves running when it ends by itself goes on, such as an app that it opened.
+- The log has every run with the phone's name, and not what the script wrote.
+
 **On the machine.** The home screen browser gets a one-time token on its command line, which other local users could read, and swaps it at once for a session token that only works from this machine. The local socket is owner-only. Virtual input cannot approve Umbriel's permission prompts, by Umbriel's own design.
 
 A paired phone can also type and press keys in the browser. So that this doesn't reach the TV's files, the NixOS module turns off Chromium's developer tools, its file dialogs and `file://` addresses (`programs.oberon.restrictBrowser`). This doesn't cover Firefox.
 
 ## What is tested
 
-- `go test ./...`: config, the Umbriel client against a fake socket, the Wayland wire protocol against a fake compositor (including long mixed-script text and a compositor that stops answering), pairing limits, host checks, the contrast of every style and of palettes from difficult wallpapers, style overrides and resets, what a phone may send, installing apps (failures, power cuts, edits in the middle, wrong PINs), the installer's choice of disk, the HTTP and WebSocket API, website shortcuts, window placement, and the daemon's idle timers, screensaver, holds, views, app opening and restart after a compositor crash.
+- `go test ./...`: config, the Umbriel client against a fake socket, the Wayland wire protocol against a fake compositor (including long mixed-script text and a compositor that stops answering), pairing limits, host checks, the contrast of every style and of palettes from difficult wallpapers, style overrides and resets, scripts (output, stopping, changes of the config), what a phone may send, installing apps (failures, power cuts, edits in the middle, wrong PINs), the installer's choice of disk, the HTTP and WebSocket API, website shortcuts, window placement, and the daemon's idle timers, screensaver, holds, views, app opening and restart after a compositor crash.
 - `nix flake check`:
   - `virtual-input`: a headless wlroots compositor (sway) with `wev` receives "Hi é", Ctrl+V, Enter, pointer motion, a click and a scroll from Oberon, and its idle notifications fire and end on a key press. Then every ASCII character, other languages and Ctrl+A go into a text field in a real Chromium;
   - `module-config`: the module's config passes `oberon check`, the session's Umbriel config passes the pinned Umbriel's `umbriel config validate`, and the daemon's PATH finds system packages;
   - `https-config`: the HTTPS option sets up nginx and the certificate, keeps tokens out of the log, and refuses a DNS token in the Nix store;
-  - `pages`: in a headless Chromium, the remote's page at phone size (the website form, typing the way Android keyboards compose words, style and wallpaper), the terminal, the app store on the phone and on the TV with keys only, and the installer from the first question to the last;
+  - `pages`: in a headless Chromium, the remote's page at phone size (the website form, typing the way Android keyboards compose words, style and wallpaper), the terminal, script buttons, the app store on the phone and on the TV with keys only, and the installer from the first question to the last;
   - `catalog`: every app in the list is in the pinned nixpkgs;
   - `guide`: every example in [the guide](guide.md) (also in `docs/examples`) is evaluated with the whole system, alone and all together;
   - `guide-services`: the guide's printer, Jellyfin and AdGuard Home start in a virtual machine and answer. There is no printer in it;

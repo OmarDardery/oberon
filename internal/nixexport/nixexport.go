@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/OmarDardery/oberon/internal/style"
 )
@@ -41,11 +42,18 @@ type Site struct {
 	Order               int
 }
 
+// Script is a script with a button on the remote.
+type Script struct {
+	ID, Name, Text string
+	Ask            bool
+}
+
 // TV is what was added.
 type TV struct {
-	Apps  []App
-	Sites []Site
-	Style []style.Setting
+	Apps    []App
+	Sites   []Site
+	Scripts []Script
+	Style   []style.Setting
 	// Picture is the name of the wallpaper's file, for style.File.
 	Picture string
 }
@@ -54,10 +62,11 @@ type TV struct {
 type line struct{ heading, key, text string }
 
 const (
-	appsHeading  = "  # Apps. A name after “pkgs.” is one from https://search.nixos.org/packages"
-	sitesHeading = "  # Websites"
-	styleHeading = "  # The look"
-	restHeading  = "  # Notes"
+	appsHeading    = "  # Apps. A name after “pkgs.” is one from https://search.nixos.org/packages"
+	sitesHeading   = "  # Websites"
+	scriptsHeading = "  # Scripts with a button on the remote"
+	styleHeading   = "  # The look"
+	restHeading    = "  # Notes"
 )
 
 func (tv TV) lines() []line {
@@ -84,6 +93,13 @@ func (tv TV) lines() []line {
 	for _, s := range tv.Sites {
 		set(sitesHeading, "programs.oberon.apps."+attr(s.ID), fmt.Sprintf("{ name = %s; url = %s; icon = %s; order = %d; startOnBoot = false; }",
 			String(s.Name), String(s.URL), String(s.Icon), s.Order), "")
+	}
+	for _, s := range tv.Scripts {
+		ask := ""
+		if s.Ask {
+			ask = " ask = true;"
+		}
+		set(scriptsHeading, "programs.oberon.scripts."+attr(s.ID), fmt.Sprintf("{ name = %s;%s text = %s; }", String(s.Name), ask, String(s.Text)), "")
 	}
 	for _, s := range tv.Style {
 		v := "null"
@@ -216,6 +232,30 @@ func Secrets(code string) []int {
 	}
 	return out
 }
+
+// A value that starts with $ comes from somewhere else.
+var secretText = regexp.MustCompile(`(?i)` + strings.Join([]string{
+	`(passw(or)?d|secret|token|psk|api[_-]?key|private[_-]?key)[a-z0-9_-]*["']?\s*[=:]\s*["']?[^\s$"'|&;)]`,
+	`-[a-z-]*(passw(or)?d|secret|token|api-?key)[a-z-]*\s+["']?[^\s$"'|&;)-]`,
+	`authorization["']?\s*[=:]\s*["']?(basic|bearer|token)\s+["']?[^\s$"']`,
+	`\s(-u|--user)\s*["']?[^\s:$"']+:[^\s$"']`,
+	`https?://[^/\s:@$]+:[^/\s@$]+@`,
+	`-----BEGIN [A-Z ]*PRIVATE KEY`,
+}, "|"))
+
+// SecretScript reports whether a script seems to hold a password or a key.
+func SecretScript(text string) bool {
+	text = namesFile.ReplaceAllString(text, "")
+	return secretText.MatchString(text) || slices.ContainsFunc(strings.FieldsFunc(text, func(r rune) bool {
+		return unicode.IsSpace(r) || strings.ContainsRune(`"'=:,;()`, r)
+	}), func(w string) bool { return keyLike.MatchString(w) })
+}
+
+// namesFile is the name of a setting that says where a password is.
+var namesFile = regexp.MustCompile(`(?i)[a-z0-9_-]+[_-]file\b`)
+
+// keyLike is the start of keys that services give out.
+var keyLike = regexp.MustCompile(`^(gh[a-z]_|github_pat_|glpat-|sk-|xox[a-z]-|AKIA|eyJ)[A-Za-z0-9_.-]{12,}`)
 
 var (
 	secretParam = regexp.MustCompile(`(?i)passw|pwd|^pass$|secret|token|jwt|session|auth$|^code$|key$|^sig`)

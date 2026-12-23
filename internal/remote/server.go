@@ -246,6 +246,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/apps/{id}/{action}", s.need(Remote, s.appAction))
 	s.mux.HandleFunc("GET /api/terminal", s.need(Remote, s.terminal))
 	s.storeRoutes()
+	s.scriptRoutes()
 	s.mux.HandleFunc("POST /api/shortcuts", s.need(Remote, s.addShortcut))
 	s.mux.HandleFunc("DELETE /api/shortcuts/{id}", s.need(Remote, s.removeShortcut))
 	s.mux.HandleFunc("GET /api/style", s.need(Remote, s.style))

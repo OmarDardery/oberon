@@ -389,11 +389,17 @@ pkgs.testers.runNixOSTest {
         s = json.loads(api("GET", "state", ""))
         # The state has the address of a site added on the TV, for editing it.
         declared = json.loads(tv.succeed("cat /etc/oberon/config.json"))["apps"]
-        return [(a["id"], a["name"], a.get("url") or declared.get(a["id"], {}).get("url")) for a in s["apps"]], s["style"]["id"], s["style"]["rev"]
+        return [(a["id"], a["name"], a.get("url") or declared.get(a["id"], {}).get("url")) for a in s["apps"]], [(x["id"], x["name"], x.get("ask")) for x in s.get("scripts", [])], s["style"]["id"], s["style"]["rev"]
 
     def added():
         s = json.loads(api("GET", "state", ""))
-        return [a["id"] for a in s["apps"] if a.get("installed") or a.get("shortcut")] + ["style"] * s["style"]["overridden"]
+        return [a["id"] for a in s["apps"] if a.get("installed") or a.get("shortcut")] + [x["id"] for x in s.get("scripts", []) if not x.get("config")] + ["style"] * s["style"]["overridden"]
+
+    def runs():
+        "What the script says, wherever it comes from."
+        api("POST", "scripts/run", '{"id": "who"}')
+        tv.wait_until_succeeds(f"{TV} curl -sS --unix-socket /run/user/$(id -u tv)/oberon.sock http://localhost/api/state | grep '\"last\":\"ok\"'", timeout=30 * slow)
+        return json.loads(api("GET", "scripts/who/output", ""))["output"]
 
     with part("An export has what was added on the TV"):
         api("POST", "shortcuts", '{"name": "News", "url": "http://localhost/news", "icon": "globe"}')
@@ -401,9 +407,14 @@ pkgs.testers.runNixOSTest {
         api("PUT", "wallpaper", "@${self}/internal/style/wallpaper.jpg")
         api("PATCH", "style", '{"style": "claude", "tune": {"for": "claude", "roundness": 30}, "dim": 40}')
         api("POST", "env", '{"app": "", "name": "API_KEY", "value": "s3cret", "pin": "2468"}')
+        # What Nix could take for its own: a dollar sign, quotes and new lines.
+        script = json.dumps({"name": "Who", "text": 'x=me\nif true; then\n\techo "It is ''${x} $(id -un) in $PWD, $API_KEY"\nfi', "ask": True, "pin": "2468"})
+        tv.succeed(f"echo {base64.b64encode(script.encode()).decode()} | base64 -d > /tmp/script.json && chmod 644 /tmp/script.json")
+        api("POST", "scripts/save", "@/tmp/script.json")
+        assert runs() == "It is me tv in /home/tv, s3cret"
         mine = setup()
         print(mine, added())
-        assert added() == ["galculator", "web-news", "web-a-film", "style"], added()
+        assert added() == ["galculator", "web-news", "web-a-film", "who", "style"], added()
         export = json.loads(api("POST", "export", '{"pin": "2468"}'))
         assert export["whole"] and export["files"] == ["configuration.nix", "flake.nix", "tv-wallpaper.jpg", "tv.nix"], export["files"]
         assert "API_KEY" in " ".join(export["notes"])
@@ -425,6 +436,7 @@ pkgs.testers.runNixOSTest {
         tv.wait_until_succeeds(f"{TV} oberon status | grep web-news", timeout=60 * slow)
         assert setup() == mine, f"{setup()} {mine}"
         assert added() == [], added()
+        assert runs() == "It is me tv in /home/tv, s3cret"
         tv.screenshot("tv-follows-export")
 
     with part("What is added later goes into the same file"):

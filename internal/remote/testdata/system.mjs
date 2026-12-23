@@ -127,6 +127,8 @@ await choose('tv.age', 'correct horse');
 await has('replaces the one here', '#import-what');
 await has('VLC', '#import-what');
 await has('News', '#import-what');
+await has('Changed, replaces the one here', '#import-what');
+if (await js(`document.getElementById('import-what').textContent.includes('Same')`)) throw new Error('it lists a script that is the same');
 await shot('phone-backup-1');
 await done('looked');
 await click('#import-go');

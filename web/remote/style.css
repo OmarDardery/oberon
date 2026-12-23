@@ -220,6 +220,22 @@ a.btn { color: var(--text); display: block; text-align: center; text-decoration:
 .copy { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; }
 code { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .code-show { font: 600 34px var(--mono); letter-spacing: .06em; text-align: center; padding: 8px 0; user-select: text; -webkit-user-select: text; }
+/* Scripts */
+#scripts { margin: 0; }
+#scripts h3 { margin: 6px 0 0; font-family: var(--heading); font-weight: var(--heading-weight); letter-spacing: var(--heading-tracking); font-size: 20px; }
+#scripts .apps { padding: 0; color: inherit; font-size: inherit; }
+#scripts .what { background: none; border: 0; padding: 0; color: inherit; font: inherit; text-align: left; min-width: 0; }
+#scripts .st.bad { color: var(--error); }
+.script-out {
+  grid-column: 1 / -1; margin: 0; padding: 10px; max-height: 40dvh; overflow: auto; background: var(--background);
+  border-radius: calc(12px * var(--round)); font: 12px/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere;
+  user-select: text; -webkit-user-select: text;
+}
+#script-close { margin-left: auto; }
+#script-text {
+  font: 14px/1.45 var(--mono); color: var(--text); background: var(--surface); border: 1px solid var(--line); min-width: 0; resize: vertical;
+  border-radius: calc(17px * var(--round)); padding: 12px; user-select: text; -webkit-user-select: text;
+}
 /* Terminal. Its height follows the phone's keyboard, see terminal.js. */
 .sheet.full { height: 100dvh; max-height: none; top: 0; bottom: auto; border-radius: 0; align-content: start; grid-template-rows: auto 1fr; overflow: hidden; }
 #term-close { margin-left: auto; }
