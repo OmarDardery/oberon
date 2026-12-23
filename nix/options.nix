@@ -385,6 +385,7 @@ in
         inherit (cfg) title browser publicURL allowedHosts style styles env;
         envFiles = cfg.environmentFiles;
         store = if (cfg.store.enable or false) then { inherit (cfg.store) socket icons system nixpkgs profile flake; } else null;
+        terminal = if (cfg.terminal.enable or false) then { inherit (cfg.terminal) socket users; } else null;
         # The daemon restarts for a new config when one of these changed.
         build = "${cfg.package} ${toString cfg.extraPackages}";
         wallpaper = {

@@ -1,0 +1,1 @@
+[xterm.js](https://github.com/xtermjs/xterm.js) draws the terminal in the remote. These are the built files of `@xterm/xterm` 6.0.0 and `@xterm/addon-fit` 0.11.0 from npm, without the line that names their source map. To update them, take `lib/*.js`, `css/xterm.css` and `LICENSE` from newer packages and run the `pages` check.

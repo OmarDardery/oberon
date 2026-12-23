@@ -2,6 +2,7 @@ package remote
 
 import (
 	"bufio"
+	"context"
 	"crypto/sha1"
 	"encoding/base64"
 	"encoding/binary"
@@ -28,6 +29,8 @@ type wsConn struct {
 	c  net.Conn
 	r  *bufio.Reader
 	mu sync.Mutex
+	// patience is how long the other end may say nothing, not even to a ping.
+	patience time.Duration
 }
 
 func headerHas(h http.Header, name, token string) bool {
@@ -73,7 +76,7 @@ func upgrade(w http.ResponseWriter, r *http.Request) (*wsConn, error) {
 		conn.Close()
 		return nil, err
 	}
-	return &wsConn{c: conn, r: brw.Reader}, nil
+	return &wsConn{c: conn, r: brw.Reader, patience: 2 * time.Minute}, nil
 }
 
 // Read returns the next text or binary message. It answers pings and returns
@@ -81,7 +84,7 @@ func upgrade(w http.ResponseWriter, r *http.Request) (*wsConn, error) {
 func (ws *wsConn) Read() ([]byte, error) {
 	var msg []byte
 	for {
-		_ = ws.c.SetReadDeadline(time.Now().Add(2 * time.Minute))
+		_ = ws.c.SetReadDeadline(time.Now().Add(ws.patience))
 		fin, op, payload, err := ws.readFrame()
 		if err != nil {
 			return nil, err
@@ -160,8 +163,28 @@ func (ws *wsConn) readFrame() (fin bool, op byte, payload []byte, err error) {
 // read deadline in Read.
 func (ws *wsConn) Ping() error { return ws.write(0x9, nil) }
 
+// keepAlive pings until ctx ends or the connection is gone.
+func (ws *wsConn) keepAlive(ctx context.Context, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if ws.Ping() != nil {
+				ws.Close()
+				return
+			}
+		}
+	}
+}
+
 // WriteText sends a text frame.
 func (ws *wsConn) WriteText(b []byte) error { return ws.write(0x1, b) }
+
+// WriteBinary sends a binary frame.
+func (ws *wsConn) WriteBinary(b []byte) error { return ws.write(0x2, b) }
 
 func (ws *wsConn) write(op byte, payload []byte) error {
 	ws.mu.Lock()

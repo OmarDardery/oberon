@@ -62,6 +62,7 @@ Don't also import Umbriel's own NixOS module; Oberon's includes it. If you alrea
 | `screen.dimCommand` | none | Runs when the screen-off timer fires during a hold, for example `[ "brightnessctl" "set" "30%" ]` |
 | `apps.<id>.package`, `apps.<id>.program` | none | A nixpkgs package to install and open; its name and picture come from its menu entry |
 | `store.enable` | `false` | Installing apps from the TV and the phone, and [following a repository](github.md); see [Oberon as an operating system](os.md) |
+| `terminal.enable`, `terminal.users` | `false`, `[]` | A [terminal on the phone](#a-terminal-on-the-phone) for the users named here |
 | `store.syncEvery` | none | How often to look for a new commit, such as `"15min"` |
 | `env`, `environmentFiles` | none | Environment variables for all apps; each app has them too |
 | `user`, `createUser`, `autoLogin` | `tv`, `true`, `true` | The TV user and automatic login |
@@ -119,6 +120,19 @@ security.acme.defaults.email = "you@example.com";
 ```
 
 This runs nginx in front of Oberon. It works on every phone with no setup on the phone. The cost is that you need a domain on a DNS provider that lego supports (Cloudflare and many others), and some routers block DNS answers that point to private addresses. The other option, your own certificate authority, needs no domain but means installing a certificate on every phone.
+
+## A terminal on the phone
+
+```nix
+programs.oberon.terminal = {
+  enable = true;
+  users = [ "admin" ];
+};
+```
+
+The remote's settings then have **Terminal**. It asks for the password that the user has on this machine and opens their shell, with buttons for Esc, Tab, Ctrl, Alt and the arrows, which phone keyboards lack. Closing the page ends the shell and what runs in it, and so does losing the connection or 15 minutes in which nothing happens. For something that takes longer, use `sudo systemd-run COMMAND`. An update of Oberon itself closes the terminal too.
+
+Without `https` the password crosses your network unencrypted. What protects it: [Security](how-it-works.md#security).
 
 ## Command line
 

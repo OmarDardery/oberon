@@ -19,6 +19,7 @@ import (
 	"github.com/OmarDardery/oberon/internal/profile"
 	"github.com/OmarDardery/oberon/internal/sock"
 	"github.com/OmarDardery/oberon/internal/source"
+	"github.com/OmarDardery/oberon/internal/tries"
 )
 
 // fakeSys stands for a machine. Its systems are the text of the files they
@@ -419,7 +420,7 @@ func TestPIN(t *testing.T) {
 	if err := p.Set("1234"); err != nil {
 		t.Fatal(err)
 	}
-	for range pinTries {
+	for range tries.Most {
 		if err := p.Check("9999"); !errors.Is(err, ErrPIN) {
 			t.Fatal(err)
 		}
@@ -428,7 +429,7 @@ func TestPIN(t *testing.T) {
 	if err := NewPIN(p.path).Check("1234"); !errors.Is(err, ErrPIN) {
 		t.Fatal("not locked")
 	}
-	now = now.Add(pinLock + time.Second)
+	now = now.Add(tries.Wait + time.Second)
 	if err := p.Check("1234"); err != nil {
 		t.Fatal(err)
 	}
@@ -582,7 +583,7 @@ func TestPINWaitGrows(t *testing.T) {
 	}
 	lock := func(wait time.Duration) {
 		t.Helper()
-		for range pinTries {
+		for range tries.Most {
 			p.Check("0000")
 		}
 		now = now.Add(wait - time.Minute)
@@ -598,10 +599,10 @@ func TestPINWaitGrows(t *testing.T) {
 	f, _ := p.read()
 	f.Locks = 100
 	p.write(f)
-	for range pinTries {
+	for range tries.Most {
 		p.Check("0000")
 	}
-	now = now.Add(pinLockMost + time.Second)
+	now = now.Add(tries.WaitMost + time.Second)
 	if err := p.Check("1234"); err != nil {
 		t.Fatal("more than a day", err)
 	}

@@ -9,6 +9,8 @@ import { initStyle, styleChanged } from './style.js';
 import { appIcon } from './jobs.js';
 import { initStore, removeApp, storeChanged } from './store.js';
 import { initSystem, systemChanged } from './system.js';
+import { closeTerminal, initTerminal, terminalChanged } from './terminal.js';
+import { typing } from './typing.js';
 
 const $ = (id) => document.getElementById(id);
 let token = localStorage.getItem('oberon-token') || '';
@@ -81,6 +83,7 @@ function forget() {
   clearTimeout(offlineTimer);
   if (events) events.close();
   if (ws) ws.close();
+  closeTerminal();
   showPair();
 }
 
@@ -239,6 +242,7 @@ function render() {
   styleChanged(state.style);
   storeChanged(state);
   systemChanged(state);
+  terminalChanged(state);
   $('tv-title').textContent = state.title || 'Oberon';
   const showing = state.apps.find((a) => a.showing);
   let now = showing ? showing.name : state.view === 'home' ? 'Home' : 'Something else';
@@ -481,33 +485,21 @@ for (const [id, t] of [['lclick', 'click'], ['rclick', 'rclick']]) {
 
 // ---------- Keyboard ----------
 //
-// "Type as I go" compares the field with what the TV already has and sends the
-// difference: Backspaces for what went away, then the new text. That works on
-// phone keyboards, which report a word while it is still being composed,
-// correct it afterwards, and send no reliable key events. The field starts
-// with a space, so a Backspace in an otherwise empty field still shows up.
+// "Type as I go" sends the difference to what the TV already has, see
+// typing.js. Otherwise the text goes out with Send or Enter.
 
 const kb = $('kb');
 const input = $('kb-input');
-const SENTINEL = ' ';
-let composing = false;
-let sent = ''; // what the TV has of the field's text
-
-function live() {
-  return $('kb-live').checked;
-}
-
-function resetInput() {
-  sent = '';
-  if (live()) {
-    input.value = SENTINEL;
-    input.setSelectionRange(1, 1);
-  }
-}
+const live = () => $('kb-live').checked;
+const field = typing(input, {
+  text: (s) => send({ t: 'text', s }),
+  backspace: () => key('backspace'),
+  enter: () => key('enter'),
+}, live);
 
 $('kb-open').onclick = () => {
   kb.hidden = false;
-  resetInput();
+  field.reset();
   $('kb-send').hidden = live();
   input.focus();
 };
@@ -516,81 +508,20 @@ $('kb-close').onclick = () => {
   kb.hidden = true;
 };
 $('kb-live').onchange = () => {
-  sent = '';
-  input.value = live() ? SENTINEL : '';
+  input.value = '';
+  field.reset();
   $('kb-send').hidden = live();
   input.focus();
 };
 
-input.addEventListener('compositionstart', () => (composing = true));
-input.addEventListener('compositionend', () => {
-  composing = false;
-  diff();
-});
-input.addEventListener('input', diff);
-input.addEventListener('keydown', (e) => {
-  if (!live() || e.isComposing) return;
-  if (e.key === 'Enter') {
-    e.preventDefault();
-    finishTyping('enter');
-    key('enter');
-  }
-});
-
-function diff() {
-  if (!live()) return;
-  const v = input.value;
-  if (!v.startsWith(SENTINEL)) {
-    // The leading space was deleted. With no text left that is one
-    // Backspace; otherwise the keyboard replaced the whole field.
-    if (!v && !sent) key('backspace');
-    else sendDiff(v);
-    if (!composing) resetInput();
-    return;
-  }
-  sendDiff(v.slice(SENTINEL.length));
-  // Start afresh between words, so the field doesn't grow without end. Not
-  // during a composition: the keyboard would lose track of its word.
-  if (!composing && /\s$/.test(sent)) resetInput();
-}
-
-function sendDiff(text) {
-  const old = Array.from(sent);
-  const now = Array.from(text);
-  let same = 0;
-  while (same < old.length && same < now.length && old[same] === now[same]) same++;
-  for (let i = same; i < old.length; i++) key('backspace');
-  now
-    .slice(same)
-    .join('')
-    .split('\n')
-    .forEach((part, i) => {
-      if (i > 0) key('enter');
-      if (part) send({ t: 'text', s: part });
-    });
-  sent = text;
-}
-
 // finishTyping runs before the sheet's own keys, which act on the TV and not
 // on this field: everything typed so far goes out first.
 function finishTyping(k) {
-  if (!live()) {
-    if (k === 'enter' && input.value) {
-      send({ t: 'text', s: input.value });
-      input.value = '';
-    }
-    return;
+  if (live()) field.finish();
+  else if (k === 'enter' && input.value) {
+    send({ t: 'text', s: input.value });
+    input.value = '';
   }
-  diff();
-  if (composing) {
-    // Leaving the field is the only way to end the keyboard's composition.
-    input.blur();
-    composing = false;
-    resetInput();
-    input.focus();
-    return;
-  }
-  resetInput();
 }
 
 $('kb-send').onclick = () => {
@@ -710,6 +641,7 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
 initStyle({ api, toast, getToken: () => token });
 initStore({ api, toast, getToken: () => token, openApp: (id) => send({ t: 'open', id }) });
 initSystem({ api, toast });
+initTerminal({ buzz, getToken: () => token });
 
 // ---------- Boot ----------
 

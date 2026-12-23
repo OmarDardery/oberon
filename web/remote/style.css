@@ -220,6 +220,18 @@ a.btn { color: var(--text); display: block; text-align: center; text-decoration:
 .copy { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; }
 code { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .code-show { font: 600 34px var(--mono); letter-spacing: .06em; text-align: center; padding: 8px 0; user-select: text; -webkit-user-select: text; }
+/* Terminal. Its height follows the phone's keyboard, see terminal.js. */
+.sheet.full { height: 100dvh; max-height: none; top: 0; bottom: auto; border-radius: 0; align-content: start; grid-template-rows: auto 1fr; overflow: hidden; }
+#term-close { margin-left: auto; }
+#term-login { align-content: start; }
+#term-shell { display: grid; grid-template-rows: 1fr auto auto; gap: 8px; min-height: 0; min-width: 0; }
+#term-screen { min-height: 0; overflow: hidden; background: var(--background); touch-action: none; }
+#term-keys .btn { padding: 9px 13px; }
+#term-keys .btn[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+#term-in {
+  width: 100%; font: 16px var(--mono); color: var(--text); background: var(--surface); border: 1px solid var(--line);
+  border-radius: calc(17px * var(--round)); padding: 10px; resize: none; user-select: text; -webkit-user-select: text;
+}
 .job {
   position: sticky; bottom: 49px; z-index: 6; background: var(--raised); border-top: 1px solid var(--line);
   padding: 10px 16px 12px; font-size: 14px;

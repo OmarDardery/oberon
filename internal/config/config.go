@@ -75,6 +75,8 @@ type Config struct {
 	EnvFiles []string          `json:"envFiles"`
 	// Store is the app installer.
 	Store Store `json:"store"`
+	// Terminal is the shell on the phone.
+	Terminal Terminal `json:"terminal"`
 	// Build names the programs this config belongs to. When it changes, the
 	// daemon has to start again to use the config, see Reload.
 	Build string `json:"build"`
@@ -103,6 +105,14 @@ type Store struct {
 	Flake string `json:"flake"`
 	// Profile is the Nix profile that the service installs apps into.
 	Profile string `json:"profile"`
+}
+
+// Terminal config: how the daemon reaches the service that logs people in.
+type Terminal struct {
+	// Socket is the service's socket. Empty turns the terminal off.
+	Socket string `json:"socket"`
+	// Users are the ones who may log in. The service checks that itself.
+	Users []string `json:"users"`
 }
 
 // Wallpaper config. The remote can replace both values.

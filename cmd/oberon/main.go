@@ -78,6 +78,8 @@ func main() {
 		err = runStore(args)
 	case "store-service":
 		err = runStoreService(args)
+	case "terminal-service":
+		err = runTerminalService(args)
 	case "installer":
 		err = runInstaller(args)
 	case "version", "--version":
