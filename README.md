@@ -75,3 +75,7 @@ The name comes from Umbriel's neighbour among the moons of Uranus.
 ## Credits
 
 Oberon includes the fonts Geist, Geist Mono and Newsreader under the SIL Open Font License (`web/fonts`). The Noctalia palette comes from Noctalia (MIT). The Claude and Vercel styles only take after those sites; Oberon has no connection with Anthropic or Vercel.
+
+## License
+
+Copyright (C) 2026 Omar El Dardery. Oberon is free software under the [GNU Affero General Public License, version 3](LICENSE).
