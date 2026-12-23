@@ -142,13 +142,7 @@ services.tailscale.enable = true;                           # reach the TV from 
 services.jellyfin = { enable = true; openFirewall = true; }; # a media server on the same machine
 ```
 
-Some apps need both, a setting and a tile. Steam is one:
-
-```nix
-nixpkgs.config.allowUnfree = true;
-programs.steam.enable = true;
-programs.oberon.apps.steam.package = pkgs.steam;
-```
+Some apps need both, a setting and a tile. [Set up Oberon with Nix](guide.md) has whole files for [Steam](guide.md#steam), [a 3D printer](guide.md#a-3d-printer), [other services](guide.md#services) and [a program from your own flake](guide.md#something-from-your-own-flake).
 
 **A password or a key** never goes into these files as it is, not even in a private repository: every program on the TV can read a config. Set it on the phone under **Settings › Environment variables**, or see [Secrets](github.md#secrets).
 

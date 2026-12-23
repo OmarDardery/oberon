@@ -37,6 +37,7 @@
         in
         nixpkgs.lib.unique (all self);
       installer = import ./nix/installer.nix { inherit nixpkgs self lock; umbriel = umbrielFor; };
+      guideFor = pkgs: import ./nix/guide.nix { inherit pkgs self; };
       homeModule =
         { pkgs, ... }@args: import ./nix/home-module.nix { package = packageFor pkgs; } args;
     in
@@ -260,6 +261,10 @@
             inherit pkgs;
             module = self.nixosModules.default;
           };
+          # The examples in docs/guide.md: all of them evaluate, and the
+          # services start in a virtual machine.
+          guide = (guideFor pkgs).check;
+          guide-services = (guideFor pkgs).services;
           # Installs from the ISO on an empty computer, and gets an app.
           install-efi = import ./nix/install-test.nix { inherit pkgs installer; efi = true; };
           # A config in a private repository, on a stand-in for GitHub.
