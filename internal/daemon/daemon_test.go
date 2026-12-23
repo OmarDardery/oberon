@@ -185,6 +185,8 @@ func TestStopShowingAppGoesHome(t *testing.T) {
 
 func TestOwnerCacheIsPruned(t *testing.T) {
 	d, _ := newTest(t, "")
+	// On its own workspace, so nothing moves it in the background.
+	event(d, "workspaces", `[{"id":"1","name":"app-tv"}]`)
 	event(d, "windows", `[{"id":"w1","app_id":"oberon.tv","pid":0,"workspace":"1"}]`)
 	if _, ok := d.windowFor("tv"); !ok {
 		t.Fatal("window not found")
