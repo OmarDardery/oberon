@@ -143,17 +143,29 @@ func Join(ctx context.Context, ssid, password string) error {
 	if password != "" && (len(password) < 8 || len(password) > 64) {
 		return errors.New("a Wi-Fi password has at least 8 characters")
 	}
-	// An old profile with another password would be used again.
-	_, _ = run(ctx, "connection", "delete", "id", ssid)
+	// An old profile with another password would be used again. Put it out of
+	// the way, and bring it back if the new password doesn't work.
+	old := ssid + " (before)"
+	_, renamed := run(ctx, "connection", "modify", "id", ssid, "connection.id", old, "802-11-wireless.ssid", "oberon-before", "connection.autoconnect", "no")
 	args := []string{"--wait", "45", "device", "wifi", "connect", ssid}
 	if password != "" {
 		args = append(args, "password", password)
 	}
 	_, err := run(ctx, args...)
 	if err == nil {
+		if renamed == nil {
+			_, _ = run(ctx, "connection", "delete", "id", old)
+		}
 		return nil
 	}
-	_, _ = run(ctx, "connection", "delete", "id", ssid)
+	// The request may be over by now; this has to happen anyway.
+	back, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+	defer cancel()
+	_, _ = run(back, "connection", "delete", "id", ssid)
+	if renamed == nil {
+		_, _ = run(back, "connection", "modify", "id", old, "connection.id", ssid, "802-11-wireless.ssid", ssid, "connection.autoconnect", "yes")
+		_, _ = run(back, "connection", "up", "id", ssid)
+	}
 	switch msg := err.Error(); {
 	case strings.Contains(msg, "Secrets were required"), strings.Contains(msg, "802-11-wireless-security"):
 		return errors.New("the password isn’t right")

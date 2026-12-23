@@ -228,6 +228,9 @@
                   *) echo "oberon.service PATH lacks the system profile"; exit 1 ;;
                 esac
                 test -x ${nixos.config.system.path}/bin/foot
+                # A paired phone can't get at files through the browser.
+                test "$(jq -c '[.DeveloperToolsAvailability, .AllowFileSelectionDialogs, .URLBlocklist]' \
+                  ${etc."chromium/policies/managed/extra.json".source})" = '[2,false,["file://*"]]'
                 test "${toString nixos.config.systemd.user.services.oberon.unitConfig.StartLimitIntervalSec}" = "0"
                 # One shortcut include, so Umbriel doesn't warn about a duplicate.
                 test "$(grep -c umbriel-shortcuts.toml ${etc."oberon/umbriel.toml".source})" = 1

@@ -59,6 +59,8 @@ type Daemon struct {
 	vars  *env.Added
 	// settled is false until what the config has taken over is forgotten here.
 	settled atomic.Bool
+	// listMu keeps one change of the websites at a time, list and file.
+	listMu sync.Mutex
 	// ReadConfig reads the config again, with the installed apps.
 	ReadConfig func() (*config.Config, error)
 

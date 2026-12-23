@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/big"
 	"os"
 	"slices"
@@ -63,8 +64,8 @@ const (
 	// MaxCodeFailures wrong guesses throw the current code away.
 	MaxCodeFailures = 10
 	// MaxGlobalFailures wrong codes from all addresses within an hour lock
-	// pairing for everyone for LockoutPeriod: at most 30 guesses an hour at
-	// a 6-digit code.
+	// pairing for everyone until the oldest is an hour old, and for at least
+	// LockoutPeriod: at most 30 guesses an hour at a 6-digit code.
 	MaxGlobalFailures = 30
 	// StartCooldown: a new code within this time returns the current one.
 	StartCooldown = 5 * time.Second
@@ -95,7 +96,11 @@ func LoadTokens(path string) (*Tokens, error) {
 		return nil, err
 	}
 	if err := json.Unmarshal(data, &t.entries); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		// The phones can pair again; a TV that doesn't start can't be
+		// mended from the sofa.
+		slog.Warn("the list of paired phones is damaged; starting without", "moved to", path+".damaged", "err", err)
+		t.entries = nil
+		return t, os.Rename(path, path+".damaged")
 	}
 	return t, nil
 }
@@ -225,9 +230,9 @@ func (t *Tokens) Pair(code, device, addr string) (string, error) {
 			}
 		}
 		t.recent = append(kept, now)
-		if len(t.recent) >= MaxGlobalFailures {
-			t.lockedTil = now.Add(LockoutPeriod)
-			t.recent = nil
+		if n := len(t.recent) - MaxGlobalFailures; n >= 0 {
+			// Until there are fewer than that in the hour again.
+			t.lockedTil = now.Add(max(LockoutPeriod, t.recent[n].Add(time.Hour).Sub(now)))
 		}
 		return "", ErrBadCode
 	}

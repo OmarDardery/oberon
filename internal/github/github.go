@@ -276,8 +276,21 @@ func (a *Access) await(ctx context.Context, d answer) error {
 			var who struct {
 				Login string `json:"login"`
 			}
-			if err := a.get(ctx, r.AccessToken, "/user", &who); err != nil {
-				return err
+			// GitHub has accepted the sign-in, so don't let one bad
+			// answer throw it away.
+			for {
+				err := a.get(ctx, r.AccessToken, "/user", &who)
+				if err == nil {
+					break
+				}
+				if errors.Is(err, ErrSignIn) {
+					return err
+				}
+				select {
+				case <-ctx.Done():
+					return err
+				case <-time.After(every):
+				}
 			}
 			// Both at once: nobody should see a code next to a name.
 			a.mu.Lock()
@@ -330,6 +343,9 @@ func (a *Access) StopSignIn() {
 // GitHub.
 func (a *Access) SignOut() error {
 	a.StopSignIn()
+	// A renewal that is under way would write the sign-in again.
+	a.fresh.Lock()
+	defer a.fresh.Unlock()
 	err := os.Remove(a.tokenPath())
 	if errors.Is(err, os.ErrNotExist) {
 		err = nil

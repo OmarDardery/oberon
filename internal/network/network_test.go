@@ -3,6 +3,7 @@ package network
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -53,7 +54,36 @@ func TestJoin(t *testing.T) {
 	if err := Join(context.Background(), "Net", "long enough"); err == nil || err.Error() != "the password isn’t right" {
 		t.Error(err)
 	}
+	if !slices.Contains(*calls, "connection delete id Net") {
+		t.Errorf("a wrong password stays saved: %q", *calls)
+	}
+}
+
+// A wrong password leaves the one that was saved.
+func TestJoinKeepsTheSavedNetwork(t *testing.T) {
+	calls := fake(t, map[string]string{"wifi connect": "!Error: Secrets were required, but not provided."})
+	_ = Join(context.Background(), "Net", "long enough")
+	want := []string{
+		"connection modify id Net connection.id Net (before) 802-11-wireless.ssid oberon-before connection.autoconnect no",
+		"--wait 45 device wifi connect Net password long enough",
+		"connection delete id Net",
+		"connection modify id Net (before) connection.id Net 802-11-wireless.ssid Net connection.autoconnect yes",
+		"connection up id Net",
+	}
+	if !slices.Equal(*calls, want) {
+		t.Errorf("%q", *calls)
+	}
+	calls = fake(t, nil)
+	if err := Join(context.Background(), "Net", "long enough"); err != nil {
+		t.Fatal(err)
+	}
+	if last := (*calls)[len(*calls)-1]; last != "connection delete id Net (before)" {
+		t.Errorf("the old profile stays: %s", last)
+	}
+	// Without a saved one there is nothing to bring back.
+	calls = fake(t, map[string]string{"wifi connect": "!Error: no", "connection modify": "!Error: unknown connection"})
+	_ = Join(context.Background(), "Net", "long enough")
 	if last := (*calls)[len(*calls)-1]; last != "connection delete id Net" {
-		t.Errorf("a wrong password stays saved: %s", last)
+		t.Errorf("%s", last)
 	}
 }

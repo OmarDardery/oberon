@@ -3,13 +3,15 @@
 { lib, runCommand, writeText, self, lock, extra }:
 
 let
-  # A TV follows Oberon's repository, and starts at the version of this ISO.
+  # A TV follows the release branch of Oberon's repository, which only moves
+  # when the tests pass, and starts at the version of this ISO.
   # An ISO built from uncommitted files has no version there, so it points at
   # its own copy.
   clean = self ? rev;
-  url = if clean then "github:OmarDardery/oberon" else "path:${self}";
-  original = if clean then { type = "github"; owner = "OmarDardery"; repo = "oberon"; } else { type = "path"; path = "${self}"; };
-  locked = original // { inherit (self) narHash lastModified; } // lib.optionalAttrs clean { inherit (self) rev; };
+  url = if clean then "github:OmarDardery/oberon/release" else "path:${self}";
+  repo = if clean then { type = "github"; owner = "OmarDardery"; repo = "oberon"; } else { type = "path"; path = "${self}"; };
+  original = repo // lib.optionalAttrs clean { ref = "release"; };
+  locked = repo // { inherit (self) narHash lastModified; } // lib.optionalAttrs clean { inherit (self) rev; };
 
   # "follows" are paths from the root, which is one step further away now.
   deeper = node: node // lib.optionalAttrs (node ? inputs) {

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os/exec"
 	"regexp"
 	"slices"
 	"strconv"
@@ -146,7 +147,25 @@ func (tv TV) File(old string) (string, error) {
 		}
 		file = slices.Insert(file, at, l.text)
 	}
-	return strings.Join(file, "\n") + "\n", nil
+	out := strings.Join(file, "\n") + "\n"
+	return out, parses(out)
+}
+
+// parses asks Nix whether it can read the file. A line can't replace a setting
+// that was written in a block or over several lines.
+func parses(code string) error {
+	nix, err := exec.LookPath("nix-instantiate")
+	if err != nil {
+		return nil // not a TV
+	}
+	cmd := exec.Command(nix, "--parse", "-")
+	cmd.Stdin = strings.NewReader(code)
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		return nil
+	}
+	why, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimSpace(string(out)), "error: "), "\n")
+	return fmt.Errorf("the export can’t change the config’s tv.nix without breaking it (%s). Write each setting that you change on the TV on one line of its own, such as programs.oberon.style = \"claude\";, not in a { } block, and export again", why)
 }
 
 const local = "oberon.lib.tv [ ./configuration.nix ./machine.nix"
@@ -158,6 +177,8 @@ func Flake(installed string) string {
 	if !ok || !strings.Contains(body, local) {
 		return ""
 	}
+	// A TV from before releases had a branch of their own follows it now.
+	body = strings.Replace(body, `"github:OmarDardery/oberon"`, `"github:OmarDardery/oberon/release"`, 1)
 	return `# This TV's system, for a repository on GitHub. How to use and change it:
 # ` + guide + `
 #
@@ -196,7 +217,24 @@ func Secrets(code string) []int {
 	return out
 }
 
-var secretParam = regexp.MustCompile(`(?i)passw|secret|token|auth$|key$|^sig`)
+var (
+	secretParam = regexp.MustCompile(`(?i)passw|pwd|^pass$|secret|token|jwt|session|auth$|^code$|key$|^sig`)
+	uuid        = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+	digitRuns   = regexp.MustCompile(`[0-9]+`)
+)
+
+// random reports whether a part of an address looks like a key: a UUID, or a
+// long word with digits strewn through it.
+func random(s string) bool {
+	if uuid.MatchString(s) {
+		return true
+	}
+	words := strings.FieldsFunc(s, func(r rune) bool { return strings.ContainsRune("-_.~/=+", r) })
+	return slices.ContainsFunc(words, func(w string) bool {
+		digits := digitRuns.FindAllString(w, -1)
+		return len(w) >= 16 && len(digits) >= 2 && len(strings.Join(digits, "")) < len(w)
+	})
+}
 
 // SecretURL reports whether a web address seems to hold a password or a key.
 func SecretURL(address string) bool {
@@ -208,11 +246,14 @@ func SecretURL(address string) bool {
 		return true
 	}
 	// Some pages keep theirs behind the #.
-	_, fragment, _ := strings.Cut(u.Fragment, "?")
+	route, fragment, _ := strings.Cut(u.Fragment, "?")
+	if random(u.Path) || random(route) {
+		return true
+	}
 	for _, q := range []string{u.RawQuery, fragment, u.Fragment} {
 		values, _ := url.ParseQuery(q)
 		for name, v := range values {
-			if v[0] != "" && secretParam.MatchString(name) {
+			if v[0] != "" && (secretParam.MatchString(name) || random(v[0])) {
 				return true
 			}
 		}

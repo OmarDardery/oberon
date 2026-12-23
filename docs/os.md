@@ -29,7 +29,8 @@ Nothing on the computer changes before the last question. If the computer change
 
 **Get apps** on the TV, or **Apps › Get apps** on the phone, has about 2,700 programs from nixpkgs that have a window. Search or pick a category, choose the app, press **Install** and enter the PIN. It downloads, appears as a tile, and nothing else on the screen is interrupted. **Remove this app** is in the tile's options.
 
-- **Proprietary apps** such as Spotify or Steam say so, and are installed only after you agree to that for this app.
+- **Proprietary apps** such as Spotify say so, and are installed only after you agree to that for this app.
+- **A few, such as Steam,** change the system itself. The TV doesn't install them; it shows the lines to add to the Nix config instead.
 - **If something goes wrong** (no internet, a full disk, a power cut), the TV stays as it was. Every change is a complete new version that is switched to at the end, and older versions of the system stay in the start menu for two weeks.
 - **Updates** are fetched every night and used from the next restart. The TV's **Settings** can also look for them now.
 
@@ -91,7 +92,7 @@ Rebuild, then set the PIN with `sudo oberon store set-pin`. For updates the serv
 
 An installed app runs as the `tv` user and can do what that user can. So installing is more than pressing buttons on a remote, and it is held to more:
 
-- **Everything that changes the system, a variable, a backup or an export takes the PIN**, from the phone and from the TV itself. A paired phone alone isn't enough, so pairing a guest's phone doesn't let the guest install things. Five wrong PINs lock it for ten minutes, and a restart doesn't reset that.
+- **Everything that changes the system, a variable, a backup or an export takes the PIN**, from the phone and from the TV itself. A paired phone alone isn't enough, so pairing a guest's phone doesn't let the guest install things. Five wrong PINs lock it for ten minutes, five more for twenty, and so on up to a day, until the right one is typed. A restart doesn't reset that.
 - **The part with root rights is a small service of its own.** It accepts a short list of requests: install or remove an app, update, go back, connect a repository, restart and turn off. The last two need no PIN, and turning off works only from the TV itself. An app is named by its entry in Oberon's list, and a repository by its name on GitHub; it takes no other address, no file and no Nix code.
 - **Connecting a repository hands the system to whoever can push to it.** That is what it is for, so the remote shows the repository and its newest commit and says so before it asks for the PIN.
 - **Only root and the TV's own user can reach it**, over a local socket. Websites can't: the remote refuses requests for other host names and without a paired token.

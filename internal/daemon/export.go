@@ -68,6 +68,13 @@ func (d *Daemon) ExportConfig(ctx context.Context, pin string) (ConfigExport, er
 			note("The app %s isn’t in Oberon’s list, so the files only name it in a comment.", p.Name)
 		}
 	}
+	if len(tv.Sites) > 0 {
+		addresses := []string{}
+		for _, s := range tv.Sites {
+			addresses = append(addresses, s.URL)
+		}
+		note("These addresses are in the files; check these before you make the repository public: %s", strings.Join(addresses, " "))
+	}
 	var files []nixexport.File
 	style, picture, mime := d.look.Changes()
 	tv.Style = style

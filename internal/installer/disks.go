@@ -168,6 +168,20 @@ func describe(b blockDevice) Disk {
 		}
 		d.Holds = append(d.Holds, Part{partName(c), c.Size})
 	}
+	// A whole disk can be a part of a RAID or of LVM, without partitions.
+	// What is on it then sits below it.
+	if len(d.Holds) == 0 {
+		var walk func(blockDevice)
+		walk = func(b blockDevice) {
+			if b.FSType != "" && !(b.Type == "disk" && len(b.Children) == 0) {
+				d.Holds = append(d.Holds, Part{partName(b), b.Size})
+			}
+			for _, c := range b.Children {
+				walk(c)
+			}
+		}
+		walk(b)
+	}
 	h := sha256.New()
 	fmt.Fprintln(h, b.Serial, b.WWN, b.Model, b.Size, b.UUID)
 	for _, c := range b.Children {

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -365,14 +366,14 @@ func (s *Service) proof(ctx context.Context) proof {
 	return proof{tv: time.Since(seen) < time.Minute, online: s.Sys.Online(ctx)}
 }
 
+// patience is how long the TV gets to come back.
+func (s *Service) patience() time.Duration { return cmp.Or(s.Patience, 3*time.Minute) }
+
 // confirm waits until what worked before a switch works again: the home screen
 // asks this service for news, and GitHub can be reached. A config that breaks
 // either could not be mended from outside, so it is undone.
 func (s *Service) confirm(ctx context.Context, was proof, since time.Time) error {
-	patience := s.Patience
-	if patience == 0 {
-		patience = 3 * time.Minute
-	}
+	patience := s.patience()
 	for end := time.Now().Add(patience); ; {
 		s.changed() // so the home screen asks again at once
 		time.Sleep(min(2*time.Second, patience/10))

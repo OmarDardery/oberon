@@ -290,6 +290,35 @@ func TestGlobalGuessLimit(t *testing.T) {
 	}
 }
 
+// Waiting out a lock doesn't start the count over.
+func TestGlobalGuessLimitHoldsForAnHour(t *testing.T) {
+	now := time.Now()
+	tk := &Tokens{path: filepath.Join(t.TempDir(), "t.json"), now: func() time.Time { return now }}
+	guesses := 0
+	for i, end := 0, now.Add(time.Hour-time.Minute); now.Before(end); i, now = i+1, now.Add(time.Second) {
+		tk.StartPairing("")
+		if _, err := tk.Pair("x", "", fmt.Sprintf("10.%d.%d.1", i/250, i%250)); errors.Is(err, ErrBadCode) {
+			guesses++
+		}
+	}
+	if guesses > MaxGlobalFailures {
+		t.Fatalf("%d guesses in an hour", guesses)
+	}
+}
+
+// A damaged list of phones doesn't keep the TV from starting.
+func TestDamagedTokens(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tokens.json")
+	os.WriteFile(path, []byte("[{\"hash\":"), 0o600)
+	tk, err := LoadTokens(path)
+	if err != nil || len(tk.List()) != 0 {
+		t.Fatal(tk, err)
+	}
+	if data, err := os.ReadFile(path + ".damaged"); err != nil || len(data) == 0 {
+		t.Fatal("the old file is gone", err)
+	}
+}
+
 // One device can't keep pulling the TV to the home screen, and
 // the app the code interrupted comes back when pairing ends.
 func TestPairStartLimitsAndReturns(t *testing.T) {

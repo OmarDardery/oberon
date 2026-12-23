@@ -27,7 +27,9 @@ Apps, websites and the look from the screen come on top of the repository. If it
 
 A sync evaluates the config, checks it, builds it, and only then switches. If any of that fails, the TV keeps the system and the commit it has, and says why.
 
-After the switch, the home screen has to come back and GitHub has to answer within three minutes, if they did before. Otherwise the TV goes back by itself, because you couldn't mend it from outside. On computers with EFI, a system that fails to start twice also gives way to the one before. **Go back to the version before** undoes the newest change by hand; automatic syncs then skip that commit.
+After the switch, the home screen has to come back and GitHub has to answer within three minutes, if they did before. Otherwise the TV goes back by itself, because you couldn't mend it from outside. A system that was prepared at night is checked the same way after the TV has started with it, and if it fails, the TV goes back and restarts once. Either way, automatic syncs then skip that commit; **Sync now** tries it again. On computers with EFI, a system that fails to start twice also gives way to the one before.
+
+**Go back to the version before** undoes the newest change by hand, and automatic syncs skip that commit too. It doesn't bring back apps, websites and looks that moved from the TV into the config with that change.
 
 Nothing runs in between: a sync is a request to the service that installs apps, and the two schedules are systemd timers.
 

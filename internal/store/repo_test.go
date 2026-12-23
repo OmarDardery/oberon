@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -208,4 +209,139 @@ func TestBack(t *testing.T) {
 		t.Fatal("a newer commit was skipped too")
 	}
 	wait(t, s)
+}
+
+// A commit that was undone doesn't come back by itself, but a person can
+// still ask for it.
+func TestUnconfirmedCommitIsHeld(t *testing.T) {
+	s, sys := connected(t)
+	sys.commit = "two"
+	sys.online = func(system string) bool { return !strings.HasSuffix(system, "two") }
+	s.Update(false)
+	failed(t, s, "internet")
+	if ran, err := s.SyncIfNew(t.Context()); ran || err != nil {
+		t.Fatal("the next look tried it again", ran, err)
+	}
+	s.Update(true)
+	if j := wait(t, s); !strings.Contains(j.Note, "undone") || !strings.HasSuffix(sys.Next(), "one") {
+		t.Fatalf("the night prepared it again: %+v %q", j, sys.Next())
+	}
+	s.Update(false) // Sync now
+	failed(t, s, "internet")
+}
+
+// The old daemon, which answers while the switch runs, proves nothing.
+func TestOldDaemonDoesNotConfirm(t *testing.T) {
+	s, sys := connected(t)
+	s.saw()
+	sys.commit = "two"
+	sys.onActivate = s.saw
+	s.Update(false)
+	failed(t, s, "home screen didn’t come back")
+}
+
+func TestUndoGoesToTheRunningSystem(t *testing.T) {
+	s, sys := connected(t)
+	lock := configFile(t, s, "flake.lock")
+	sys.commit = "two"
+	s.Update(true) // prepared, not running
+	wait(t, s)
+	sys.online = func(system string) bool { return !strings.HasSuffix(system, "two") }
+	s.Update(false)
+	failed(t, s, "internet")
+	if !strings.HasSuffix(sys.Current(), "one") || !strings.HasSuffix(sys.Next(), "one") || configFile(t, s, "flake.lock") != lock {
+		t.Fatal(sys.Current(), sys.Next(), configFile(t, s, "flake.lock"))
+	}
+}
+
+// boot is the machine starting again: the next system runs, and so does a new
+// service.
+func boot(t *testing.T, old *Service, sys *fakeSys) *Service {
+	t.Helper()
+	sys.mu.Lock()
+	sys.current = sys.next
+	sys.mu.Unlock()
+	s := &Service{Flake: old.Flake, State: old.State, Sys: sys, Catalog: old.Catalog, Log: old.Log, Free: old.Free, Patience: old.Patience}
+	if err := s.Start(); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// checked waits until the check after a start is over.
+func checked(t *testing.T, s *Service) {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		s.mu.Lock()
+		running := s.running
+		s.mu.Unlock()
+		if !running {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatal("still checking")
+		}
+	}
+}
+
+// A system prepared at night is checked after it starts.
+func TestNightSystemIsChecked(t *testing.T) {
+	for name, tc := range map[string]struct {
+		break_ func(*fakeSys)
+		tv     bool // the home screen asks after the start
+		kept   bool
+	}{
+		"fine":           {func(*fakeSys) {}, true, true},
+		"no home screen": {func(*fakeSys) {}, false, false},
+		"no internet": {func(f *fakeSys) {
+			f.online = func(system string) bool { return !strings.HasSuffix(system, "two") }
+		}, true, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, sys := connected(t)
+			lock := configFile(t, s, "flake.lock")
+			s.saw()
+			sys.commit = "two"
+			s.Update(true)
+			wait(t, s)
+			tc.break_(sys)
+			next := boot(t, s, sys)
+			if tc.tv {
+				time.Sleep(time.Millisecond)
+				next.saw()
+			}
+			checked(t, next)
+			if tc.kept {
+				if sys.restarted() != 0 || !strings.HasSuffix(sys.Next(), "two") {
+					t.Fatal(sys.restarted(), sys.Next())
+				}
+			} else {
+				if sys.restarted() != 1 || !strings.HasSuffix(sys.Next(), "one") || configFile(t, s, "flake.lock") != lock {
+					t.Fatal(sys.restarted(), sys.Next())
+				}
+				if ran, _ := next.SyncIfNew(t.Context()); ran {
+					t.Fatal("the bad commit came back")
+				}
+			}
+			// Once only.
+			again := boot(t, next, sys)
+			checked(t, again)
+			if n := sys.restarted(); n > 1 {
+				t.Fatal("restarted again", n)
+			}
+		})
+	}
+}
+
+// The power went between setting the system and writing the start menu.
+func TestRecoverWritesTheStartMenu(t *testing.T) {
+	s, sys := setup(t)
+	os.WriteFile(s.pendingPath(), []byte(`{"system":"new"}`), 0o600)
+	sys.next = "new"
+	if err := s.recover(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(sys.booted, []string{"new"}) {
+		t.Fatal(sys.booted)
+	}
 }
