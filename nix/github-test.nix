@@ -358,7 +358,9 @@ pkgs.testers.runNixOSTest {
     def setup():
         "What a person sees: the tiles in their order, and the look with its picture."
         s = json.loads(api("GET", "state", ""))
-        return [(a["id"], a["name"], a.get("url")) for a in s["apps"]], s["style"]["id"], s["style"]["rev"]
+        # The state has the address of a site added on the TV, for editing it.
+        declared = json.loads(tv.succeed("cat /etc/oberon/config.json"))["apps"]
+        return [(a["id"], a["name"], a.get("url") or declared.get(a["id"], {}).get("url")) for a in s["apps"]], s["style"]["id"], s["style"]["rev"]
 
     def added():
         s = json.loads(api("GET", "state", ""))
