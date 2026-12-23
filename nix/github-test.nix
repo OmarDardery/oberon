@@ -280,7 +280,7 @@ pkgs.testers.runNixOSTest {
             refused("sync", "can’t reach")
         finally:
             github.succeed("systemctl start dnsmasq fake-github")
-        tv.wait_until_succeeds("curl -s https://github.com | grep 'Not Found'", timeout=60 * slow)
+        tv.wait_until_succeeds("curl -sk https://github.com | grep 'Not Found'", timeout=60 * slow)
         unchanged()
 
     with part("A repository that isn't there"):
