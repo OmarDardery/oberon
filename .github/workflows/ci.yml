@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["v*"] # a release, see "publish" below
   pull_request:
   workflow_dispatch: # the update workflow starts it for its pull requests
 
@@ -26,6 +27,10 @@ jobs:
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - run: go vet ./...
       - run: go test -race ./...
+      # The website is a module of its own.
+      - name: The website builds, and its links lead somewhere
+        working-directory: site
+        run: test -z "$(gofmt -l .)" && go vet ./... && go test ./...
 
   nix:
     runs-on: ubuntu-latest
@@ -37,7 +42,7 @@ jobs:
       - name: Checks (the package runs the Go tests)
         run: |
           nix build -L --no-link --keep-going $(for c in \
-            package virtual-input pages catalog module-config https-config example-host boot
+            package virtual-input pages catalog module-config https-config example-host guide guide-services boot
           do echo ".#checks.x86_64-linux.$c"; done)
 
   # Installs from the ISO in a virtual machine, on a computer with EFI and on
@@ -73,8 +78,8 @@ jobs:
           name: github-pictures
           path: result/*.png
 
-  # The installer for a USB stick. It is an artifact of this run, for people
-  # who can see the repository's Actions; nothing is published.
+  # The installer for a USB stick. It is an artifact of this run. Only a version
+  # tag publishes it, in the last job.
   iso:
     runs-on: ubuntu-latest
     steps:
@@ -121,3 +126,36 @@ jobs:
           fetch-depth: 0
       # Never forced, so an older run can't move it back.
       - run: git push origin "HEAD:refs/heads/release"
+
+  # A tag such as v0.1.0 becomes a release with the ISO, once everything above
+  # has passed for it. The website then gets its download button.
+  publish:
+    needs: [go, nix, install, github, iso]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag is the version in flake.nix
+        run: grep -qF "version = \"${GITHUB_REF_NAME#v}+" flake.nix || { echo "::error::flake.nix has another version than $GITHUB_REF_NAME"; exit 1; }
+      - uses: actions/download-artifact@v4
+        with:
+          name: oberon-iso
+          path: iso
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd iso && sha256sum -c SHA256SUMS)
+          notes=docs/releases/$GITHUB_REF_NAME.md
+          [ -f "$notes" ] || { echo "::error::Write $notes first"; exit 1; }
+          # A draft until the upload is done, so nobody finds a release without
+          # its file.
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "Oberon ${GITHUB_REF_NAME#v}" --notes-file "$notes"
+          gh release upload "$GITHUB_REF_NAME" iso/*.iso iso/SHA256SUMS --clobber
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+          # A release made by a workflow starts no other one by itself.
+          gh workflow run pages.yml --ref main
