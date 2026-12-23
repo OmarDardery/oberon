@@ -88,18 +88,13 @@ pkgs.testers.runNixOSTest {
         status_has("^showing: +site$", 60)
         machine.sleep(3)
         machine.succeed(tv("oberon text " + shlex.quote(text)))
-        # encodeURIComponent leaves the same characters alone.
-        want = "/typed?" + quote(text, safe="!'()*") + " "
+        # The way Chromium writes it in an address.
+        want = "/typed?" + quote(text, safe="!()*") + " "
         seen = "/var/log/nginx/access.log"
         try:
             machine.wait_until_succeeds("grep -F " + shlex.quote(want) + " " + seen, timeout=60)
         except Exception:
             print("wanted", want, "but the page said:", machine.execute(f"tail -n 5 {seen}")[1])
-            machine.screenshot("typed")
-            for more in ["a", "@", "é", "b"]:
-                machine.succeed(tv("oberon text " + more))
-                machine.sleep(2)
-                print("after", more, machine.execute(f"tail -n 1 {seen}")[1])
             raise
         machine.succeed(tv("oberon home"))
         status_has("^showing: +home$", 60)
