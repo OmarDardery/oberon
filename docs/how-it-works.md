@@ -38,7 +38,7 @@ A paired phone can also type and press keys in the browser. So that this doesn't
   - `https-config`: the HTTPS option sets up nginx and the certificate, keeps tokens out of the log, and refuses a DNS token in the Nix store;
   - `pages`: in a headless Chromium, the remote's page at phone size (the website form, typing the way Android keyboards compose words, style and wallpaper), the app store on the phone and on the TV with keys only, and the installer from the first question to the last;
   - `catalog`: every app in the list is in the pinned nixpkgs;
-  - `guide`: every example in [the guide](guide.md) is read out of the page and evaluated with the whole system, alone and all together;
+  - `guide`: every example in [the guide](guide.md) (also in `docs/examples`) is evaluated with the whole system, alone and all together;
   - `guide-services`: the guide's printer, Jellyfin and AdGuard Home start in a virtual machine and answer. There is no printer in it;
   - `github`: a virtual computer is installed from a private repository on a stand-in for GitHub, and syncs with everything that can go wrong. What was added on its screen is exported, and a new computer installed from that is the same;
   - `install-efi`, `install-bios`: a virtual computer is installed from the ISO, starts, gets an app from the TV, is edited by hand and rebuilt; see [here](os.md#what-is-tested-and-what-isnt);

@@ -452,7 +452,7 @@ While this computer is off, the devices that use it can't open websites. Take th
 
 ## What was tested
 
-The checks read the examples out of this page, so they test exactly what you see here.
+The examples are also in [docs/examples](examples), and a check refuses any difference from this page. So what was tested is what you see here.
 
 | Example | Fits Oberon's current version | Started in a virtual computer | Run on real hardware |
 |---|---|---|---|

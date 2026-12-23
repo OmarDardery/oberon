@@ -1,32 +1,29 @@
-# The examples in docs/guide.md, read out of the page itself, so that it can't
-# show something that no longer works.
-#
-# Every ```nix block there is a whole file and starts with its name, such as
-# "# steam.nix". A file that another one names, such as ./printer.cfg, is the
-# block with that name.
+# The examples in docs/guide.md. They are whole files, and the same files are in
+# docs/examples, where Nix can import them. `cd site && go run . -examples`
+# writes them from the guide, and this refuses any difference.
 { pkgs, self }:
 
 let
   inherit (pkgs) lib;
 
+  dir = ../docs/examples;
+  # Every nix or ini block starts with its file's name, such as "# steam.nix".
   # Between two fences is either text or a block, in turns.
-  blocks = lib.imap0 (i: text: { inherit i text; }) (lib.splitString "\n```" ("\n" + builtins.readFile ../docs/guide.md));
-  named = lib.concatMap (
-    { i, text }:
-    let
-      first = builtins.match "(nix|ini)\n# ([a-z-]+\\.[a-z]+)\n.*" text;
-    in
-    if lib.mod i 2 == 0 then
-      [ ]
-    else if first != null then
-      [ { name = lib.elemAt first 1; value = lib.removePrefix "${lib.head first}\n" text + "\n"; } ]
-    else if lib.hasPrefix "nix\n" text || lib.hasPrefix "ini\n" text then
-      throw "docs/guide.md: this example doesn't start with its file name:\n${text}"
-    else
-      [ ]
-  ) blocks;
-  text = lib.throwIf (lib.length named != lib.length (lib.attrNames (lib.listToAttrs named)))
-    "docs/guide.md: two examples have the same file name" (lib.listToAttrs named);
+  shown = lib.concatLists (
+    lib.imap0 (
+      i: text:
+      let
+        lines = lib.splitString "\n" text;
+        name = lib.removePrefix "# " (lib.elemAt lines 1);
+      in
+      lib.optional (lib.mod i 2 == 1 && lib.elem (lib.head lines) [ "nix" "ini" ]) {
+        inherit name;
+        value = lib.concatStringsSep "\n" (lib.tail lines) + "\n";
+      }
+    ) (lib.splitString "\n```" ("\n" + builtins.readFile ../docs/guide.md))
+  );
+  files = lib.mapAttrs (name: _: builtins.readFile (dir + "/${name}")) (builtins.readDir dir);
+  same = lib.length shown == lib.length (lib.attrNames files) && lib.listToAttrs shown == files;
 
   # What the installer writes, as far as a config needs it.
   machine = {
@@ -37,30 +34,25 @@ let
     system.stateVersion = lib.trivial.release;
   };
 
-  files = lib.mapAttrs (
-    name: body:
-    builtins.toFile name (
-      lib.replaceStrings (map (n: "./${n}") (lib.attrNames text) ++ [ "./machine.nix" ])
-        (map (n: toString files.${n}) (lib.attrNames text) ++ [ "{ }" ]) body
-    )
-  ) text;
-  modules = lib.filterAttrs (n: _: lib.hasSuffix ".nix" n && n != "flake.nix") files;
+  modules = lib.genAttrs (lib.filter (n: lib.hasSuffix ".nix" n && n != "flake.nix") (lib.attrNames files)) (n: dir + "/${n}");
 
   # Each one alone, so that none leans on another, and all at once.
   systems =
     let
       tv = extra: (self.lib.tv ([ machine ] ++ extra)).default;
-      flake = (import files."flake.nix").outputs {
-        oberon = self;
+      flake = (import (dir + "/flake.nix")).outputs {
+        # Its machine.nix is on the TV only.
+        oberon.lib.tv = files: self.lib.tv (map (f: if builtins.isPath f && baseNameOf f == "machine.nix" then machine else f) files);
         my-app.packages.x86_64-linux.default = pkgs.writeShellScriptBin "my-app" "";
       };
     in
     lib.mapAttrs (_: file: tv [ file ]) modules
     // {
       "everything at once" = tv (lib.attrValues modules);
-      "flake.nix" = flake.nixosConfigurations.default.extendModules { modules = [ machine ]; };
+      "flake.nix" = flake.nixosConfigurations.default;
     };
 in
+assert lib.assertMsg same "docs/examples isn't what docs/guide.md shows. Run: cd site && go run . -examples";
 {
   # The whole system evaluates with each example, and the daemon accepts the
   # tiles. Nothing big is built.
@@ -81,7 +73,7 @@ in
   services = pkgs.testers.runNixOSTest {
     name = "oberon-guide-services";
     nodes.machine = {
-      imports = [ self.nixosModules.default files."printer.nix" files."jellyfin.nix" files."adguard.nix" ];
+      imports = [ self.nixosModules.default modules."printer.nix" modules."jellyfin.nix" modules."adguard.nix" ];
       virtualisation.memorySize = 3072;
       virtualisation.diskSize = 4096;
       users.users.admin.isNormalUser = true;

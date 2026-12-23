@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -74,5 +75,28 @@ func TestBuild(t *testing.T) {
 	guide, _ := os.ReadFile(filepath.Join(out, "guide/index.html"))
 	if n := strings.Count(string(guide), "<figcaption>"); n < 10 {
 		t.Errorf("only %d examples have their file name above them", n)
+	}
+}
+
+// docs/examples is what the guide shows; `go run . -examples` writes it.
+func TestExamples(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "examples")
+	if err := writeExamples("../docs/guide.md", dir); err != nil {
+		t.Fatal(err)
+	}
+	read := func(dir string) map[string]string {
+		files, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		all := map[string]string{}
+		for _, f := range files {
+			data, _ := os.ReadFile(filepath.Join(dir, f.Name()))
+			all[f.Name()] = string(data)
+		}
+		return all
+	}
+	if want, have := read(dir), read("../docs/examples"); !maps.Equal(want, have) {
+		t.Error("docs/examples isn't what docs/guide.md shows. Run: go run . -examples")
 	}
 }

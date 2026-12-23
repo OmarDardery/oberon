@@ -51,7 +51,14 @@ func main() {
 	log.SetFlags(0)
 	out := flag.String("out", "public", "where to write the site")
 	release := flag.String("release", "", "GitHub's answer about the newest release, as a file; without one the site has no download")
+	examples := flag.Bool("examples", false, "only write the guide's examples to docs/examples, for the checks")
 	flag.Parse()
+	if *examples {
+		if err := writeExamples("../docs/guide.md", "../docs/examples"); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if err := build(*out, *release); err != nil {
 		log.Fatal(err)
 	}
@@ -123,7 +130,7 @@ var (
 	list        = regexp.MustCompile(`(?m)(^- \[[^\]]*\]\(#[^)]*\)\n)+`)
 	headings    = regexp.MustCompile(`<h([23]) id="([^"]+)">(.*?)</h[23]>`)
 	anchors     = regexp.MustCompile(`href="#([^"]+)"`)
-	docs        = regexp.MustCompile(`(href|src)="([a-z-]+\.md|img/[^"#]+|\.\./[^"#]+)(#[^"]*)?"`)
+	docs        = regexp.MustCompile(`(href|src)="([a-z-]+\.md|examples|img/[^"#]+|\.\./[^"#]+)(#[^"]*)?"`)
 	code        = regexp.MustCompile(`(?s)<pre class="chroma">.*?</pre>`)
 	fileName    = regexp.MustCompile(`(?s)\A<pre class="chroma"><code><span class="line"><span class="cl"><span class="c1?"># ([a-z-]+\.[a-z]+)\n?</span>`)
 	tables      = regexp.MustCompile(`(?s)<table>.*?</table>`)
@@ -219,6 +226,37 @@ func download(answer []byte) (*Download, error) {
 		d.Sums = sums
 	}
 	return d, nil
+}
+
+var example = regexp.MustCompile("(?ms)^```(?:nix|ini)\n(.*?\n)```$")
+var exampleName = regexp.MustCompile(`\A# ([a-z-]+\.[a-z]+)\n`)
+
+// writeExamples writes every example of the guide into a file of its own.
+func writeExamples(guide, dir string) error {
+	md, err := os.ReadFile(guide)
+	if err != nil {
+		return err
+	}
+	files := map[string][]byte{}
+	for _, m := range example.FindAllSubmatch(md, -1) {
+		name := exampleName.FindSubmatch(m[1])
+		if name == nil {
+			return fmt.Errorf("%s: this example doesn't start with its file name:\n%s", guide, m[1])
+		}
+		if files[string(name[1])] != nil {
+			return fmt.Errorf("%s has two examples with the name %s", guide, name[1])
+		}
+		files[string(name[1])] = m[1]
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	for name, data := range files {
+		if err := write(filepath.Join(dir, name), data); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func write(name string, data []byte) error {
