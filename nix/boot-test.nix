@@ -19,8 +19,16 @@ pkgs.testers.runNixOSTest {
       environment.systemPackages = [ pkgs.foot pkgs.btop ];
       services.nginx = {
         enable = true;
-        virtualHosts.localhost.locations."/".return = ''200 "<title>Website</title><h1>Website</h1>"'';
-        appendHttpConfig = "default_type text/html;";
+        # A page with a text field, which tells the log what is in it.
+        virtualHosts.localhost = {
+          root = pkgs.writeTextDir "index.html" ''
+            <!doctype html><title>Website</title><textarea id="t" autofocus></textarea><script>
+            const t = document.getElementById('t');
+            t.addEventListener('input', () => fetch('/typed?' + encodeURIComponent(t.value)));
+            </script>
+          '';
+          locations."/typed".return = "204";
+        };
       };
       programs.oberon = {
         enable = true;
@@ -40,6 +48,9 @@ pkgs.testers.runNixOSTest {
     };
 
   testScript = ''
+    import shlex
+    from urllib.parse import quote
+
     def tv(cmd):
         return f"runuser -u tv -- env XDG_RUNTIME_DIR=/run/user/$(id -u tv) {cmd}"
 
@@ -68,6 +79,23 @@ pkgs.testers.runNixOSTest {
         for app in ["site", "system"]:
             machine.succeed(tv(f"oberon open {app}"), timeout=120)
             status_has(f"^showing: +{app}$", 60)
+        machine.succeed(tv("oberon home"))
+        status_has("^showing: +home$", 60)
+
+    with subtest("Text from the remote arrives in a website as it was typed"):
+        text = "".join(chr(c) for c in range(0x20, 0x7F)) + "é ع @"
+        machine.succeed(tv("oberon open site"), timeout=120)
+        status_has("^showing: +site$", 60)
+        machine.sleep(3)
+        machine.succeed(tv("oberon text " + shlex.quote(text)))
+        # The way Chromium writes it in an address.
+        want = "/typed?" + quote(text, safe="!()*") + " "
+        seen = "/var/log/nginx/access.log"
+        try:
+            machine.wait_until_succeeds("grep -F " + shlex.quote(want) + " " + seen, timeout=60)
+        except Exception:
+            print("wanted", want, "but the page said:", machine.execute(f"tail -n 5 {seen}")[1])
+            raise
         machine.succeed(tv("oberon home"))
         status_has("^showing: +home$", 60)
 

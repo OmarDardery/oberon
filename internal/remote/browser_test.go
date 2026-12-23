@@ -29,14 +29,21 @@ func TestPhonePage(t *testing.T) {
 	if _, ok := e.d.Config().App("web-youtube-com"); !ok {
 		t.Errorf("the website form's own example was not added: %v", e.d.Config().Sorted())
 	}
+	var symbols string
+	for _, r := range "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~" {
+		symbols += ", type " + string(r)
+	}
+	symbols = symbols[2:]
 	for _, s := range []struct{ name, want string }{
 		{"composing", "type helo"},
 		{"corrected", "tap 0 backspace, type lo"},
 		{"enter", "tap 0 enter"},
 		{"next word", "type wor, type ld "},
 		{"backspace", "tap 0 backspace"},
+		{"symbols", symbols},
+		{"address", "type  , type me, type @, type a.b, type  "},
 		{"not live", ""},
-		{"sent", "type later, tap 0 enter"},
+		{"sent", "type later@#%_\\`, tap 0 enter"},
 	} {
 		if got := step(s.name); got != s.want {
 			t.Errorf("%s: the TV got %q, want %q", s.name, got, s.want)
