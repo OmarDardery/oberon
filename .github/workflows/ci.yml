@@ -30,7 +30,7 @@ jobs:
       # The website is a module of its own.
       - name: The website builds, and its links lead somewhere
         working-directory: site
-        run: test -z "$(gofmt -l .)" && go vet ./... && go test ./...
+        run: test -z "$(gofmt -l .)" && go vet ./... && go test -count=1 ./... # -count: Go does not notice changes in docs
 
   nix:
     runs-on: ubuntu-latest

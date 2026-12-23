@@ -47,7 +47,7 @@ jobs:
           fi
       - name: Make the site
         working-directory: site
-        run: go test ./... && go run . -out "$RUNNER_TEMP/site" -release "$RUNNER_TEMP/release.json"
+        run: go test -count=1 ./... && go run . -out "$RUNNER_TEMP/site" -release "$RUNNER_TEMP/release.json"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
