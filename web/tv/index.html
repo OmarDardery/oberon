@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="google" content="notranslate">
+<title>Oberon</title>
+<link rel="stylesheet" href="/fonts/fonts.css">
+<link rel="stylesheet" href="/theme.css">
+<link rel="stylesheet" href="tv.css">
+<script type="module" src="tv.js"></script>
+</head>
+<body>
+<main id="home">
+  <header class="top">
+    <h1 id="title">Oberon</h1>
+    <nav class="actions" aria-label="Quick actions">
+      <button class="act nav" data-act="store" data-row="top" id="store-open" hidden>Get apps</button>
+      <button class="act nav" data-act="pair" data-row="top">Pair a phone</button>
+      <button class="act nav" data-act="overview" data-row="top">All windows</button>
+      <button class="act nav" data-act="style" data-row="top" id="style">Style</button>
+      <button class="act nav" data-act="screen-off" data-row="top">Screen off</button>
+      <button class="act nav" data-act="settings" data-row="top" id="settings" hidden>Settings</button>
+      <button class="act nav" data-act="restart" data-row="top" id="restart" hidden>Restart to update</button>
+    </nav>
+    <div class="top-right">
+      <span id="status" class="pill" hidden></span>
+      <time id="clock" class="clock">--:--</time>
+    </div>
+  </header>
+
+  <div class="rows">
+    <section id="row-running" class="row" aria-label="Running" hidden>
+      <h2>Running</h2>
+      <div id="running" class="tiles small"></div>
+    </section>
+    <section class="row" aria-label="Apps">
+      <h2>Apps</h2>
+      <div id="tiles" class="tiles"></div>
+    </section>
+  </div>
+
+  <section class="focus-info" aria-live="polite">
+    <div id="focus-name" class="focus-name"></div>
+    <div id="focus-detail" class="focus-detail"></div>
+  </section>
+
+  <footer class="bottom">
+    <span><kbd>◀</kbd><kbd>▶</kbd><kbd>▲</kbd><kbd>▼</kbd> move</span>
+    <span><kbd>OK</kbd> open</span>
+    <span><kbd>☰</kbd> options</span>
+    <span id="remote-hint"></span>
+  </footer>
+</main>
+
+<section id="store" class="store" aria-label="Get apps" hidden>
+  <header class="store-top">
+    <h1>Get apps</h1>
+    <input id="store-q" class="nav" data-key="store:q" type="text" placeholder="Search" aria-label="Search for apps" autocomplete="off" spellcheck="false">
+    <button class="act nav" data-act="store-close" data-key="store:close">Back</button>
+  </header>
+  <div id="store-cats" class="cats"></div>
+  <div id="store-list" class="store-list"></div>
+  <p id="store-empty" class="empty" hidden></p>
+</section>
+
+<div id="job" class="job" role="status" hidden></div>
+
+<div id="menu" class="overlay" hidden>
+  <div class="card menu-card" role="menu">
+    <p id="menu-title" class="eyebrow"></p>
+    <div id="menu-text" class="menu-text" hidden></div>
+    <div id="menu-items" class="menu-items"></div>
+    <p class="muted small">Back closes this menu.</p>
+  </div>
+</div>
+
+<div id="pairing" class="overlay" hidden>
+  <div class="card">
+    <p class="eyebrow">Pair a phone</p>
+    <div id="code" class="code"></div>
+    <p class="muted">Open <span id="pair-url" class="mono"></span> on your phone and type this code. Back closes it.</p>
+    <div class="bar"><div id="code-left"></div></div>
+  </div>
+</div>
+
+<div id="hub" class="overlay" hidden>
+  <div class="card hub">
+    <div id="hub-qr"></div>
+    <div>
+      <p class="eyebrow">Sign in to GitHub</p>
+      <p class="muted">Point your phone’s camera at the picture, or open <span id="hub-url" class="mono"></span>, and type this code there.</p>
+      <div id="hub-code" class="code"></div>
+      <p class="muted small">Back cancels it.</p>
+    </div>
+  </div>
+</div>
+
+<div id="pin" class="overlay" hidden>
+  <div class="card pin-card">
+    <p class="eyebrow">PIN for installing apps</p>
+    <p id="pin-what" class="muted"></p>
+    <div id="pin-dots" class="dots" aria-live="polite"></div>
+    <div id="pin-pad" class="pad"></div>
+    <p id="pin-error" class="pin-error" role="alert"></p>
+  </div>
+</div>
+
+<div id="ask" class="overlay" hidden>
+  <form id="ask-form" class="card pin-card">
+    <p class="eyebrow" id="ask-title"></p>
+    <input id="ask-in" class="field" type="text" autocomplete="off" spellcheck="false">
+    <p id="ask-error" class="pin-error" role="alert"></p>
+    <p class="muted small">OK sends it. Back closes this.</p>
+  </form>
+</div>
+
+<div id="toast" class="toast" role="status" hidden></div>
+
+<div id="saver" class="saver" hidden>
+  <div id="saver-body" class="saver-body">
+    <svg class="sky" viewBox="-60 -60 120 120" aria-hidden="true">
+      <circle class="planet" r="14"/>
+      <ellipse class="ring" rx="26" ry="5" transform="rotate(-18)"/>
+      <g class="orbit o1"><circle class="moon" cx="40" cy="0" r="3"/></g>
+      <g class="orbit o2"><circle class="moon m2" cx="54" cy="0" r="2.2"/></g>
+    </svg>
+    <time id="saver-clock" class="saver-clock"></time>
+    <div id="saver-date" class="saver-date"></div>
+  </div>
+</div>
+</body>
+</html>

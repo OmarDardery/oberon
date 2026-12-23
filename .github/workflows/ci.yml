@@ -1,0 +1,123 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch: # the update workflow starts it for its pull requests
+
+permissions:
+  contents: read
+
+# A newer commit makes the older run pointless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - run: go vet ./...
+      - run: go test -race ./...
+
+  nix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/nix
+      - name: Everything evaluates
+        run: nix flake check --no-build
+      - name: Checks (the package runs the Go tests)
+        run: |
+          nix build -L --no-link --keep-going $(for c in \
+            package virtual-input pages catalog module-config https-config example-host boot
+          do echo ".#checks.x86_64-linux.$c"; done)
+
+  # Installs from the ISO in a virtual machine, on a computer with EFI and on
+  # an old one without.
+  install:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        firmware: [efi, bios]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/nix
+      - name: Install, start, get an app, edit the config by hand
+        run: nix build -L .#checks.x86_64-linux.install-${{ matrix.firmware }} -o result
+      - name: Keep the pictures
+        uses: actions/upload-artifact@v4
+        with:
+          name: install-${{ matrix.firmware }}-pictures
+          path: result/*.png
+
+  # A TV whose config is in a private repository, on a stand-in for GitHub.
+  github:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/nix
+      - name: Install from a repository, and sync
+        run: nix build -L .#checks.x86_64-linux.github -o result
+      - name: Keep the pictures
+        uses: actions/upload-artifact@v4
+        with:
+          name: github-pictures
+          path: result/*.png
+
+  # The installer for a USB stick. It is an artifact of this run, for people
+  # who can see the repository's Actions; nothing is published.
+  iso:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The installed TV follows the commit it was built from. For a pull
+          # request that is its last commit, not GitHub's trial merge.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: ./.github/actions/nix
+      - name: Build the ISO
+        run: |
+          nix build -L .#iso -o result
+          mkdir iso
+          cp result/iso/*.iso iso/
+          cd iso
+          sha256sum *.iso > SHA256SUMS
+          ls -l
+          # GitHub refuses a release's file of 2 GiB (2147483648 bytes) or more.
+          size=$(stat -c %s ./*.iso)
+          if [ "$size" -gt 2130000000 ]; then
+            echo "::error::The ISO is $size bytes, too close to GitHub's limit for a release."
+            exit 1
+          fi
+          echo "ISO: $(ls *.iso), $(du -h --apparent-size *.iso | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oberon-iso
+          path: iso/
+          compression-level: 0 # it is compressed already
+          retention-days: 14
+          if-no-files-found: error
+
+  # Installed TVs follow the branch "release". It moves to a commit of main only
+  # when everything above has passed.
+  release:
+    needs: [go, nix, install, github, iso]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # Never forced, so an older run can't move it back.
+      - run: git push origin "HEAD:refs/heads/release"

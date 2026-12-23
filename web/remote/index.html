@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#15162E">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Oberon remote</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="/fonts/fonts.css">
+<link rel="stylesheet" href="/theme.css">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+
+<!-- Pairing -->
+<section id="pair" class="screen" hidden>
+  <div class="pair-box">
+    <img src="icon.svg" alt="" class="logo">
+    <h1>Oberon remote</h1>
+    <p class="muted">Show a code on the TV, then type it here.</p>
+    <button id="pair-show" class="btn wide">Show code on TV</button>
+    <input id="pair-code" class="code-input" inputmode="numeric" autocomplete="one-time-code"
+           maxlength="6" placeholder="000000" aria-label="Pairing code">
+    <button id="pair-go" class="btn wide primary">Pair</button>
+    <p id="pair-msg" class="msg" role="status"></p>
+  </div>
+</section>
+
+<!-- Main -->
+<section id="main" class="screen" hidden>
+  <header class="bar">
+    <div>
+      <div id="tv-title" class="title">Oberon</div>
+      <div id="now" class="now">Home</div>
+    </div>
+    <div class="bar-actions">
+      <span id="conn" class="conn" title="Connection"></span>
+      <button id="power" class="icon-btn" aria-label="Screen on or off">⏻</button>
+      <button id="settings-open" class="icon-btn" aria-label="Settings">⚙</button>
+    </div>
+  </header>
+  <div id="offline" class="offline" hidden>Can’t reach the TV. Retrying…</div>
+
+  <!-- Remote tab -->
+  <div id="tab-remote" class="tab">
+    <div class="dpad" role="group" aria-label="Arrows">
+      <button class="dp up" data-key="up" aria-label="Up">▲</button>
+      <button class="dp left" data-key="left" aria-label="Left">◀</button>
+      <button class="dp ok" data-key="select" aria-label="OK">OK</button>
+      <button class="dp right" data-key="right" aria-label="Right">▶</button>
+      <button class="dp down" data-key="down" aria-label="Down">▼</button>
+    </div>
+    <div class="grid3">
+      <button class="btn" data-key="back" data-hold="home">↩ Back</button>
+      <button class="btn" data-key="home">⌂ Home</button>
+      <button class="btn" data-key="menu">☰ Options</button>
+      <button class="btn" data-key="voldown" aria-label="Volume down">🔉 −</button>
+      <button class="btn" data-key="mute" aria-label="Mute">🔇</button>
+      <button class="btn" data-key="volup" aria-label="Volume up">🔊 +</button>
+      <button class="btn" data-key="previous" aria-label="Previous">⏮</button>
+      <button class="btn" data-key="playpause" aria-label="Play or pause">⏯</button>
+      <button class="btn" data-key="next" aria-label="Next">⏭</button>
+    </div>
+    <button class="btn wide" id="overview">▦ All windows</button>
+    <p class="hint">Hold Back for a second to go home.</p>
+  </div>
+
+  <!-- Touchpad tab -->
+  <div id="tab-pad" class="tab" hidden>
+    <div id="pad" class="pad" aria-label="Touchpad">
+      <span class="pad-hint">Drag to move · tap to click<br>two-finger tap: right click · two-finger drag: scroll<br>hold, then drag: select</span>
+    </div>
+    <div class="pad-buttons">
+      <button class="btn" id="lclick">Left click</button>
+      <button class="btn" id="rclick">Right click</button>
+    </div>
+  </div>
+
+  <!-- Apps tab -->
+  <div id="tab-apps" class="tab" hidden>
+    <button id="store-open" class="btn wide primary" hidden>Get apps</button>
+    <ul id="apps" class="apps"></ul>
+    <form id="add-site" class="add-site">
+      <h3>Add a website</h3>
+      <p class="muted small">It gets its own tile and opens fullscreen on the TV, like an app.</p>
+      <input id="site-url" type="text" inputmode="url" autocapitalize="none" autocomplete="url" autocorrect="off" spellcheck="false" placeholder="youtube.com/tv" aria-label="Web address" required>
+      <input id="site-name" type="text" placeholder="Name (optional)" aria-label="Name" maxlength="40">
+      <div id="site-icons" class="icon-pick" role="radiogroup" aria-label="Icon"></div>
+      <button class="btn wide primary" type="submit">Add to the TV</button>
+    </form>
+  </div>
+
+  <!-- App store: filled in by store.js -->
+  <div id="store" class="sheet tall" hidden>
+    <div class="sheet-head">
+      <span>Get apps</span>
+      <button class="icon-btn" id="store-close" aria-label="Close the app store">✕</button>
+    </div>
+    <input id="store-q" type="search" placeholder="Search" aria-label="Search for apps" autocapitalize="none" autocomplete="off" autocorrect="off" spellcheck="false">
+    <div id="store-cats" class="chips scroll" role="radiogroup" aria-label="Kind of app"></div>
+    <ul id="store-list" class="apps"></ul>
+    <p id="store-none" class="muted" hidden>Nothing found.</p>
+    <button id="store-more" class="btn wide" hidden>Show more</button>
+  </div>
+
+  <!-- Settings sheet -->
+  <div id="settings" class="sheet" hidden>
+    <div class="sheet-head">
+      <span>Settings</span>
+      <button class="icon-btn" id="settings-close" aria-label="Close settings">✕</button>
+    </div>
+    <button id="style-open" class="btn wide row-link"><span>Style</span><span id="style-now" class="val"></span><span aria-hidden="true">›</span></button>
+    <label class="row-set">Touchpad speed <input id="speed" type="range" min="0.5" max="4" step="0.25" value="1.75"></label>
+    <label class="row-set"><span>Natural scrolling<br><span class="muted small">Content follows your fingers</span></span><input id="natural" type="checkbox" checked></label>
+    <label class="row-set"><span>Vibrate on press</span><input id="haptics" type="checkbox" checked></label>
+    <button id="install" class="btn wide" hidden>Install the remote as an app</button>
+    <p id="install-hint" class="muted small"></p>
+    <div id="system" class="system" hidden>
+      <button id="repo-open" class="btn wide row-link"><span>Setup on GitHub</span><span id="repo-now" class="val"></span><span aria-hidden="true">›</span></button>
+      <button id="env-open" class="btn wide row-link"><span>Environment variables</span><span class="val"></span><span aria-hidden="true">›</span></button>
+      <button id="backup-open" class="btn wide row-link"><span>Backup</span><span class="val"></span><span aria-hidden="true">›</span></button>
+      <p id="update-note" class="muted small"></p>
+      <div class="pair">
+        <button id="update" class="btn">Look for updates</button>
+        <button id="restart" class="btn">Restart the TV</button>
+      </div>
+    </div>
+    <p class="muted small">Paired phones</p>
+    <ul id="devices" class="devices"></ul>
+    <button id="unpair" class="btn wide danger">Unpair this phone</button>
+    <p id="about" class="muted small"></p>
+  </div>
+
+  <!-- Style sheet: filled in by style.js -->
+  <div id="style" class="sheet" hidden>
+    <div class="sheet-head">
+      <span>Style</span>
+      <button class="icon-btn" id="style-close" aria-label="Close style">✕</button>
+    </div>
+    <p class="muted small">For the TV and this remote.</p>
+    <div id="looks" class="looks" role="radiogroup" aria-label="Style"></div>
+    <div id="style-warn" class="warn" role="status" hidden></div>
+    <h4>Wallpaper</h4>
+    <div class="paper">
+      <img id="paper-img" alt="The wallpaper in use" hidden>
+      <div id="papers" class="chips" role="radiogroup" aria-label="Wallpaper"></div>
+    </div>
+    <input id="paper-file" type="file" accept="image/*" hidden>
+    <label class="row-set"><span>Dim the wallpaper<br><span id="dim-note" class="muted small"></span></span><input id="dim" type="range" min="0" max="100" step="5"></label>
+    <details class="tune">
+      <summary id="tune-title">Fine-tune</summary>
+      <label class="row-set">Round corners <span class="set"><input id="round" type="range" min="0" max="100" step="5"><button type="button" class="undo" data-undo="roundness" aria-label="Undo round corners">↺</button></span></label>
+      <label class="row-set">Title font <span class="set"><select id="font-heading"></select></span></label>
+      <label class="row-set">Text font <span class="set"><select id="font-body"></select></span></label>
+      <div id="tune-colors"></div>
+    </details>
+    <button id="style-reset" class="btn wide" hidden>Reset to the NixOS settings</button>
+    <p id="style-note" class="muted small"></p>
+  </div>
+
+  <!-- A config from GitHub: filled in by system.js -->
+  <div id="repo" class="sheet tall" hidden>
+    <div class="sheet-head">
+      <span>Setup on GitHub</span>
+      <button class="icon-btn" id="repo-close" aria-label="Close">✕</button>
+    </div>
+    <div id="repo-body" class="stack"></div>
+  </div>
+
+  <!-- Environment variables: filled in by system.js -->
+  <div id="env" class="sheet tall" hidden>
+    <div class="sheet-head">
+      <span>Environment variables</span>
+      <button class="icon-btn" id="env-close" aria-label="Close">✕</button>
+    </div>
+    <p class="muted small">Settings that some apps read when they start. They stay on this TV and in its backups, not in its config. There, use programs.oberon.env, and environmentFiles for secrets.</p>
+    <p class="warn plain-http" hidden>This page isn’t encrypted on your network. Someone else on it could read what you type here. Do this only at home, or turn on programs.oberon.https.</p>
+    <ul id="vars" class="devices"></ul>
+    <form id="env-form" class="stack">
+      <select id="env-app" aria-label="For which app"></select>
+      <input id="env-name" type="text" placeholder="NAME" aria-label="Name" maxlength="128" autocapitalize="none" autocomplete="off" autocorrect="off" spellcheck="false">
+      <input id="env-value" type="text" placeholder="Value" aria-label="Value" autocapitalize="none" autocomplete="off" autocorrect="off" spellcheck="false">
+      <button class="btn wide primary">Set</button>
+    </form>
+  </div>
+
+  <!-- Backup: system.js -->
+  <div id="backup" class="sheet tall" hidden>
+    <div class="sheet-head">
+      <span>Backup</span>
+      <button class="icon-btn" id="backup-close" aria-label="Close">✕</button>
+    </div>
+    <p class="muted small">One file with what you added here: variables, apps, websites and the style. The Nix config, the PIN, the Wi-Fi, paired phones and the sign-in to GitHub aren’t in it.</p>
+    <p class="warn plain-http" hidden>This page isn’t encrypted on your network. Someone else on it could read the password and the PIN that you type here. Do this only at home, or turn on programs.oberon.https.</p>
+    <h4>Export</h4>
+    <form id="export" class="stack">
+      <input id="export-pass" type="password" autocomplete="new-password" placeholder="A password for the file" aria-label="A password for the file" minlength="8">
+      <input id="export-again" type="password" autocomplete="new-password" placeholder="The password again" aria-label="The password again">
+      <p class="muted small">At least 8 characters; a few words are better. <b>Nobody can recover a lost password, and without it the file is useless.</b></p>
+      <button class="btn wide primary">Export</button>
+    </form>
+    <h4>Import</h4>
+    <form id="import" class="stack">
+      <input id="import-file" type="file" aria-label="The backup file">
+      <input id="import-pass" type="password" autocomplete="off" placeholder="The file’s password" aria-label="The file’s password">
+      <button class="btn wide">Look inside</button>
+    </form>
+    <div id="import-what" class="stack"></div>
+  </div>
+
+  <!-- Keyboard sheet -->
+  <div id="kb" class="sheet" hidden>
+    <div class="sheet-head">
+      <span>Keyboard</span>
+      <label class="toggle"><input type="checkbox" id="kb-live" checked> Type as I go</label>
+      <button class="icon-btn" id="kb-close" aria-label="Close keyboard">✕</button>
+    </div>
+    <textarea id="kb-input" rows="2" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"
+              aria-label="Text to type on the TV"></textarea>
+    <div class="kb-keys">
+      <button class="btn" data-key="tab">Tab</button>
+      <button class="btn" data-key="left">←</button>
+      <button class="btn" data-key="right">→</button>
+      <button class="btn" data-key="backspace">⌫</button>
+      <button class="btn" data-key="enter">Enter</button>
+      <button class="btn primary" id="kb-send" hidden>Send</button>
+    </div>
+  </div>
+
+  <!-- PIN sheet -->
+  <div id="pin" class="sheet over" hidden>
+    <form id="pin-form">
+      <h3 id="pin-title"></h3>
+      <p id="pin-text" class="muted"></p>
+      <div id="pin-row">
+        <input id="pin-in" class="code-input" type="password" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="PIN" aria-label="PIN for installing apps">
+      </div>
+      <p id="pin-msg" class="msg" role="alert"></p>
+      <div class="pair">
+        <button type="button" id="pin-cancel" class="btn">Cancel</button>
+        <button type="submit" id="pin-go" class="btn primary">Install</button>
+      </div>
+    </form>
+  </div>
+
+  <div id="job" class="job" role="status" hidden></div>
+  <nav class="tabs">
+    <button data-tab="remote" class="on">Remote</button>
+    <button data-tab="pad">Touchpad</button>
+    <button id="kb-open">Keyboard</button>
+    <button data-tab="apps">Apps</button>
+  </nav>
+</section>
+
+<div id="toast" class="toast" hidden></div>
+</body>
+</html>

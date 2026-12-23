@@ -1,0 +1,514 @@
+# Packages with a .desktop file that the catalog leaves out, and why.
+# Written by tools/catalog.
+CuboCore.coregarage	menu entry is for a part of a desktop
+CuboCore.coreuniverse	menu entry is for a part of a desktop
+adoptopenjdk-icedtea-web	menu entry is for a part of a desktop
+aerc	menu entry runs in a terminal
+affine-bin	needs a 65 MB download to read its menu entry
+alot	menu entry runs in a terminal
+amfora	menu entry runs in a terminal
+apache-directory-studio	needs a 136 MB download to read its menu entry
+appimage-run	menu entry is hidden
+arandr	menu entry is for a part of a desktop
+archipelago	needs a 60 MB download to read its menu entry
+armagetronad	no readable .desktop file
+asciijump	menu entry runs in a terminal
+asusctl	menu entry is for a part of a desktop
+athas	needs a 137 MB download to read its menu entry
+atool	menu entry is hidden
+audio-mirroring	menu entry is for a part of a desktop
+awakened-poe-trade	marked broken or insecure
+ayatana-webmail	menu entry is hidden
+beammp-launcher	menu entry runs in a terminal
+beekeeper-studio	needs a 251 MB download to read its menu entry
+beneath-a-steel-sky	needs a 67 MB download to read its menu entry
+better-control	menu entry is for a part of a desktop
+biglybt	no readable .desktop file
+bisq1	needs a 379 MB download to read its menu entry
+bisq2	needs a 290 MB download to read its menu entry
+blender-oneapi	needs a 134 MB download to read its menu entry
+blobwars	needs a 65 MB download to read its menu entry
+blueman	menu entry is for one desktop only
+bottom	menu entry runs in a terminal
+brave-origin	needs a 157 MB download to read its menu entry
+broken-sword-25	needs a 818 MB download to read its menu entry
+btop	menu entry runs in a terminal
+btop-cuda	menu entry runs in a terminal
+btop-rocm	menu entry runs in a terminal
+budgie-desktop	menu entry is hidden
+budgie-desktop-view	menu entry is hidden
+budgie-desktop-with-plugins	menu entry is hidden
+bulky	menu entry is for a part of a desktop
+bytecode-viewer	needs a 65 MB download to read its menu entry
+caffeine-ng	menu entry is for a part of a desktop
+caja	menu entry is for one desktop only
+caja-with-extensions	menu entry is for one desktop only
+cameractrls-gtk3	menu entry is for a part of a desktop
+cardwire	menu entry is for a part of a desktop
+cdemu-client	menu entry is hidden
+cheating-daddy	needs a 121 MB download to read its menu entry
+cherry-studio	needs a 179 MB download to read its menu entry
+cinnamon	menu entry is hidden
+cinnamon-control-center	menu entry is for one desktop only
+cinnamon-screensaver	menu entry is hidden
+ckan	menu entry is for a part of a desktop
+ckb-next	menu entry is for a part of a desktop
+clifm	menu entry runs in a terminal
+cosmic-app-library	menu entry is hidden
+cosmic-applets	menu entry is hidden
+cosmic-design-demo	menu entry runs in a terminal
+cosmic-ext-applet-caffeine	menu entry is hidden
+cosmic-ext-applet-mare-player	menu entry is hidden
+cosmic-ext-applet-privacy-indicator	menu entry is hidden
+cosmic-ext-applet-sysinfo	menu entry is hidden
+cosmic-ext-applet-weather	menu entry is hidden
+cosmic-ext-applet-workspace-icons	menu entry is hidden
+cosmic-ext-tweaks	menu entry is for one desktop only
+cosmic-initial-setup	menu entry is hidden
+cosmic-workspaces-epoch	menu entry is hidden
+cro-mag-rally	needs a 124 MB download to read its menu entry
+cryptor	menu entry is for a part of a desktop
+cups	menu entry is for a part of a desktop
+czkawka-full	needs a 62 MB download to read its menu entry
+darkly	menu entry is hidden
+darkman	menu entry is for a part of a desktop
+ddccontrol	menu entry is for a part of a desktop
+deadlock-mod-manager-cef	needs a 165 MB download to read its menu entry
+deckcraft	needs a 81 MB download to read its menu entry
+direwolf	menu entry runs in a terminal
+dmlive	menu entry is hidden
+docbook2odf	menu entry is hidden
+drawio	needs a 63 MB download to read its menu entry
+dreamweb	needs a 207 MB download to read its menu entry
+ds4u	menu entry is for a part of a desktop
+dte	menu entry runs in a terminal
+durdraw	menu entry runs in a terminal
+dux-shell	menu entry is hidden
+dwarfs	menu entry is hidden
+dynamic-wallpaper	not in this nixpkgs, or doesn't evaluate
+edopro	no readable .desktop file
+efibooteditor	menu entry is for a part of a desktop
+electricsheep	no readable .desktop file
+emacs-gtk	needs a 82 MB download to read its menu entry
+emacs-pgtk	needs a 82 MB download to read its menu entry
+ente-desktop	needs a 123 MB download to read its menu entry
+eos-installer	menu entry is hidden
+ergohaven-entropy	menu entry is for a part of a desktop
+evil-helix	menu entry runs in a terminal
+evolution-data-server-gtk4	menu entry is hidden
+fcitx5-lotus	menu entry is for a part of a desktop
+feh	menu entry is hidden
+feishin	needs a 78 MB download to read its menu entry
+fend	menu entry runs in a terminal
+figma-linux	needs a 66 MB download to read its menu entry
+fiji	needs a 440 MB download to read its menu entry
+filmcraft	needs a 91 MB download to read its menu entry
+firewalld-gui	menu entry is for a part of a desktop
+fish-fillets-ng	needs a 141 MB download to read its menu entry
+flightcore	menu entry is for a part of a desktop
+flightdeck	menu entry is for a part of a desktop
+fnott	menu entry is for a part of a desktop
+folo	needs a 398 MB download to read its menu entry
+forge-mtg	needs a 266 MB download to read its menu entry
+framework-settings	menu entry is for a part of a desktop
+freeplane	needs a 67 MB download to read its menu entry
+fsuae	menu entry is hidden
+fwbuilder	menu entry is for a part of a desktop
+galaxy-buds-client	menu entry is for a part of a desktop
+gbsplay	menu entry is hidden
+geoclue2	menu entry is hidden
+geoclue2-with-demo-agent	menu entry is hidden
+ghidra	needs a 516 MB download to read its menu entry
+ghidra-bin	needs a 519 MB download to read its menu entry
+github-desktop	needs a 108 MB download to read its menu entry
+glamoroustoolkit	needs a 89 MB download to read its menu entry
+glslviewer	menu entry runs in a terminal
+gnome-bluetooth	menu entry is hidden
+gnome-browser-connector	menu entry is hidden
+gnome-extensions-app	menu entry is for one desktop only
+gnome-flashback	menu entry is hidden
+gnome-initial-setup	menu entry is hidden
+gnome-online-accounts	menu entry is hidden
+gnome-online-accounts-gtk	menu entry is for a part of a desktop
+gnome-packagekit	menu entry is for a part of a desktop
+gnome-panel	menu entry is hidden
+gnome-panel-with-modules	menu entry is hidden
+gnome-pass-search-provider	menu entry is for one desktop only
+gnome-pomodoro	not in this nixpkgs, or doesn't evaluate
+gnome-screenshot	not in this nixpkgs, or doesn't evaluate
+gnome-tecla	menu entry is hidden
+gnome-user-share	menu entry is hidden
+gnunet	menu entry is hidden
+godot	needs a 67 MB download to read its menu entry
+godot3-mono	needs a 61 MB download to read its menu entry
+gpaste	menu entry is for a part of a desktop
+grimoire-deadlock	needs a 127 MB download to read its menu entry
+gtk3	menu entry is hidden
+hawkthorne-journey	needs a 68 MB download to read its menu entry
+hedgewars	needs a 155 MB download to read its menu entry
+helix	menu entry runs in a terminal
+hokum	menu entry is for a part of a desktop
+htop	menu entry runs in a terminal
+htop-vim	menu entry runs in a terminal
+httptoolkit	needs a 124 MB download to read its menu entry
+hyperhdr	menu entry is for a part of a desktop
+hyperrogue	needs a 70 MB download to read its menu entry
+hyprmod	menu entry is for a part of a desktop
+hyprmoncfg	menu entry runs in a terminal
+hyprprop	menu entry runs in a terminal
+hyprpwcenter	menu entry is for a part of a desktop
+i3	menu entry is hidden
+i3-rounded	menu entry is hidden
+iamb	menu entry runs in a terminal
+ibus	menu entry is hidden
+ibusMinimal	menu entry is for a part of a desktop
+idescriptor	needs a 69 MB download to read its menu entry
+imv	menu entry is hidden
+inkycap	needs a 66 MB download to read its menu entry
+isd	menu entry runs in a terminal
+iwgtk	menu entry is for a part of a desktop
+jabref	needs a 474 MB download to read its menu entry
+jellyfin-tui	menu entry runs in a terminal
+jetbrains.clion	not in this nixpkgs, or doesn't evaluate
+jetbrains.datagrip	not in this nixpkgs, or doesn't evaluate
+jetbrains.dataspell	not in this nixpkgs, or doesn't evaluate
+jetbrains.gateway	not in this nixpkgs, or doesn't evaluate
+jetbrains.goland	not in this nixpkgs, or doesn't evaluate
+jetbrains.idea	not in this nixpkgs, or doesn't evaluate
+jetbrains.mps	not in this nixpkgs, or doesn't evaluate
+jetbrains.phpstorm	not in this nixpkgs, or doesn't evaluate
+jetbrains.pycharm	not in this nixpkgs, or doesn't evaluate
+jetbrains.rider	not in this nixpkgs, or doesn't evaluate
+jetbrains.ruby-mine	not in this nixpkgs, or doesn't evaluate
+jetbrains.rust-rover	not in this nixpkgs, or doesn't evaluate
+jetbrains.webstorm	not in this nixpkgs, or doesn't evaluate
+jmol	needs a 75 MB download to read its menu entry
+joe	menu entry runs in a terminal
+julia	needs a 191 MB download to read its menu entry
+julia-bin	needs a 199 MB download to read its menu entry
+jupyter-all	menu entry runs in a terminal
+kabeljau	menu entry runs in a terminal
+katawa-shoujo	not in this nixpkgs, or doesn't evaluate
+kdePackages.akonadi	menu entry is hidden
+kdePackages.akonadi-calendar-tools	menu entry is hidden
+kdePackages.audiocd-kio	menu entry is hidden
+kdePackages.bluedevil	menu entry is hidden
+kdePackages.breeze	menu entry is hidden
+kdePackages.colord-kde	menu entry is hidden
+kdePackages.fcitx5-qt	menu entry is hidden
+kdePackages.fcitx5-with-addons	menu entry is hidden
+kdePackages.flatpak-kcm	menu entry is hidden
+kdePackages.kaccounts-integration	menu entry is hidden
+kdePackages.kamera	menu entry is hidden
+kdePackages.kcron	menu entry is hidden
+kdePackages.kde-cli-tools	menu entry is hidden
+kdePackages.kded	menu entry is hidden
+kdePackages.kdepim-runtime	menu entry is hidden
+kdePackages.kdialog	menu entry is hidden
+kdePackages.keditbookmarks	menu entry is hidden
+kdePackages.kguiaddons	menu entry is hidden
+kdePackages.khelpcenter	menu entry is for one desktop only
+kdePackages.kinfocenter	menu entry is for one desktop only
+kdePackages.kio	menu entry is hidden
+kdePackages.kio-extras	menu entry is hidden
+kdePackages.kio-s3	menu entry is hidden
+kdePackages.knewstuff	menu entry is hidden
+kdePackages.knighttime	menu entry is hidden
+kdePackages.koi	menu entry is for one desktop only
+kdePackages.krdp	menu entry is hidden
+kdePackages.kscreen	menu entry is hidden
+kdePackages.kscreenlocker	menu entry is hidden
+kdePackages.ksshaskpass	menu entry is hidden
+kdePackages.kunifiedpush	menu entry is hidden
+kdePackages.kup	menu entry is hidden
+kdePackages.kwallet	menu entry is hidden
+kdePackages.kwin	menu entry is hidden
+kdePackages.libkcddb	menu entry is hidden
+kdePackages.mbox-importer	menu entry is hidden
+kdePackages.oxygen	menu entry is hidden
+kdePackages.plasma-bigscreen	menu entry is hidden
+kdePackages.plasma-browser-integration	menu entry is hidden
+kdePackages.plasma-desktop	menu entry is hidden
+kdePackages.plasma-disks	menu entry is hidden
+kdePackages.plasma-firewall	menu entry is hidden
+kdePackages.plasma-keyboard	menu entry is hidden
+kdePackages.plasma-login-manager	menu entry is hidden
+kdePackages.plasma-mobile	menu entry is hidden
+kdePackages.plasma-nm	menu entry is hidden
+kdePackages.plasma-pa	menu entry is hidden
+kdePackages.plasma-settings	menu entry is for one desktop only
+kdePackages.plasma-thunderbolt	menu entry is hidden
+kdePackages.plasma-welcome	menu entry is for one desktop only
+kdePackages.plasma-workspace	menu entry is hidden
+kdePackages.plymouth-kcm	menu entry is hidden
+kdePackages.polkit-kde-agent-1	menu entry is hidden
+kdePackages.powerdevil	menu entry is hidden
+kdePackages.print-manager	menu entry is hidden
+kdePackages.qt6ct	menu entry is for a part of a desktop
+kdePackages.qtstyleplugin-kvantum	menu entry is for a part of a desktop
+kdePackages.sddm-kcm	menu entry is hidden
+kdePackages.sierra-breeze-enhanced	menu entry is hidden
+kdePackages.systemsettings	menu entry is for a part of a desktop
+kdePackages.xdg-desktop-portal-kde	menu entry is hidden
+kew	menu entry runs in a terminal
+khal	menu entry runs in a terminal
+kibi	menu entry runs in a terminal
+kime	menu entry is hidden
+klassy	menu entry is hidden
+koboldcpp	needs a 65 MB download to read its menu entry
+koboldcpp-rocm	needs a 142 MB download to read its menu entry
+koboldcpp-vulkan	needs a 111 MB download to read its menu entry
+komorebi	menu entry is for a part of a desktop
+labwc-tweaks	menu entry is for a part of a desktop
+labwc-tweaks-gtk	menu entry is for a part of a desktop
+lazarus	needs a 254 MB download to read its menu entry
+lazarus-qt5	needs a 246 MB download to read its menu entry
+lazarus-qt6	needs a 246 MB download to read its menu entry
+ldtk	needs a 113 MB download to read its menu entry
+lf	menu entry runs in a terminal
+lftp	menu entry runs in a terminal
+liberal-crime-squad	needs a 61 MB download to read its menu entry
+libfm	menu entry is for one desktop only
+libgnomekbd	menu entry is hidden
+libinput-gestures	menu entry is hidden
+libtas	menu entry runs in a terminal
+libxfce4ui	menu entry is for one desktop only
+lightcraft	needs a 100 MB download to read its menu entry
+linyaps	menu entry is hidden
+linyaps-web-store-installer	menu entry is hidden
+logseq	needs a 72 MB download to read its menu entry
+love	menu entry is hidden
+lrcget	needs a 60 MB download to read its menu entry
+lxappearance	menu entry is for a part of a desktop
+lxqt-panel-profiles	menu entry is for one desktop only
+lxrandr	menu entry is for a part of a desktop
+lxsession	menu entry is for one desktop only
+maliit-keyboard	menu entry is hidden
+mandelbulber	needs a 136 MB download to read its menu entry
+maptool	needs a 237 MB download to read its menu entry
+marco	menu entry is hidden
+mate-control-center	menu entry is for one desktop only
+mate-desktop	menu entry is for one desktop only
+mate-media	menu entry is for one desktop only
+mate-panel	menu entry is hidden
+mate-panel-with-applets	menu entry is for one desktop only
+mate-power-manager	menu entry is for one desktop only
+mate-screensaver	menu entry is for one desktop only
+mate-session-manager	menu entry is for one desktop only
+mate-system-monitor	menu entry is for one desktop only
+mate-tweak	menu entry is hidden
+mate-user-guide	menu entry is for one desktop only
+mate-user-share	menu entry is for one desktop only
+mate-utils	menu entry is for one desktop only
+me3	no readable .desktop file
+mendingwall	menu entry is for a part of a desktop
+metacity	menu entry is hidden
+micro-full	menu entry runs in a terminal
+micro-with-wl-clipboard	menu entry runs in a terminal
+micro-with-xclip	menu entry runs in a terminal
+mindustry	needs a 99 MB download to read its menu entry
+mindustry-wayland	needs a 99 MB download to read its menu entry
+mission-planner	needs a 101 MB download to read its menu entry
+modelio	needs a 254 MB download to read its menu entry
+mouser	menu entry is for a part of a desktop
+mozo	menu entry is for one desktop only
+mpdris2	menu entry is hidden
+mpv-handler	menu entry is hidden
+mrrescue	no readable .desktop file
+muffin	menu entry is hidden
+mullvad-browser	needs a 135 MB download to read its menu entry
+mupen64plus	menu entry is hidden
+musikcube	menu entry runs in a terminal
+mutter	menu entry is hidden
+naev	needs a 463 MB download to read its menu entry
+nanosaur2	needs a 104 MB download to read its menu entry
+ncspot	menu entry runs in a terminal
+nemo	menu entry is hidden
+nemo-with-extensions	menu entry is hidden
+netbeans	no readable .desktop file
+networkmanager_dmenu	menu entry is for a part of a desktop
+networkmanagerapplet	menu entry is for a part of a desktop
+newsraft	menu entry runs in a terminal
+nextcloud-talk-desktop	needs a 119 MB download to read its menu entry
+nexuiz	needs a 807 MB download to read its menu entry
+nirimod	menu entry is for a part of a desktop
+nixbit	menu entry is for a part of a desktop
+nnn	menu entry runs in a terminal
+noctalia	menu entry is hidden
+nordvpn	no readable .desktop file
+nsnake	menu entry runs in a terminal
+nsxiv	menu entry is hidden
+numbat	menu entry runs in a terminal
+nvtop	menu entry runs in a terminal
+nwg-displays	menu entry is for a part of a desktop
+nwg-look	menu entry is for a part of a desktop
+obconf	menu entry is for a part of a desktop
+ocs-url	menu entry is hidden
+odin2	needs a 84 MB download to read its menu entry
+oo7-portal	menu entry is hidden
+open-adventure	menu entry runs in a terminal
+open-in-mpv	menu entry is hidden
+openbox	menu entry is hidden
+opendungeons	needs a 136 MB download to read its menu entry
+openfreebuds	menu entry is for a part of a desktop
+openlogi	menu entry is for a part of a desktop
+openroad	needs a 70 MB download to read its menu entry
+openrocket	needs a 75 MB download to read its menu entry
+opensc	menu entry is hidden
+openshot-qt	needs a 104 MB download to read its menu entry
+opentrack	needs a 126 MB download to read its menu entry
+openutau	needs a 173 MB download to read its menu entry
+orca	menu entry is hidden
+orca-slicer	needs a 103 MB download to read its menu entry
+otto-matic	needs a 133 MB download to read its menu entry
+oxker	menu entry runs in a terminal
+papis	menu entry runs in a terminal
+paprefs	menu entry is for a part of a desktop
+pcmanfm	menu entry is for a part of a desktop
+pdfcraft	needs a 83 MB download to read its menu entry
+phoc	menu entry is hidden
+phosh	menu entry is hidden
+photocraft	needs a 115 MB download to read its menu entry
+phrog	menu entry is hidden
+picgo	needs a 128 MB download to read its menu entry
+picom	menu entry is hidden
+picom-pijulius	menu entry is hidden
+pineconemc	menu entry is for a part of a desktop
+pinentry-all	menu entry is hidden
+pinentry-qt	menu entry is hidden
+pipewire-control-center	menu entry is for a part of a desktop
+pixelflasher	needs a 110 MB download to read its menu entry
+poezio	menu entry runs in a terminal
+ppsspp-qt	not in this nixpkgs, or doesn't evaluate
+ppsspp-sdl-wayland	not in this nixpkgs, or doesn't evaluate
+pqiv	menu entry is hidden
+processing	needs a 199 MB download to read its menu entry
+protege-distribution	needs a 67 MB download to read its menu entry
+prusa-slicer	needs a 61 MB download to read its menu entry
+pyradio	menu entry runs in a terminal
+pysolfc	needs a 98 MB download to read its menu entry
+qgis-ltr	no readable .desktop file
+qiv	menu entry is hidden
+quickshell	menu entry is hidden
+r2modman	needs a 66 MB download to read its menu entry
+racket	needs a 200 MB download to read its menu entry
+radeon-profile	menu entry is for a part of a desktop
+ranger	menu entry runs in a terminal
+rat-king-adventure	needs a 60 MB download to read its menu entry
+renpy	needs a 137 MB download to read its menu entry
+retrospy	needs a 62 MB download to read its menu entry
+rmpc	menu entry runs in a terminal
+rush-lyrics	needs a 85 MB download to read its menu entry
+rvgl-launcher	no readable .desktop file
+rygel	menu entry is for a part of a desktop
+satdump	needs a 85 MB download to read its menu entry
+satty	menu entry is hidden
+sc-controller	menu entry is for a part of a desktop
+schildi-revenge	needs a 167 MB download to read its menu entry
+scilab-bin	needs a 405 MB download to read its menu entry
+scribus	needs a 78 MB download to read its menu entry
+senpai	menu entry runs in a terminal
+session-desktop	needs a 108 MB download to read its menu entry
+sgdboop	menu entry is hidden
+singular	menu entry runs in a terminal
+siyuan	needs a 87 MB download to read its menu entry
+smb1r	needs a 60 MB download to read its menu entry
+solidtime-desktop	needs a 71 MB download to read its menu entry
+sonic-pi	needs a 64 MB download to read its menu entry
+sparkle	needs a 128 MB download to read its menu entry
+speed-dreams	needs a 97 MB download to read its menu entry
+spnavcfg	menu entry is for a part of a desktop
+steelix	menu entry runs in a terminal
+stevia	menu entry is hidden
+stowaway	menu entry is for a part of a desktop
+stretchly	no readable .desktop file
+stuntrally	needs a 2238 MB download to read its menu entry
+sushi	menu entry is hidden
+swappy	menu entry is hidden
+swayimg	menu entry is hidden
+sweethome3d	needs a 75 MB download to read its menu entry
+sxiv	menu entry is hidden
+system-config-printer	menu entry is for a part of a desktop
+t3code	no readable .desktop file
+taisei	needs a 202 MB download to read its menu entry
+techmino	needs a 67 MB download to read its menu entry
+tectonic	menu entry runs in a terminal
+tetro-tui	menu entry runs in a terminal
+textadept	no readable .desktop file
+themechanger	menu entry is for a part of a desktop
+thorium-reader	needs a 61 MB download to read its menu entry
+threema-desktop	needs a 140 MB download to read its menu entry
+thunar-volman	menu entry is for a part of a desktop
+ticketbooth	not in this nixpkgs, or doesn't evaluate
+timekpr	menu entry is for a part of a desktop
+tkmm	needs a 100 MB download to read its menu entry
+tomato-c	menu entry runs in a terminal
+tome4	needs a 421 MB download to read its menu entry
+tor-browser	needs a 156 MB download to read its menu entry
+tower-pixel-dungeon	needs a 73 MB download to read its menu entry
+toxic	menu entry runs in a terminal
+tracecompass	needs a 196 MB download to read its menu entry
+trackma-curses	menu entry runs in a terminal
+trigger	needs a 342 MB download to read its menu entry
+trilium-desktop	needs a 94 MB download to read its menu entry
+tuned	menu entry is for a part of a desktop
+tuxbox	menu entry is for a part of a desktop
+tuxpaint	needs a 107 MB download to read its menu entry
+uim	menu entry is for a part of a desktop
+uwsm	menu entry is for a part of a desktop
+vacuum-tube	needs a 107 MB download to read its menu entry
+vatprism	needs a 78 MB download to read its menu entry
+vdu_controls	menu entry is for a part of a desktop
+vectorcraft	needs a 124 MB download to read its menu entry
+vifm	menu entry runs in a terminal
+vifm-full	menu entry runs in a terminal
+vinegar	menu entry is for a part of a desktop
+virtualboxHardened	no readable .desktop file
+virtualboxKvm	no readable .desktop file
+vis	menu entry runs in a terminal
+visidata	menu entry runs in a terminal
+warp-terminal	needs a 134 MB download to read its menu entry
+wayfire-with-plugins	menu entry is for a part of a desktop
+wayle	menu entry is for a part of a desktop
+waynergy	menu entry runs in a terminal
+waypaper	menu entry is for a part of a desktop
+wayst	no readable .desktop file
+wayvr	menu entry runs in a terminal
+wdisplays	menu entry is for a part of a desktop
+windowmaker	menu entry is for a part of a desktop
+windsurf	not in this nixpkgs, or doesn't evaluate
+wine	menu entry is hidden
+wine-staging	needs a 64 MB download to read its menu entry
+wine-wayland	menu entry is hidden
+wine64	menu entry is hidden
+wordcraft	needs a 95 MB download to read its menu entry
+x11basic	menu entry runs in a terminal
+x2goserver	menu entry is hidden
+xdg-desktop-portal-gnome	menu entry is hidden
+xdg-desktop-portal-gtk	menu entry is hidden
+xdg-desktop-portal-phosh	menu entry is hidden
+xdg-desktop-portal-xapp	menu entry is hidden
+xdg-user-dirs-gtk	menu entry is hidden
+xfce4-notes-plugin	menu entry is for one desktop only
+xfce4-notifyd	menu entry is for one desktop only
+xfce4-panel	menu entry is hidden
+xfce4-screensaver	menu entry is for one desktop only
+xfce4-session	menu entry is for one desktop only
+xfce4-settings	menu entry is for one desktop only
+xfdesktop	menu entry is for one desktop only
+xfwm4	menu entry is for one desktop only
+xinput-calibrator	menu entry runs in a terminal
+xplr	menu entry runs in a terminal
+xscreensaver	needs a 75 MB download to read its menu entry
+xwayland	menu entry is hidden
+yambar	menu entry is for a part of a desktop
+yarg	needs a 96 MB download to read its menu entry
+yewtube	menu entry is hidden
+yokadi	menu entry runs in a terminal
+zap	needs a 221 MB download to read its menu entry
+zathura_poppler	menu entry is hidden
+zed-editor	needs a 91 MB download to read its menu entry
+zenity	menu entry is hidden
+zennotes-desktop	needs a 244 MB download to read its menu entry
+zoneminder	no readable .desktop file
+zps	menu entry is hidden

@@ -1,0 +1,97 @@
+/* The installer. Sized in vh like the home screen, for a TV across the room
+   and for a laptop. Colours come from /theme.css. */
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; }
+body {
+  display: grid; grid-template-rows: auto 1fr auto; overflow: hidden;
+  background: var(--backdrop), var(--background); color: var(--text);
+  font: 2.3vh/1.45 var(--body); -webkit-font-smoothing: antialiased;
+}
+header { display: flex; align-items: baseline; gap: 5vw; padding: 4vh 8vw 0; }
+header b { font: var(--heading-weight) 3.4vh var(--heading); letter-spacing: var(--heading-tracking); }
+#steps { display: flex; gap: 1.2vw; margin: 0 0 0 auto; padding: 0; list-style: none; font-size: 1.8vh; color: var(--muted); }
+#steps li + li::before { content: "›"; margin-right: 1.2vw; opacity: .6; }
+#steps li[aria-current] { color: var(--text); }
+#steps li.past { color: var(--soft); }
+
+main { min-height: 0; display: grid; align-content: start; justify-items: center; padding: 5vh 8vw 2vh; }
+#page > section { width: 100%; max-width: 116vh; min-height: 0; max-height: 72vh; display: grid; grid-auto-rows: min-content; gap: 2vh; }
+h1 { font: var(--heading-weight) 5vh/1.15 var(--heading); letter-spacing: var(--heading-tracking); margin: 0; }
+p { margin: 0; color: var(--soft); max-width: 72ch; }
+strong { color: var(--text); font-weight: 600; }
+.small { font-size: 1.9vh; color: var(--muted); }
+.error { color: var(--error); min-height: 1.45em; }
+
+input {
+  font: 2.4vh var(--body); color: var(--text); background: var(--surface); width: 100%;
+  border: 1px solid var(--line); border-radius: calc(1.6vh * var(--round)); padding: 1.3vh 1.8vh;
+}
+input::placeholder { color: var(--muted); }
+label { display: grid; gap: .8vh; color: var(--soft); }
+label small { font-size: 1.8vh; color: var(--muted); }
+.fields { display: grid; grid-template-columns: 1fr 1fr; gap: 2.4vh 3vh; align-items: start; }
+.fields .wide { grid-column: 1 / -1; }
+
+button {
+  font: 500 2.3vh var(--body); color: var(--text); background: var(--surface); cursor: pointer;
+  border: 1px solid var(--line); border-radius: var(--pill); padding: 1.3vh 3vh;
+}
+button.main { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+button.danger { background: var(--error); color: var(--deep); border-color: var(--error); }
+button:disabled { opacity: .4; cursor: default; }
+:focus-visible { outline: .35vh solid var(--ring); outline-offset: .35vh; }
+
+.list { overflow-y: auto; display: grid; grid-auto-rows: max-content; gap: .8vh; max-height: 42vh; padding: .6vh; margin: -.6vh; scrollbar-color: var(--line) transparent; }
+.list button {
+  display: flex; align-items: center; gap: 2vh; text-align: start; font-weight: 400;
+  border-radius: calc(1.6vh * var(--round)); padding: 1.3vh 2vh;
+}
+.list button[aria-checked="true"] { border-color: var(--accent); background: var(--focus); }
+.list button[aria-checked="true"]::after { content: "✓"; margin-inline-start: auto; color: var(--accent); font-weight: 700; }
+.list .end { margin-inline-start: auto; color: var(--muted); font-size: 1.9vh; }
+.list button[aria-checked="true"]:has(.end)::after { margin-inline-start: 0; }
+.disks { max-height: 48vh; }
+.disks button { display: grid; grid-template-columns: 1fr auto; gap: .5vh 2vh; padding: 1.8vh 2.2vh; }
+.disks button[aria-checked="true"]::after { grid-column: 2; grid-row: 1; }
+.disks .title { font-weight: 600; font-size: 2.5vh; }
+.disks .what { grid-column: 1; color: var(--soft); font-size: 1.95vh; }
+.disks .warn, .erase .warn { grid-column: 1; justify-self: start; font-size: 1.95vh; font-weight: 600; color: var(--deep); background: var(--error); border-radius: calc(.8vh * var(--round)); padding: .2vh 1vh; }
+
+.stack { display: grid; gap: 2vh; min-width: 0; }
+.stack:empty { min-height: 30vh; }
+.row { display: flex; gap: 2vh; flex-wrap: wrap; }
+.pair { display: grid; grid-template-columns: 1fr auto; gap: 2vh; }
+.list.short { max-height: 26vh; }
+.scan { display: grid; grid-template-columns: auto 1fr; gap: 4vh; align-items: center; }
+.scan .qr { display: block; width: 32vh; border-radius: calc(1.6vh * var(--round)); }
+.scan ol { margin: 0; padding-inline-start: 1.2em; display: grid; gap: 1.4vh; color: var(--soft); }
+.big { display: block; font: 600 5.4vh var(--mono); letter-spacing: .06em; color: var(--text); }
+.key { font: 1.6vh/1.4 var(--mono); overflow-wrap: anywhere; max-width: none; color: var(--muted); }
+
+dl { display: grid; grid-template-columns: max-content 1fr; gap: .8vh 4vh; margin: 0; }
+dt { color: var(--muted); }
+dd { margin: 0; }
+.erase {
+  border: .3vh solid var(--error); border-radius: calc(2.4vh * var(--round)); padding: 2.4vh 3vh; display: grid; gap: 1.2vh;
+  background: color-mix(in srgb, var(--error) 9%, transparent);
+}
+.erase h2 { margin: 0; font: 600 2.8vh var(--body); color: var(--error); }
+.erase .title { font-size: 3vh; font-weight: 600; color: var(--text); }
+.erase input { max-width: 40vh; }
+
+.bar { height: 1.2vh; background: var(--surface); border-radius: 1vh; overflow: hidden; margin: 2vh 0; }
+.bar i { display: block; height: 100%; background: var(--accent); transition: width 1s linear; }
+.phases { list-style: none; margin: 0; padding: 0; display: grid; gap: 1.2vh; color: var(--muted); }
+.phases li::before { content: "○"; display: inline-block; width: 4vh; }
+.phases .now { color: var(--text); }
+.phases .now::before { content: "●"; color: var(--accent); }
+.phases .past::before { content: "✓"; color: var(--accent); }
+.address { font: 3vh var(--mono); color: var(--text); }
+pre { font: 1.6vh/1.5 var(--mono); color: var(--soft); background: var(--surface); border-radius: calc(1.6vh * var(--round)); padding: 2vh; margin: 0; max-height: 30vh; overflow: auto; white-space: pre-wrap; }
+summary { cursor: pointer; color: var(--muted); }
+
+footer { display: flex; align-items: center; justify-content: space-between; gap: 2vw; padding: 2vh 8vw 4vh; }
+footer #next { margin-left: auto; }
+#hint { font-size: 1.8vh; color: var(--muted); }
+kbd { font: 1.6vh var(--mono); padding: .2vh .8vh; margin: 0 .4vh 0 1.4vh; border: 1px solid var(--line); border-radius: calc(.9vh * var(--round)); color: var(--soft); }

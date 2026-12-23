@@ -1,0 +1,106 @@
+# Boots a machine with Oberon and checks that the TV really comes up: the
+# login, Umbriel, the daemon and the home page. Then it uses it a little and
+# crashes the compositor, which must bring everything back.
+{ pkgs, module }:
+
+pkgs.testers.runNixOSTest {
+  name = "oberon-boot";
+
+  nodes.machine =
+    { pkgs, ... }:
+    {
+      imports = [ module ];
+      virtualisation = {
+        cores = 4;
+        memorySize = 4096;
+        # Umbriel needs a real DRM device.
+        qemu.options = [ "-vga none" "-device virtio-gpu-pci,xres=1366,yres=768" ];
+      };
+      environment.systemPackages = [ pkgs.foot pkgs.btop ];
+      services.nginx = {
+        enable = true;
+        virtualHosts.localhost.locations."/".return = ''200 "<title>Website</title><h1>Website</h1>"'';
+        appendHttpConfig = "default_type text/html;";
+      };
+      programs.oberon = {
+        enable = true;
+        apps = {
+          site = {
+            name = "Website";
+            order = 1;
+            url = "http://localhost/";
+          };
+          system = {
+            name = "System";
+            order = 2;
+            command = [ "foot" "--app-id" "oberon.system" "btop" ];
+          };
+        };
+      };
+    };
+
+  testScript = ''
+    def tv(cmd):
+        return f"runuser -u tv -- env XDG_RUNTIME_DIR=/run/user/$(id -u tv) {cmd}"
+
+    def status_has(text, timeout=900):
+        machine.wait_until_succeeds(tv("oberon status") + f" | grep -E '{text}'", timeout=timeout)
+
+    def umbriel_pid():
+        return machine.succeed(tv("systemctl --user show -P MainPID umbriel")).strip()
+
+    def tv_is_up():
+        # Home on screen, its page loaded, and the boot app running.
+        status_has("^showing: +home$")
+        status_has("loaded=true")
+        status_has("^  site +(running|showing)")
+        status_has("keyboard=true pointer=true umbriel=true")
+        for unit in ["umbriel", "oberon"]:
+            machine.succeed(tv(f"systemctl --user is-active {unit}"))
+
+    machine.wait_for_unit("greetd.service")
+    tv_is_up()
+    machine.succeed("systemctl is-active greetd")
+    machine.sleep(5)
+    machine.screenshot("home")
+
+    with subtest("Tiles open"):
+        for app in ["site", "system"]:
+            machine.succeed(tv(f"oberon open {app}"), timeout=120)
+            status_has(f"^showing: +{app}$", 60)
+        machine.succeed(tv("oberon home"))
+        status_has("^showing: +home$", 60)
+
+    with subtest("The style changes, and the wallpaper is read"):
+        machine.succeed(tv("oberon style") + " | grep -F '* noctalia'")
+        machine.succeed(tv("oberon style wallpaper"))
+        machine.succeed(tv("oberon style") + " | grep -F 'wallpaper: oberon'")
+        machine.sleep(3)
+        machine.screenshot("wallpaper")
+        machine.succeed(tv("oberon style claude"))
+
+    with subtest("Opening a tile turns a dark screen on"):
+        machine.succeed(tv("oberon screen off"))
+        status_has("on=false", 60)
+        machine.succeed(tv("oberon open site"), timeout=120)
+        status_has("on=true", 60)
+        status_has("^showing: +site$", 60)
+
+    # Twice: greetd logs in differently after the first session and after the
+    # later ones.
+    for time in ["once", "twice"]:
+        with subtest(f"The TV comes back after the compositor crashes {time}"):
+            old = umbriel_pid()
+            machine.succeed(f"kill -KILL {old}")
+            machine.wait_until_succeeds(tv(f"systemctl --user show -P MainPID umbriel | grep -vx -e 0 -e {old}"), timeout=300)
+            tv_is_up()
+    machine.screenshot("after-crash")
+
+    with subtest("The style outlives the restarts, until it is reset"):
+        machine.succeed(tv("oberon style") + " | grep -F '* claude'")
+        machine.succeed(tv("oberon style reset"))
+        machine.succeed(tv("oberon style") + " | grep -F '* noctalia'")
+
+    machine.fail("journalctl -b | grep -i 'ordering cycle'")
+  '';
+}
