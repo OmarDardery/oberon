@@ -23,8 +23,11 @@ import (
 
 const (
 	pinTries = 5
-	pinLock  = 10 * time.Minute
-	pinIter  = 300_000
+	// The first wait after pinTries wrong ones. Each further one is twice as
+	// long, up to pinLockMost.
+	pinLock     = 10 * time.Minute
+	pinLockMost = 24 * time.Hour
+	pinIter     = 300_000
 )
 
 var pinPattern = regexp.MustCompile(`^[0-9]{4,8}$`)
@@ -38,6 +41,7 @@ type pinFile struct {
 	Iter  int       `json:"iter"`
 	Wrong int       `json:"wrong,omitempty"`
 	Until time.Time `json:"lockedUntil,omitzero"`
+	Locks int       `json:"locks,omitempty"` // waits since the right PIN
 }
 
 // PIN checks the PIN in one file. Wrong tries are counted in the file, so a
@@ -105,7 +109,8 @@ func (p *PIN) Check(pin string) error {
 	// give it back.
 	f.Wrong++
 	if f.Wrong >= pinTries {
-		f.Wrong, f.Until = 0, now.Add(pinLock)
+		f.Wrong, f.Until = 0, now.Add(min(pinLock<<min(f.Locks, 8), pinLockMost))
+		f.Locks++
 	}
 	if err := p.write(f); err != nil {
 		return err
@@ -117,6 +122,6 @@ func (p *PIN) Check(pin string) error {
 	if subtle.ConstantTimeCompare(got, f.Hash) != 1 {
 		return ErrPIN
 	}
-	f.Wrong, f.Until = 0, time.Time{}
+	f.Wrong, f.Until, f.Locks = 0, time.Time{}, 0
 	return p.write(f)
 }

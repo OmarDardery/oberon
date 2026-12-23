@@ -1,6 +1,7 @@
 # Once a week: the newest nixpkgs, and with it the app list. TVs installed from
-# the ISO follow this repository, so merging the pull request is what brings
-# them security updates and new versions of their apps.
+# the ISO follow the branch "release", so merging the pull request, and CI
+# passing on main, is what brings them security updates and new versions of
+# their apps.
 #
 # It needs "Allow GitHub Actions to create and approve pull requests" in the
 # repository's settings, and runs only on the default branch.
@@ -43,6 +44,6 @@ jobs:
           git push --force origin update
           gh pr view update --json state --jq .state 2>/dev/null | grep -q OPEN ||
             gh pr create --head update --title "Update nixpkgs and the app list" \
-              --body "The weekly update. Merging it sends new versions, security fixes included, to every TV that was installed from the ISO. They fetch it at night and use it from their next start."
+              --body "The weekly update. Merging it sends new versions, security fixes included, to every TV that was installed from the ISO, once CI passes on main. They fetch it at night and use it from their next start."
           # A pull request opened by a workflow starts no checks by itself.
           gh workflow run ci.yml --ref update

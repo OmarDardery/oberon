@@ -92,6 +92,12 @@ jobs:
           cd iso
           sha256sum *.iso > SHA256SUMS
           ls -l
+          # GitHub refuses a release's file of 2 GiB (2147483648 bytes) or more.
+          size=$(stat -c %s ./*.iso)
+          if [ "$size" -gt 2130000000 ]; then
+            echo "::error::The ISO is $size bytes, too close to GitHub's limit for a release."
+            exit 1
+          fi
           echo "ISO: $(ls *.iso), $(du -h --apparent-size *.iso | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
@@ -100,3 +106,18 @@ jobs:
           compression-level: 0 # it is compressed already
           retention-days: 14
           if-no-files-found: error
+
+  # Installed TVs follow the branch "release". It moves to a commit of main only
+  # when everything above has passed.
+  release:
+    needs: [go, nix, install, github, iso]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # Never forced, so an older run can't move it back.
+      - run: git push origin "HEAD:refs/heads/release"

@@ -396,7 +396,7 @@ async function checkRepo() {
 function about(d) {
   const holds = d.holds.map((p) => `${p.name} (${size(p.size)})`).join(', ');
   return [
-    el('span.what', {}, sentence(d.kind + (d.holds.length ? ' with ' + holds : ', empty'))),
+    el('span.what', {}, sentence(d.kind + (d.holds.length ? ' with ' + holds : ', nothing recognised on it'))),
     d.windows && el('span.warn', {}, 'Windows is on this disk. It will be gone.'),
     d.no && el('span.warn', {}, d.no),
   ].filter(Boolean);

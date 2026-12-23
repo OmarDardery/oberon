@@ -33,7 +33,9 @@ var ownPicture = sync.OnceValue(func() *picture {
 // Limits on a wallpaper file, so a broken or hostile one can't eat the memory.
 const (
 	MaxWallpaperBytes = 10 << 20
-	maxPixels         = 50_000_000
+	// A 4K screen has 8 million pixels. A photo takes up to 8 bytes a
+	// pixel while it is read.
+	maxPixels = 25_000_000
 )
 
 // picture is a wallpaper with what was read from it.
@@ -45,8 +47,13 @@ type picture struct {
 	cells []rgb // the picture averaged down to a small grid
 }
 
+// reading lets one picture at a time take up memory.
+var reading sync.Mutex
+
 // readPicture checks and measures a PNG or JPEG file.
 func readPicture(data []byte) (*picture, error) {
+	reading.Lock()
+	defer reading.Unlock()
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if errors.Is(err, image.ErrFormat) {
 		return nil, errors.New("the picture must be a JPEG or PNG file")
@@ -55,7 +62,7 @@ func readPicture(data []byte) (*picture, error) {
 		return nil, fmt.Errorf("can't read the picture: %w", err)
 	}
 	if cfg.Width < 16 || cfg.Height < 16 || cfg.Width > maxPixels/cfg.Height {
-		return nil, fmt.Errorf("the picture is %d by %d pixels; use one between 16 by 16 and 50 megapixels", cfg.Width, cfg.Height)
+		return nil, fmt.Errorf("the picture is %d by %d pixels; use one between 16 by 16 and 25 megapixels", cfg.Width, cfg.Height)
 	}
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {

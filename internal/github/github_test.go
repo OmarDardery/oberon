@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -155,5 +156,45 @@ func TestBadTokensStayOut(t *testing.T) {
 	os.WriteFile(a.tokenPath(), []byte("half"), 0o600)
 	if _, err := a.Token(context.Background()); !errors.Is(err, ErrSignIn) {
 		t.Error(err)
+	}
+}
+
+// One failed answer doesn't throw away a sign-in that was accepted.
+func TestSignInTriesAgain(t *testing.T) {
+	a, f := setup(t)
+	f.Fail = 1
+	if err := a.SignIn(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if s := settle(t, a, func(s State) bool { return s.User != "" || s.Error != "" }); s.User != "omar" {
+		t.Fatalf("%+v", s)
+	}
+}
+
+type during func(*http.Request) (*http.Response, error)
+
+func (d during) RoundTrip(r *http.Request) (*http.Response, error) { return d(r) }
+
+// Signing out while the token is renewed stays signed out.
+func TestSignOutDuringRefresh(t *testing.T) {
+	a, f := setup(t)
+	if err := a.keep(answer{AccessToken: "ghu_access0", RefreshToken: "ghr_refresh0", ExpiresIn: 1, RefreshExpires: 9999}, "omar"); err != nil {
+		t.Fatal(err)
+	}
+	f.Valid, f.Refresh = "ghu_access0", "ghr_refresh0"
+	out := make(chan error, 1)
+	a.HTTP = &http.Client{Transport: during(func(r *http.Request) (*http.Response, error) {
+		go func() { out <- a.SignOut() }()
+		time.Sleep(100 * time.Millisecond)
+		return f.RoundTrip(r)
+	})}
+	if _, err := a.Token(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-out; err != nil {
+		t.Fatal(err)
+	}
+	if u := a.State().User; u != "" {
+		t.Fatal("signed in again as", u)
 	}
 }

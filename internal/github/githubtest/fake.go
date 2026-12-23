@@ -18,7 +18,9 @@ type Fake struct {
 	Refresh string
 	Expires int // seconds that an access token lasts, or 0 for ever
 	Asked   []string
-	n       int
+	// Fail is how often asking who signed in goes wrong first.
+	Fail int
+	n    int
 }
 
 func (f *Fake) grant() map[string]any {
@@ -66,6 +68,11 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		switch r.URL.Path {
 		case "/user":
+			if f.Fail > 0 {
+				f.Fail--
+				w.WriteHeader(502)
+				return
+			}
 			send(map[string]any{"login": "omar"})
 		case "/user/installations":
 			send(map[string]any{"installations": []any{map[string]any{"id": 7}}})

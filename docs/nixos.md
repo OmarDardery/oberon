@@ -5,7 +5,7 @@ For a NixOS machine that you have already. To turn a computer into a TV from not
 ```nix
 # flake.nix
 {
-  inputs.oberon.url = "github:OmarDardery/oberon";
+  inputs.oberon.url = "github:OmarDardery/oberon/release";
 
   outputs = { nixpkgs, oberon, ... }: {
     nixosConfigurations.tv = nixpkgs.lib.nixosSystem {

@@ -133,6 +133,21 @@ func TestSecretURL(t *testing.T) {
 		"https://a.example/d?authToken=abc":       true,
 		"https://a.example/#access_token=abc":     true,
 		"https://a.example/#/board?key=abc&kiosk": true,
+		"http://cam.lan/live?pwd=abc":             true,
+		"http://cam.lan/live?pass=abc":            true,
+		"https://a.example/?jwt=abc":              true,
+		"https://a.example/?sessionid=abc":        true,
+		"https://a.example/cb?code=abc":           true,
+		// Keys that are part of the path, or under another name.
+		"https://ha.example/api/webhook/9f8a7c6b5d4e3f2a1b0c9d8e7f6a5b4c":      true,
+		"https://a.example/s/aB3xY9kLm2Qp7RsT4uVw":                             true,
+		"https://a.example/cal/3f2504e0-4f89-11d3-9a0c-0305e82c3301/basic.ics": true,
+		"https://a.example/?view=aB3xY9kLm2Qp7RsT4uVw":                         true,
+		"https://a.example/#/d/aB3xY9kLm2Qp7RsT4uVw":                           true,
+		"https://news.example/2024/12/the-10-best-4k-tvs-of-2024-reviewed":     false,
+		"https://en.wikipedia.org/wiki/Internationalization_and_localization":  false,
+		"https://a.example/dashboards/LivingRoomTemperatureOverview":           false,
+		"https://a.example/pass/through?compass=north&encode=utf8":             false,
 	} {
 		if SecretURL(address) != want {
 			t.Error(address, !want)
@@ -149,4 +164,22 @@ func TestZip(t *testing.T) {
 	if err != nil || len(z.File) != 2 || z.File[0].Name != "tv.nix" {
 		t.Fatal(z, err)
 	}
+}
+
+// What a person wrote in a way that a line can't replace.
+func TestFileRefusesWhatNixWouldRefuse(t *testing.T) {
+	if _, err := exec.LookPath("nix-instantiate"); err != nil {
+		t.Skip("no Nix")
+	}
+	tv := TV{Style: []style.Setting{{Key: "style", Value: "claude"}}}
+	for name, old := range map[string]string{
+		"in a block":   "{ ... }:\n{\n  programs.oberon = {\n    style = \"vercel\";\n  };\n}\n",
+		"on two lines": "{ ... }:\n{\n  programs.oberon.style =\n    \"vercel\";\n}\n",
+	} {
+		if got, err := tv.File(old); err == nil {
+			t.Errorf("%s: accepted\n%s", name, got)
+		}
+	}
+	// A block with other things in it is fine.
+	file(t, tv, "{ ... }:\n{\n  programs.oberon = {\n    title = \"x\";\n  };\n}\n")
 }

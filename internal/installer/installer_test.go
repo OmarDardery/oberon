@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -437,5 +438,35 @@ func TestInstallerPage(t *testing.T) {
 	conf, _ := os.ReadFile(filepath.Join(in.Root, "etc/nixos/configuration.nix"))
 	if s := string(conf); !strings.Contains(s, "Africa/Cairo") || !strings.Contains(s, `"us,eg"`) || !strings.Contains(s, `hostName = "tv"`) {
 		t.Errorf("configuration.nix:\n%s", s)
+	}
+}
+
+// A disk that is in a RAID or an LVM as a whole has no partitions, and isn't
+// empty.
+func TestWholeDiskMember(t *testing.T) {
+	disks, err := parseDisks([]byte(`{"blockdevices":[
+	{"name":"sda","path":"/dev/sda","type":"disk","size":500000000000,"fstype":"linux_raid_member","mountpoints":[null],"children":[
+		{"name":"md0","path":"/dev/md0","type":"raid1","size":499000000000,"fstype":"ext4","label":"family","mountpoints":[null]}]},
+	{"name":"sdb","path":"/dev/sdb","type":"disk","size":500000000000,"fstype":"LVM2_member","mountpoints":[null],"children":[
+		{"name":"vg-films","type":"lvm","size":200000000000,"fstype":"xfs","mountpoints":[null]},
+		{"name":"vg-none","type":"lvm","size":200000000000,"mountpoints":[null]}]},
+	{"name":"sdc","path":"/dev/sdc","type":"disk","size":500000000000,"fstype":"linux_raid_member","mountpoints":[null],"children":[
+		{"name":"md1","type":"raid1","size":499000000000,"mountpoints":[null],"children":[
+			{"name":"md1p1","type":"part","size":100000000000,"fstype":"ntfs","mountpoints":[null]}]}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range [][]string{
+		{"Part of a RAID", "Linux files “family”"},
+		{"Linux files", "Linux files"},
+		{"Part of a RAID", "Windows files"},
+	} {
+		var got []string
+		for _, p := range disks[i].Holds {
+			got = append(got, p.Name)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s holds %q, want %q", disks[i].Path, got, want)
+		}
 	}
 }

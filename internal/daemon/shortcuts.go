@@ -78,6 +78,8 @@ func (d *Daemon) settle() {
 	if err := d.look.Settle(); err != nil {
 		d.log.Warn("save the style", "err", err)
 	}
+	d.listMu.Lock()
+	defer d.listMu.Unlock()
 	list, _ := readShortcuts(d.cfg)
 	if slices.ContainsFunc(list, func(s shortcut) bool { return d.cfg.HasSite(s.URL) }) {
 		if err := d.saveShortcuts(); err != nil {
@@ -149,6 +151,9 @@ func (d *Daemon) AddShortcut(name, rawURL, icon string) (string, error) {
 	if len(base) > 28 {
 		base = strings.TrimRight(base[:28], "-")
 	}
+	// Two phones may add one at the same moment.
+	d.listMu.Lock()
+	defer d.listMu.Unlock()
 	id := d.cfg.FreeID(base)
 	off := false
 	order := 1000
@@ -179,6 +184,8 @@ func (d *Daemon) RemoveShortcut(ctx context.Context, id string) error {
 	if err := d.Stop(ctx, id); err != nil {
 		return err
 	}
+	d.listMu.Lock()
+	defer d.listMu.Unlock()
 	if err := d.cfg.RemoveShortcut(id); err != nil {
 		return err
 	}

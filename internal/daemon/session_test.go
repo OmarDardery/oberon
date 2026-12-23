@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -270,5 +271,24 @@ func TestBlankPageIsRestarted(t *testing.T) {
 	windows("Web - Chromium")
 	if stuck(now); len(d.blank) != 0 {
 		t.Fatalf("still blank: %v", d.blank)
+	}
+}
+
+// Two phones add websites at once: both stay.
+func TestAddShortcutsAtOnce(t *testing.T) {
+	d, _ := newTest(t, "")
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := d.AddShortcut("News", "https://news.example", ""); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if list, err := readShortcuts(d.cfg); err != nil || len(list) != 20 {
+		t.Fatal(len(list), err)
 	}
 }

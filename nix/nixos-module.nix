@@ -202,6 +202,18 @@ in
       };
     };
 
+    restrictBrowser = mkOption {
+      type = types.bool;
+      default = true;
+      description = ''
+        With Chromium, turn off its developer tools, its "open" and "save"
+        dialogs and file:// addresses. A paired phone can type and press keys,
+        and would reach the TV's files through them, also without the PIN.
+        These are Chromium's policies, so they apply to every Chromium on this
+        machine.
+      '';
+    };
+
     openFirewall = mkOption {
       type = types.bool;
       default = false;
@@ -329,6 +341,17 @@ in
       };
     };
   }
+
+  (mkIf (cfg.restrictBrowser && cfg.browser == "chromium") {
+    programs.chromium = {
+      enable = true; # writes the policies; it installs nothing
+      extraOpts = {
+        DeveloperToolsAvailability = 2;
+        AllowFileSelectionDialogs = false;
+        URLBlocklist = [ "file://*" ];
+      };
+    };
+  })
 
   (mkIf cfg.store.enable {
     # Their programs, icons and file types.

@@ -45,9 +45,7 @@ func (s *Service) Handler() http.Handler {
 		defer cancel()
 		if uid, _ := r.Context().Value(uidKey{}).(int); uid != 0 {
 			// Only the home screen asks for this all the time.
-			s.mu.Lock()
-			s.seen = time.Now()
-			s.mu.Unlock()
+			s.saw()
 		}
 		reply(w, s.Status(ctx, since), nil)
 	})
@@ -90,6 +88,13 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("POST /restart", func(w http.ResponseWriter, r *http.Request) { reply(w, ok, s.Restart(false)) })
 	mux.HandleFunc("POST /poweroff", func(w http.ResponseWriter, r *http.Request) { reply(w, ok, s.Restart(true)) })
 	return mux
+}
+
+// saw notes that the home screen is there.
+func (s *Service) saw() {
+	s.mu.Lock()
+	s.seen = time.Now()
+	s.mu.Unlock()
 }
 
 // ok is an answer with nothing to say.

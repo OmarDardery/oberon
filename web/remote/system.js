@@ -201,7 +201,7 @@ const DO = {
   },
   repos: loadRepos,
   sync: update,
-  back: () => ask({ title: 'Go back?', text: 'The TV switches to the config and the system from before the newest change. Doing it twice undoes it.', ok: 'Go back', send: post('back') }),
+  back: () => ask({ title: 'Go back?', text: 'The TV switches to the config and the system from before the newest change. Apps, websites and looks that moved from the TV into the config with that change don’t come back. Doing it twice undoes the change of system.', ok: 'Go back', send: post('back') }),
   disconnect: () => ask({ title: 'Stop using GitHub?', text: 'The TV goes back to the config on its own disk, the one it had before. Apps and websites that are only in the repository leave the TV. The repository stays as it is.', ok: 'Stop using it', send: post('disconnect') }),
   signin: () => quiet('Sign in to GitHub', 'You get a code to type on GitHub.', post('signin')),
   'signin-stop': () => quiet('Cancel signing in', '', post('signin-stop')),

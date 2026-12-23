@@ -33,6 +33,9 @@ type fakeSys struct {
 	activateErr   error
 	onBuild       func()
 	activated     []string
+	booted        []string // activated for the next start only
+	restarts      int
+	onActivate    func()
 	apps          []profile.App
 	pkg           string // a folder with a menu entry
 	nixpkgs       string
@@ -140,6 +143,12 @@ func (f *fakeSys) Activate(_ context.Context, system string, boot bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.activated = append(f.activated, system)
+	if boot {
+		f.booted = append(f.booted, system)
+	}
+	if f.onActivate != nil && !boot {
+		f.onActivate()
+	}
 	if err := f.activateErr; err != nil {
 		f.activateErr = nil
 		return err
@@ -149,7 +158,17 @@ func (f *fakeSys) Activate(_ context.Context, system string, boot bool) error {
 	}
 	return nil
 }
-func (f *fakeSys) Restart(bool) error { return nil }
+func (f *fakeSys) Restart(bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.restarts++
+	return nil
+}
+func (f *fakeSys) restarted() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.restarts
+}
 
 func setup(t *testing.T) (*Service, *fakeSys) {
 	t.Helper()
@@ -552,4 +571,39 @@ func TestStale(t *testing.T) {
 			t.Errorf("stale(%q) = %q, %v", out, log, old)
 		}
 	}
+}
+
+func TestPINWaitGrows(t *testing.T) {
+	now := time.Now()
+	p := NewPIN(filepath.Join(t.TempDir(), "pin.json"))
+	p.now = func() time.Time { return now }
+	if err := p.Set("1234"); err != nil {
+		t.Fatal(err)
+	}
+	lock := func(wait time.Duration) {
+		t.Helper()
+		for range pinTries {
+			p.Check("0000")
+		}
+		now = now.Add(wait - time.Minute)
+		if err := p.Check("1234"); err == nil {
+			t.Fatalf("open before %s", wait)
+		}
+		now = now.Add(time.Minute + time.Second)
+	}
+	lock(10 * time.Minute)
+	lock(20 * time.Minute)
+	lock(40 * time.Minute)
+	// The wait never gets longer than a day.
+	f, _ := p.read()
+	f.Locks = 100
+	p.write(f)
+	for range pinTries {
+		p.Check("0000")
+	}
+	now = now.Add(pinLockMost + time.Second)
+	if err := p.Check("1234"); err != nil {
+		t.Fatal("more than a day", err)
+	}
+	lock(10 * time.Minute) // the right PIN starts over
 }

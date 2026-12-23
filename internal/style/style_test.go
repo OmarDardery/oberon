@@ -477,3 +477,14 @@ func TestChangesMoveIntoTheConfig(t *testing.T) {
 		t.Error("an old change hides what the config says now")
 	}
 }
+
+// Decoding takes a few bytes a pixel, so the limit keeps a small TV's memory.
+func TestHugePicture(t *testing.T) {
+	var data bytes.Buffer
+	if err := png.Encode(&data, image.NewGray(image.Rect(0, 0, 6000, 5000))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readPicture(data.Bytes()); err == nil {
+		t.Fatal("30 megapixels: accepted")
+	}
+}

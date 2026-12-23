@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -106,7 +107,11 @@ func (s *Service) Start() error {
 	if err := os.MkdirAll(s.State, 0o700); err != nil {
 		return err
 	}
-	return s.recover()
+	if err := s.recover(); err != nil {
+		return err
+	}
+	s.checkStart()
+	return nil
 }
 
 // Status returns the state. With since set to the last revision seen, it waits
@@ -448,6 +453,11 @@ func (s *Service) recover() error {
 				return err
 			}
 		}
+		// The start menu may not know the new system yet.
+		if err := s.Sys.Activate(context.Background(), p.System, true); err != nil {
+			s.Log.Error("write the start menu", "err", err)
+			return nil // and try again at the next start
+		}
 	}
 	return os.Remove(s.pendingPath())
 }
@@ -546,10 +556,19 @@ func (s *Service) change(ctx context.Context, c change) (string, error) {
 func (s *Service) apply(ctx context.Context, system string, before, after map[string][]byte, c change) (string, error) {
 	// Don't stop halfway because of the time limit.
 	ctx = context.WithoutCancel(ctx)
-	old := s.Sys.Next()
+	old := s.Sys.Current()
 	var was proof
-	if c.repo && !c.boot {
+	if c.repo || c.boot {
 		was = s.proof(ctx)
+	}
+	// The files that go with the running system, to go back to. After a
+	// system was prepared for the next start, its trial has them.
+	files := map[string][]byte{}
+	for f := range after {
+		files[f] = before[f]
+	}
+	if t := s.trial(); t != nil && t.Old == old {
+		maps.Copy(files, t.Files)
 	}
 	since := time.Now()
 	data, _ := json.Marshal(pending{System: system, Files: after})
@@ -557,12 +576,23 @@ func (s *Service) apply(ctx context.Context, system string, before, after map[st
 		return "", err
 	}
 	defer os.Remove(s.pendingPath())
+	keep := false
+	defer func() {
+		if !keep {
+			_ = os.Remove(s.trialPath())
+		}
+	}()
+	if system != old {
+		if err := s.saveTrial(trial{System: system, Old: old, Files: files, TV: was.tv, Online: was.online}); err != nil {
+			return "", err
+		}
+	}
 	if err := s.Sys.SetNext(ctx, system); err != nil {
 		return "", err
 	}
 	for f, text := range after {
 		if err := put(f, text); err != nil {
-			return "", errors.Join(err, s.undo(ctx, old, before, after))
+			return "", errors.Join(err, s.undo(ctx, old, files, false))
 		}
 	}
 	err := s.Sys.Activate(ctx, system, c.boot)
@@ -572,33 +602,36 @@ func (s *Service) apply(ctx context.Context, system string, before, after map[st
 		err = nil
 	}
 	if err == nil && c.repo && !c.boot {
-		err = s.confirm(ctx, was, since)
+		// The daemon from before the switch still answers for a moment.
+		settle := min(10*time.Second, s.patience()/4)
+		if err = s.confirm(ctx, was, time.Now().Add(settle)); err != nil {
+			s.hold() // while the files still say which commit it was
+		}
 	}
 	if err != nil {
-		if undo := s.undo(ctx, old, before, after); undo != nil {
+		if undo := s.undo(ctx, old, files, false); undo != nil {
 			s.Log.Error("undo", "err", undo)
 		}
 		return "", err
-	}
-	files := map[string][]byte{}
-	for f := range after {
-		files[f] = before[f]
 	}
 	if data, err := json.Marshal(last{System: old, Files: files, Time: since}); err == nil && old != system {
 		_ = file.Write(s.lastPath(), data, 0o600)
 	}
 	_ = os.Remove(s.heldPath())
+	keep = c.boot && system != old
 	return c.note, nil
 }
 
-func (s *Service) undo(ctx context.Context, old string, before, after map[string][]byte) error {
+// undo puts the files back and goes to the old system: now, or with boot from
+// the next start.
+func (s *Service) undo(ctx context.Context, old string, files map[string][]byte, boot bool) error {
 	s.Log.Warn("going back to the system before the change")
 	var errs []error
-	for f := range after {
-		errs = append(errs, put(f, before[f]))
+	for f, text := range files {
+		errs = append(errs, put(f, text))
 	}
 	if old != "" {
-		errs = append(errs, s.Sys.SetNext(ctx, old), s.Sys.Activate(ctx, old, false))
+		errs = append(errs, s.Sys.SetNext(ctx, old), s.Sys.Activate(ctx, old, boot))
 	}
 	return errors.Join(errs...)
 }

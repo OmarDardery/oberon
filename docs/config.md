@@ -57,7 +57,7 @@ my-tv
 
 ```nix
 {
-  inputs.oberon.url = "github:OmarDardery/oberon";
+  inputs.oberon.url = "github:OmarDardery/oberon/release";
 
   outputs = { oberon, ... }: {
     nixosConfigurations = oberon.lib.tv [ ./configuration.nix ./tv.nix ];

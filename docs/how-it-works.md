@@ -17,7 +17,7 @@
 
 - The API listens on 127.0.0.1 unless you choose otherwise. Over plain HTTP on the LAN, a phone's token crosses Wi-Fi unencrypted; on a shared network, use `https`.
 - Every API call needs a paired token, except asking for a pairing code, entering one, and the health check. Tokens are random, stored hashed, and never expire until you forget the phone.
-- Five wrong codes from one device lock that device out for 10 minutes; other phones can still pair. Thirty wrong codes an hour from all devices together lock pairing for everyone for 10 minutes. Guesses while no code is showing don't count. One device can ask for a new code (which shows the home screen on the TV) at most every 30 seconds, and the app it interrupted comes back when the code goes.
+- Five wrong codes from one device lock that device out for 10 minutes; other phones can still pair. Thirty wrong codes within an hour from all devices together lock pairing for everyone until the oldest of them is an hour old, and for at least 10 minutes. Guesses while no code is showing don't count. One device can ask for a new code (which shows the home screen on the TV) at most every 30 seconds, and the app it interrupted comes back when the code goes.
 - Requests must name this machine: an IP address, `localhost`, its host name (also with `.local` and `.lan`), the `publicURL` host or one in `allowedHosts`. This stops a web page from reaching the remote by pointing its own name at the TV (DNS rebinding).
 - The style's colours can be read without pairing, so the pages look right from the start. The wallpaper, which may be a private photo, can't. A picture sent from the phone is scaled down on the phone first, which also drops the place it was taken.
 - With `https`, nginx doesn't log `/api/` requests, because the event stream and the input socket carry the token in the address.
@@ -26,6 +26,8 @@
 **Installing apps and following a repository** (`store.enable`, off by default) takes a PIN, and goes through a small root service that accepts only names from Oberon's app list and of repositories on GitHub. [What it accepts and why](os.md#who-may-install-and-why).
 
 **On the machine.** The home screen browser gets a one-time token on its command line, which other local users could read, and swaps it at once for a session token that only works from this machine. The local socket is owner-only. Virtual input cannot approve Umbriel's permission prompts, by Umbriel's own design.
+
+A paired phone can also type and press keys in the browser. So that this doesn't reach the TV's files, the NixOS module turns off Chromium's developer tools, its file dialogs and `file://` addresses (`programs.oberon.restrictBrowser`). This doesn't cover Firefox.
 
 ## What is tested
 
