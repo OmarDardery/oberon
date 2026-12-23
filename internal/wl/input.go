@@ -3,10 +3,8 @@ package wl
 import (
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 	"unicode"
@@ -43,15 +41,10 @@ var NamedKeys = map[string]string{
 	"menu": "Menu",
 }
 
-var modifierKeys = []struct{ sym, mod string }{
-	{"Shift_L", "Shift"}, {"Control_L", "Control"}, {"Alt_L", "Mod1"}, {"Super_L", "Mod4"},
-}
-
 // Input owns one virtual keyboard and one virtual pointer.
 //
-// The keyboard uses a keymap built by Oberon: one keycode per keysym it
-// needs, the way wtype does it. Typing "é" or "ع" needs no layout: the
-// character's keysym is added to the keymap and the keymap is uploaded again.
+// The keyboard is a US one, see keymap.go. Typing "é" or "ع" needs no layout:
+// the character is added to the keymap and the keymap is uploaded again.
 type Input struct {
 	conn *Conn
 
@@ -61,9 +54,8 @@ type Input struct {
 	pointer  uint32
 	// idleNotifier is bound on first use.
 	idleNotifier uint32
-	syms         []string       // keysym names, index i is evdev code i+1
-	index        map[string]int // keysym name -> evdev code
-	fixed        int            // syms[:fixed] are always in the keymap
+	extra        []string          // keysym names that a US keyboard lacks
+	index        map[string]stroke // how to type those
 	start        time.Time
 }
 
@@ -75,7 +67,7 @@ func NewInput(path string) (*Input, error) {
 	if err != nil {
 		return nil, err
 	}
-	in := &Input{conn: c, index: map[string]int{}, start: time.Now()}
+	in := &Input{conn: c, index: map[string]stroke{}, start: time.Now()}
 	if err := in.setup(); err != nil {
 		c.Close()
 		return nil, err
@@ -97,16 +89,6 @@ func (in *Input) setup() error {
 		return err
 	}
 	in.keyboard = c.newID()
-	for _, m := range modifierKeys {
-		in.addSym(m.sym)
-	}
-	for _, name := range slices.Sorted(maps.Values(NamedKeys)) {
-		in.addSym(name)
-	}
-	for r := rune(0x21); r < 0x7f; r++ {
-		in.addSym(RuneSym(r))
-	}
-	in.fixed = len(in.syms)
 	// create_virtual_keyboard(seat, id), sent in the same write as the
 	// keymap: a compositor that sees the keyboard before its keymap may tell
 	// clients about a keyboard with no keymap.
@@ -148,46 +130,18 @@ func (in *Input) now() uint32 { return uint32(time.Since(in.start).Milliseconds(
 // keysyms, so "U0076" is the same keysym as "v" and shortcuts still work.
 func RuneSym(r rune) string { return fmt.Sprintf("U%04X", r) }
 
-func (in *Input) addSym(name string) {
-	if _, ok := in.index[name]; ok {
-		return
+// find says how to type a keysym, if the keymap has it now.
+func (in *Input) find(sym string) (stroke, bool) {
+	if k, ok := fixedStrokes[sym]; ok {
+		return k, true
 	}
-	in.syms = append(in.syms, name)
-	in.index[name] = len(in.syms)
-}
-
-// maxCode keeps XKB keycodes (evdev+8) at or under 255 for Xwayland clients.
-const maxCode = 247
-
-// Keymap renders the current keymap text.
-func Keymap(syms []string) string {
-	var b strings.Builder
-	b.WriteString("xkb_keymap {\nxkb_keycodes \"oberon\" {\n")
-	fmt.Fprintf(&b, "minimum = 8;\nmaximum = %d;\n", len(syms)+8)
-	for i := range syms {
-		fmt.Fprintf(&b, "<K%d> = %d;\n", i+1, i+1+8)
-	}
-	b.WriteString("};\n")
-	b.WriteString("xkb_types \"oberon\" { include \"complete\" };\n")
-	b.WriteString("xkb_compatibility \"oberon\" { include \"complete\" };\n")
-	b.WriteString("xkb_symbols \"oberon\" {\n")
-	for i, s := range syms {
-		fmt.Fprintf(&b, "key <K%d> {[ %s ]};\n", i+1, s)
-	}
-	for i, s := range syms {
-		for _, m := range modifierKeys {
-			if s == m.sym {
-				fmt.Fprintf(&b, "modifier_map %s { <K%d> };\n", m.mod, i+1)
-			}
-		}
-	}
-	b.WriteString("};\n};\n")
-	return b.String()
+	k, ok := in.index[sym]
+	return k, ok
 }
 
 // uploadKeymap sends the keymap. before, if given, is sent in the same write.
 func (in *Input) uploadKeymap(before ...message) error {
-	text := Keymap(in.syms)
+	text := Keymap(in.extra)
 	f, err := os.CreateTemp(os.Getenv("XDG_RUNTIME_DIR"), "oberon-keymap-*")
 	if err != nil {
 		return err
@@ -215,30 +169,27 @@ func (in *Input) uploadKeymap(before ...message) error {
 // more new keysyms than fit at all is an error (Type sends them in chunks).
 func (in *Input) ensure(syms ...string) error {
 	var missing []string
-	seen := map[string]bool{}
 	for _, s := range syms {
-		if _, ok := in.index[s]; ok || seen[s] {
-			continue
+		if _, ok := in.find(s); !ok && !slices.Contains(missing, s) {
+			missing = append(missing, s)
 		}
-		seen[s] = true
-		missing = append(missing, s)
 	}
 	if len(missing) == 0 {
 		return nil
 	}
-	if in.fixed+len(missing) > maxCode {
-		return fmt.Errorf("wl: %d new characters at once; at most %d fit", len(missing), maxCode-in.fixed)
+	if len(missing) > maxExtra {
+		return fmt.Errorf("wl: %d new characters at once; at most %d fit", len(missing), maxExtra)
 	}
-	if len(in.syms)+len(missing) > maxCode {
-		// Start over with the fixed part. Characters typed long ago are
-		// dropped; the ones needed now are added below.
-		for _, old := range in.syms[in.fixed:] {
-			delete(in.index, old)
-		}
-		in.syms = in.syms[:in.fixed]
+	if len(in.extra)+len(missing) > maxExtra {
+		// Start over. Characters typed long ago are dropped; the ones needed
+		// now are added, also those that were there.
+		clear(in.index)
+		in.extra = nil
+		return in.ensure(syms...)
 	}
 	for _, s := range missing {
-		in.addSym(s)
+		in.index[s] = extraStroke(len(in.extra))
+		in.extra = append(in.extra, s)
 	}
 	if err := in.uploadKeymap(); err != nil {
 		return err
@@ -247,16 +198,14 @@ func (in *Input) ensure(syms ...string) error {
 	return in.conn.Roundtrip()
 }
 
-// chunks splits keysyms so that each part needs at most room keysyms that
-// aren't in the fixed part of the keymap.
+// chunks splits keysyms so that each part needs at most room keysyms that a
+// US keyboard lacks.
 func (in *Input) chunks(syms []string, room int) [][]string {
 	var out [][]string
 	var cur []string
 	extra := map[string]bool{}
 	for _, s := range syms {
-		code, ok := in.index[s]
-		fixed := ok && code <= in.fixed
-		if !fixed && !extra[s] {
+		if _, fixed := fixedStrokes[s]; !fixed && !extra[s] {
 			if len(extra) == room {
 				out = append(out, cur)
 				cur, extra = nil, map[string]bool{}
@@ -280,9 +229,37 @@ func (in *Input) key(code int, pressed bool) error {
 	return in.conn.send(in.keyboard, 1, uintArg(in.now()), uintArg(uint32(code)), uintArg(state))
 }
 
-func (in *Input) modifiers(mask uint32) error {
+// modifiers says which modifiers are held, and which group of the keymap counts.
+func (in *Input) modifiers(mask, group uint32) error {
 	// modifiers(depressed, latched, locked, group)
-	return in.conn.send(in.keyboard, 2, uintArg(mask), uintArg(0), uintArg(0), uintArg(0))
+	return in.conn.send(in.keyboard, 2, uintArg(mask), uintArg(0), uintArg(0), uintArg(group))
+}
+
+// strike types keysyms that are in the keymap, with mods held, and lets go of
+// everything at the end.
+func (in *Input) strike(mods uint32, syms ...string) (err error) {
+	var mask, group uint32
+	defer func() {
+		if mask != 0 || group != 0 {
+			err = errors.Join(err, in.modifiers(0, 0))
+		}
+	}()
+	for _, s := range syms {
+		k, ok := in.find(s)
+		if !ok {
+			return fmt.Errorf("wl: no key for %s", s)
+		}
+		if m := mods | k.mods; m != mask || k.group != group {
+			mask, group = m, k.group
+			if err := in.modifiers(mask, group); err != nil {
+				return err
+			}
+		}
+		if err := errors.Join(in.key(k.code, true), in.key(k.code, false)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Tap presses and releases a key with modifiers held. key is a name from
@@ -301,20 +278,7 @@ func (in *Input) Tap(mods uint32, key string) error {
 	if err := in.ensure(sym); err != nil {
 		return err
 	}
-	code, ok := in.index[sym]
-	if !ok {
-		return fmt.Errorf("wl: no keycode for %s", sym)
-	}
-	if mods != 0 {
-		if err := in.modifiers(mods); err != nil {
-			return err
-		}
-	}
-	err := errors.Join(in.key(code, true), in.key(code, false))
-	if mods != 0 {
-		err = errors.Join(err, in.modifiers(0))
-	}
-	return err
+	return in.strike(mods, sym)
 }
 
 // Type types text character by character. Newlines become Enter and tabs Tab.
@@ -328,19 +292,10 @@ func (in *Input) Type(text string) error {
 		}
 	}
 	// Upload one keymap per chunk of new characters that fits, so a long
-	// mixed-script text never reaches a key with no keycode.
-	for _, part := range in.chunks(syms, maxCode-in.fixed) {
-		if err := in.ensure(part...); err != nil {
+	// mixed-script text never reaches a key that isn't there.
+	for _, part := range in.chunks(syms, maxExtra) {
+		if err := errors.Join(in.ensure(part...), in.strike(0, part...)); err != nil {
 			return err
-		}
-		for _, s := range part {
-			code, ok := in.index[s]
-			if !ok {
-				return fmt.Errorf("wl: no keycode for %s", s)
-			}
-			if err := errors.Join(in.key(code, true), in.key(code, false)); err != nil {
-				return err
-			}
 		}
 	}
 	return nil

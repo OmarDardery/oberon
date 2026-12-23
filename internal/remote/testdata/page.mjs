@@ -39,9 +39,22 @@ await done('next word');
 await tap('#kb [data-key=backspace]');
 await done('backspace');
 
+// Symbols: committed one by one, as from a phone keyboard's symbol page, after
+// a word that is still being composed, and inside one.
+const symbols = Array.from({ length: 0x7f - 0x21 }, (_, i) => String.fromCharCode(0x21 + i)).filter((c) => !/[a-z0-9]/i.test(c));
+for (const c of symbols) await cmd('Input.insertText', { text: c });
+await done('symbols');
+await cmd('Input.insertText', { text: ' ' });
+await compose('me');
+await cmd('Input.insertText', { text: 'me' });
+await cmd('Input.insertText', { text: '@' });
+await compose('a.b');
+await cmd('Input.insertText', { text: 'a.b ' });
+await done('address');
+
 // All at once instead of as I go: Enter sends the text first.
 await js(`document.getElementById('kb-live').click()`);
-await cmd('Input.insertText', { text: 'later' });
+await cmd('Input.insertText', { text: 'later@#%_\\`' });
 await done('not live');
 await tap('#kb [data-key=enter]');
 await done('sent');

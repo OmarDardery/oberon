@@ -3,7 +3,7 @@
 - **The session.** `oberon-session` starts Umbriel with Oberon's config (`/etc/oberon/umbriel.toml`), which holds a workspace and a fullscreen window rule for every app. The Oberon daemon starts with the session and launches the home screen, a web page in a kiosk browser, then the other websites one by one. If Umbriel crashes, greetd logs in again and everything comes back.
 - **Umbriel IPC.** Oberon follows Umbriel's `windows`, `workspaces` and `outputs` events and uses its workspace, focus, fullscreen, overview and screen power actions.
 - **Placement.** Chromium (`--kiosk --class`) and Firefox (`--kiosk --name`) both set the window name the rules match; this was checked with real browsers. A window that doesn't is matched by process ID and moved.
-- **Remote input.** The daemon is a small Wayland client with a virtual keyboard and a virtual pointer, which Umbriel provides. Its keymap is built on the fly with one key per character, so any language types without a layout. Umbriel reports over the same connection when input at the machine stops (`ext_idle_notifier_v1`), and the daemon counts the idle time from that or from the last thing a phone did.
+- **Remote input.** The daemon is a small Wayland client with a virtual keyboard and a virtual pointer, which Umbriel provides. It is a US keyboard with every key at its real number, because browsers look at that too. Other characters are added to its keymap on the fly, so any language types without a layout. Umbriel reports over the same connection when input at the machine stops (`ext_idle_notifier_v1`), and the daemon counts the idle time from that or from the last thing a phone did.
 - **The phone** gets state over Server-Sent Events and sends input over a WebSocket. The home screen and remote are plain HTML, CSS and JS embedded in the Go binary. No JS build step, and one Go dependency: [age](https://age-encryption.org), for the backup.
 
 ## Security
@@ -33,7 +33,7 @@ A paired phone can also type and press keys in the browser. So that this doesn't
 
 - `go test ./...`: config, the Umbriel client against a fake socket, the Wayland wire protocol against a fake compositor (including long mixed-script text and a compositor that stops answering), pairing limits, host checks, the contrast of every style and of palettes from difficult wallpapers, style overrides and resets, what a phone may send, installing apps (failures, power cuts, edits in the middle, wrong PINs), the installer's choice of disk, the HTTP and WebSocket API, website shortcuts, window placement, and the daemon's idle timers, screensaver, holds, views, app opening and restart after a compositor crash.
 - `nix flake check`:
-  - `virtual-input`: a headless wlroots compositor (sway) with `wev` receives "Hi é", Ctrl+V, Enter, pointer motion, a click and a scroll from Oberon, and its idle notifications fire and end on a key press;
+  - `virtual-input`: a headless wlroots compositor (sway) with `wev` receives "Hi é", Ctrl+V, Enter, pointer motion, a click and a scroll from Oberon, and its idle notifications fire and end on a key press. Then every ASCII character, other languages and Ctrl+A go into a text field in a real Chromium;
   - `module-config`: the module's config passes `oberon check`, the session's Umbriel config passes the pinned Umbriel's `umbriel config validate`, and the daemon's PATH finds system packages;
   - `https-config`: the HTTPS option sets up nginx and the certificate, keeps tokens out of the log, and refuses a DNS token in the Nix store;
   - `pages`: in a headless Chromium, the remote's page at phone size (the website form, typing the way Android keyboards compose words, style and wallpaper), the app store on the phone and on the TV with keys only, and the installer from the first question to the last;
@@ -42,7 +42,7 @@ A paired phone can also type and press keys in the browser. So that this doesn't
   - `guide-services`: the guide's printer, Jellyfin and AdGuard Home start in a virtual machine and answer. There is no printer in it;
   - `github`: a virtual computer is installed from a private repository on a stand-in for GitHub, and syncs with everything that can go wrong. What was added on its screen is exported, and a new computer installed from that is the same;
   - `install-efi`, `install-bios`: a virtual computer is installed from the ISO, starts, gets an app from the TV, is edited by hand and rebuilt; see [here](os.md#what-is-tested-and-what-isnt);
-  - `boot`: a virtual machine boots into the TV. The login works, the home page loads, tiles open, a dark screen wakes, a chosen style survives restarts, and everything comes back after Umbriel is killed;
+  - `boot`: a virtual machine boots into the TV. The login works, the home page loads, tiles open, text from the remote arrives in a website, a dark screen wakes, a chosen style survives restarts, and everything comes back after Umbriel is killed;
   - `example-host`: a whole NixOS system with Oberon builds.
 - Not covered by tests: real graphics hardware, sound, and the remote on a real phone.
 

@@ -2,6 +2,7 @@ package wl
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -9,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -65,13 +67,12 @@ func TestKeymapCompiles(t *testing.T) {
 	if err != nil {
 		t.Skip("xkbcli not installed")
 	}
-	syms := []string{"Shift_L", "Control_L", "Alt_L", "Super_L", "Up", "Return", "XF86AudioPlay"}
-	for r := rune(0x21); r < 0x7f; r++ {
-		syms = append(syms, RuneSym(r))
+	extra := []string{RuneSym('é'), RuneSym('ع'), RuneSym('😀')}
+	for r := rune(0x4E00); len(extra) < maxExtra; r++ {
+		extra = append(extra, RuneSym(r))
 	}
-	syms = append(syms, RuneSym('é'), RuneSym('ع'), RuneSym('😀'))
 	path := filepath.Join(t.TempDir(), "keymap.xkb")
-	if err := os.WriteFile(path, []byte(Keymap(syms)), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(Keymap(extra)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	out, err := exec.Command(xkbcli, "compile-keymap", "--keymap", path).CombinedOutput()
@@ -79,13 +80,13 @@ func TestKeymapCompiles(t *testing.T) {
 		t.Fatalf("xkbcli rejected the keymap: %v\n%s", err, out)
 	}
 	text := string(out)
-	for _, want := range []string{"modifier_map Control", "<K1>"} {
+	for _, want := range []string{"modifier_map Control", "<K1>", "eacute", "U1F600"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("compiled keymap lacks %q", want)
 		}
 	}
 	// U0076 must resolve to the classic "v" keysym so shortcuts work.
-	if !regexp.MustCompile(`\[\s+v \]`).MatchString(text) {
+	if !regexp.MustCompile(`\[\s+v,\s+V\s*\]`).MatchString(text) {
 		t.Errorf("U0076 did not resolve to the v keysym:\n%s", text)
 	}
 }
@@ -183,7 +184,7 @@ func TestInputHandshakeAndKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	in := &Input{conn: c, index: map[string]int{}, start: time.Now()}
+	in := &Input{conn: c, index: map[string]stroke{}, start: time.Now()}
 	if err := in.setup(); err != nil {
 		t.Fatal(err)
 	}
@@ -235,6 +236,22 @@ func TestInputHandshakeAndKeys(t *testing.T) {
 			t.Fatalf("keyboard requests %v, want %v", ops, want)
 		}
 	}
+	// "@" is Shift and the key 2, as on a US keyboard. A program that looks at
+	// the key's number must not take it for another one.
+	if err := errors.Join(in.Type("a@b"), c.Roundtrip()); err != nil {
+		t.Fatal(err)
+	}
+	var got []uint32
+	for _, r := range drain() {
+		if r.obj == in.keyboard && r.opcode == 1 && binary.LittleEndian.Uint32(r.args[8:]) == 1 {
+			got = append(got, binary.LittleEndian.Uint32(r.args[4:]))
+		} else if r.obj == in.keyboard && r.opcode == 2 {
+			got = append(got, 1000+binary.LittleEndian.Uint32(r.args))
+		}
+	}
+	if want := []uint32{30, 1000 + ModShift, 3, 1000, 48}; !slices.Equal(got, want) {
+		t.Fatalf("a@b: keys and modifiers (1000 and up) %v, want %v", got, want)
+	}
 	// A new character uploads a new keymap.
 	if err := in.Type("é"); err != nil {
 		t.Fatal(err)
@@ -284,6 +301,36 @@ func drainFake(fc *fakeCompositor, keyboard uint32) (codes func() []uint32, keym
 		}
 }
 
+// Every character of ASCII has a key of its own and its own Shift state, and no
+// key that types characters does anything else.
+func TestStrokes(t *testing.T) {
+	seen := map[stroke]rune{}
+	for r := rune(' '); r < 0x7f; r++ {
+		k, ok := fixedStrokes[textSym(r)]
+		if !ok || seen[k] != 0 {
+			t.Errorf("%q: %+v, the same as %q", r, k, seen[k])
+		}
+		seen[k] = r
+	}
+	used := map[int]string{}
+	for sym, code := range functionKeys {
+		used[code] = sym
+	}
+	for _, m := range modifierKeys {
+		used[m.code] = m.sym
+	}
+	for _, k := range charKeys {
+		if used[k.code] != "" {
+			t.Errorf("%s is on the same key as %s", k.plain, used[k.code])
+		}
+	}
+	for _, sym := range NamedKeys {
+		if _, ok := fixedStrokes[sym]; !ok {
+			t.Errorf("no key for %s", sym)
+		}
+	}
+}
+
 // TestTypeManyNewCharacters types more new characters than one keymap holds:
 // every key must get a real keycode.
 func TestTypeManyNewCharacters(t *testing.T) {
@@ -292,7 +339,7 @@ func TestTypeManyNewCharacters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	in := &Input{conn: c, index: map[string]int{}, start: time.Now()}
+	in := &Input{conn: c, index: map[string]stroke{}, start: time.Now()}
 	if err := in.setup(); err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +364,7 @@ func TestTypeManyNewCharacters(t *testing.T) {
 		t.Fatalf("%d key presses for %d characters", len(got), len(text))
 	}
 	for i, code := range got {
-		if code == 0 || code > maxCode {
+		if !slices.ContainsFunc(charKeys, func(k charKey) bool { return k.code == int(code) }) && code != 57 {
 			t.Fatalf("character %d (%q) got keycode %d", i, text[i], code)
 		}
 	}
@@ -327,22 +374,18 @@ func TestTypeManyNewCharacters(t *testing.T) {
 }
 
 func TestEnsureRefusesTooMany(t *testing.T) {
-	in := &Input{index: map[string]int{}}
-	for i := 0; i < 200; i++ {
-		in.addSym(RuneSym(rune(0x21 + i)))
-	}
-	in.fixed = len(in.syms)
+	in := &Input{index: map[string]stroke{}}
 	var syms []string
-	for r := rune(0x4E00); r < 0x4E00+100; r++ {
+	for r := rune(0x4E00); r < 0x4E00+300; r++ {
 		syms = append(syms, RuneSym(r))
 	}
 	if err := in.ensure(syms...); err == nil {
 		t.Fatal("ensure accepted more keysyms than fit")
 	}
-	parts := in.chunks(syms, maxCode-in.fixed)
+	parts := in.chunks(syms, maxExtra)
 	for _, p := range parts {
-		if len(p) > maxCode-in.fixed {
-			t.Fatalf("chunk of %d, room %d", len(p), maxCode-in.fixed)
+		if len(p) > maxExtra {
+			t.Fatalf("chunk of %d, room %d", len(p), maxExtra)
 		}
 	}
 }

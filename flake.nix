@@ -160,15 +160,31 @@
                 sleep 0.2
               done
               sleep 1
-              WAYLAND_DISPLAY=$sock OBERON_LIVE_WAYLAND=1 $TMPDIR/wltest -test.run TestLive -test.v \
+              WAYLAND_DISPLAY=$sock OBERON_LIVE_WAYLAND=1 $TMPDIR/wltest -test.run 'TestLive$' -test.v \
                 || { cat $TMPDIR/sway.log $TMPDIR/wev.log; exit 1; }
               sleep 1
-              kill %1 || true
+              kill %1 && wait %1 || true
               grep -q "utf8: 'é'" $TMPDIR/wev.log || { cat $TMPDIR/wev.log; exit 1; }
               grep -q "depressed: 00000004: Control" $TMPDIR/wev.log
               grep -q "sym: Return" $TMPDIR/wev.log
               grep -q "button: 272 (left), state: 1" $TMPDIR/wev.log
               grep -q "axis: 0 (vertical), value: 15" $TMPDIR/wev.log
+
+              # The same keyboard in a real browser, which looks at more of a
+              # key than its symbol.
+              export FONTCONFIG_FILE=${pkgs.makeFontsConf { fontDirectories = [ pkgs.geist-font ]; }}
+              WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
+                sway -c /dev/null > $TMPDIR/sway2.log 2>&1 &
+              sleep 1
+              for i in $(seq 100); do
+                sock=$(cd $XDG_RUNTIME_DIR && ls wayland-? 2>/dev/null | head -n1)
+                [ -n "$sock" ] && break
+                sleep 0.2
+              done
+              WAYLAND_DISPLAY=$sock OBERON_LIVE_WAYLAND=1 OBERON_CHROMIUM=${nixpkgs.lib.getExe pkgs.chromium} \
+                $TMPDIR/wltest -test.run TestLiveBrowser -test.v | tee browser.log
+              grep -q -- "--- PASS: TestLiveBrowser" browser.log
+              kill %% || true
             '';
 
           # The phone's page, the app store on both screens and the installer in
