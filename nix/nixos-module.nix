@@ -283,6 +283,7 @@ in
         "umbriel-defaults.toml",
         "umbriel-apps.toml",
         "$XDG_STATE_HOME/oberon/umbriel-shortcuts.toml",
+        "$XDG_STATE_HOME/oberon/umbriel-screens.toml",
         "~/.config/oberon/umbriel.toml",
       ]
 
@@ -337,7 +338,13 @@ in
       # only. Add the system's and the user's profiles, so an app command
       # like `foot` finds whatever is installed, as in a terminal.
       environment.PATH = lib.mkForce (lib.concatStringsSep ":" [
-        (lib.makeBinPath ([ cfg.browserPackage ] ++ cfg.extraPackages))
+        (lib.makeBinPath (
+          [ cfg.browserPackage ]
+          ++ cfg.extraPackages
+          # For two screens: the same picture on both, and the TV's sound.
+          ++ [ pkgs.wl-mirror ]
+          ++ lib.optional config.services.pipewire.enable config.services.pipewire.package
+        ))
         "/run/wrappers/bin"
         "%h/.nix-profile/bin"
         "/etc/profiles/per-user/%u/bin"

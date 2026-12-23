@@ -39,6 +39,7 @@ type Window struct {
 type Workspace struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
+	Index   int    `json:"index"` // its place on the output, from 1
 	Output  string `json:"output"`
 	Active  bool   `json:"active"`
 	Focused bool   `json:"focused"`
@@ -47,6 +48,7 @@ type Workspace struct {
 // Output is the subset of an `outputs` entry Oberon uses.
 type Output struct {
 	Name    string `json:"name"`
+	Model   string `json:"model"`
 	Enabled bool   `json:"enabled"`
 	Powered bool   `json:"powered"`
 }

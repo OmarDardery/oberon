@@ -224,7 +224,20 @@ in
       type = types.str;
       default = "";
       example = "eDP-1";
-      description = "Umbriel output the TV workspaces live on. Empty: the focused one.";
+      description = "Umbriel output the TV workspaces live on, whatever else is plugged in. Empty: see `screens`.";
+    };
+
+    screens = mkOption {
+      type = types.nullOr (types.enum [ "tv" "same" "each" ]);
+      default = null;
+      example = "each";
+      description = ''
+        What to do when there is a second screen, such as a TV plugged into a
+        laptop: only the TV is on ("tv"), both show the TV's picture ("same"),
+        or each has its own app ("each"). A choice on the phone wins. By
+        default it is "tv" for a computer with a built-in screen, and otherwise
+        the screens are left alone. With `output` set, this does nothing.
+      '';
     };
 
     listenAddress = mkOption {
@@ -428,7 +441,8 @@ in
           inherit (cfg.wallpaper) dim;
         };
         remote = { inherit (cfg.remote) compositorKeys; };
-        output = cfg.output;
+        inherit (cfg) output;
+        screens = if cfg.screens == null then "" else cfg.screens;
         listen = "${cfg.listenAddress}:${toString cfg.port}";
         browserCommand = lib.getExe cfg.browserPackage;
         screensaver = dropNulls { app = cfg.screensaver.app; };

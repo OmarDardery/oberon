@@ -59,6 +59,7 @@ type Daemon struct {
 	store   *storeSide
 	vars    *env.Added
 	scripts *scripts.Manager
+	screens screens
 	// settled is false until what the config has taken over is forgotten here.
 	settled atomic.Bool
 	// listMu keeps one change of the websites at a time, list and file.
@@ -164,6 +165,7 @@ func New(cfg *config.Config, log *slog.Logger, umb Compositor) *Daemon {
 	if err := d.scripts.Use(cfg.Scripts); err != nil {
 		log.Error("read the scripts", "err", err)
 	}
+	d.initScreens()
 	d.store = newStoreSide(cfg)
 	for _, w := range cfg.Warnings {
 		log.Warn(w)
@@ -267,6 +269,8 @@ func (d *Daemon) Run(ctx context.Context, homeURL string) error {
 	go d.showHomeAtStart(ctx)
 	go d.startBootApps(ctx)
 	go d.tickLoop(ctx)
+	arranged := make(chan struct{})
+	go func() { defer close(arranged); d.arrangeLoop(ctx) }()
 	go d.FollowStore(ctx)
 	var err error
 	select {
@@ -274,6 +278,8 @@ func (d *Daemon) Run(ctx context.Context, homeURL string) error {
 	case err = <-lost:
 		cancel()
 	}
+	cancel()
+	<-arranged
 	d.scripts.StopAll()
 	d.apps.StopAll()
 	return err
@@ -380,11 +386,18 @@ func (d *Daemon) onEvent(ev umbriel.Event) {
 					d.lastOutput = ws.Output
 				}
 			}
+			d.followScreensLocked()
 		}
 	case "outputs":
 		var o []umbriel.Output
 		if json.Unmarshal(ev.Data, &o) == nil {
+			if !slices.EqualFunc(d.outputs, o, func(a, b umbriel.Output) bool { return a.Name == b.Name && a.Enabled == b.Enabled }) {
+				d.kickScreens()
+			}
 			d.outputs = o
+			if d.litLocked() {
+				d.screens.dark = !d.screenOnLocked()
+			}
 		}
 	case "overview":
 		var o struct {
@@ -608,11 +621,16 @@ func (d *Daemon) viewLocked() string {
 	if !ok {
 		return ""
 	}
-	if ws.Name == config.HomeWorkspace {
+	return d.viewOf(ws.Name)
+}
+
+// viewOf is what a workspace shows: "home", an app ID or "".
+func (d *Daemon) viewOf(workspace string) string {
+	if workspace == config.HomeWorkspace {
 		return "home"
 	}
 	for _, a := range d.cfg.Sorted() {
-		if a.Workspace() == ws.Name {
+		if a.Workspace() == workspace {
 			return a.ID
 		}
 	}
@@ -622,6 +640,9 @@ func (d *Daemon) viewLocked() string {
 // workspaceLocked is the workspace on the TV's screen.
 func (d *Daemon) workspaceLocked() (umbriel.Workspace, bool) {
 	want := d.cfg.Output
+	if want == "" {
+		want = d.screens.target
+	}
 	if want == "" {
 		for _, ws := range d.workspaces {
 			if ws.Active && ws.Focused {
@@ -717,13 +738,28 @@ func (d *Daemon) Home(ctx context.Context) error {
 // a switch alone would leave the overview up.
 func (d *Daemon) switchTo(ctx context.Context, workspace string) error {
 	d.closeOverview(ctx)
+	d.mu.Lock()
+	to := d.screens.target
+	away := to != "" && slices.ContainsFunc(d.workspaces, func(ws umbriel.Workspace) bool {
+		return ws.Name == workspace && ws.Output != "" && ws.Output != to
+	})
+	d.mu.Unlock()
+	if away {
+		if err := d.umb.Action(ctx, "workspace-move-to-output", map[string]any{"destination": to, "workspace": workspace}); err != nil {
+			return err
+		}
+	}
 	if err := d.umb.SwitchWorkspace(ctx, workspace); err != nil {
 		return err
 	}
 	// Umbriel has switched; don't wait for its event to know it.
 	d.mu.Lock()
 	d.setActiveLocked(workspace)
+	if to != "" {
+		d.screens.shown[to] = workspace
+	}
 	d.mu.Unlock()
+	d.warp(ctx, workspace)
 	d.changed()
 	return nil
 }
@@ -733,6 +769,9 @@ func (d *Daemon) setActiveLocked(workspace string) {
 	i := slices.IndexFunc(list, func(ws umbriel.Workspace) bool { return ws.Name == workspace })
 	if i < 0 {
 		return
+	}
+	if to := d.screens.target; to != "" {
+		list[i].Output = to
 	}
 	for j := range list {
 		if j != i && list[j].Output == list[i].Output && list[j].Active {
@@ -1032,6 +1071,7 @@ func (d *Daemon) setPoweredLocked(on bool) {
 		}
 	}
 	d.outputs = outs
+	d.screens.dark = !on
 }
 
 // ScreenWake turns the screen on and undims it.
@@ -1363,6 +1403,7 @@ type State struct {
 	// Terminal is there when a phone can open a shell.
 	Terminal *TerminalState  `json:"terminal,omitempty"`
 	Scripts  []scripts.State `json:"scripts,omitempty"`
+	Screens  *ScreensState   `json:"screens,omitempty"`
 }
 
 // TerminalState names who may log in.
@@ -1401,6 +1442,7 @@ func (d *Daemon) Snapshot(withCode bool) State {
 		HomeLoaded:  loaded,
 		Store:       d.storeStateLocked(),
 		Scripts:     buttons,
+		Screens:     d.screensStateLocked(),
 	}
 	if d.cfg.Terminal.Socket != "" {
 		s.Terminal = &TerminalState{Users: d.cfg.Terminal.Users}

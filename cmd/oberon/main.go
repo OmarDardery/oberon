@@ -49,6 +49,10 @@ Usage:
   oberon text TEXT...             type text into the focused app
   oberon screen wake|off          screen power
   oberon screen idle              for idle services: off, but not during a hold
+  oberon screens                  show the screens and what is on them
+  oberon screens tv [SCREEN]      only the TV is on; SCREEN is the TV
+  oberon screens same|each        the same picture on both, or an app on each
+  oberon screens control SCREEN   the remote controls SCREEN (with "each")
   oberon hold REASON SECONDS      keep the screen on (0 seconds releases)
   oberon screensaver on|off       idle hooks for Noctalia's idle service
   oberon style                    show the style in use and the others
@@ -370,6 +374,23 @@ func runClient(cmd string, args []string) error {
 		body = map[string]string{"text": strings.Join(args, " ")}
 	case "screen":
 		body = map[string]string{"action": args[0]}
+	case "screens":
+		var q daemon.ScreensRequest
+		switch {
+		case len(args) == 0:
+			method, path = "GET", "/api/state"
+		case args[0] == "control" && len(args) == 2:
+			q.Control = args[1]
+		case args[0] == "tv" && len(args) == 2:
+			q.Mode, q.TV = args[0], args[1]
+		case len(args) == 1:
+			q.Mode = args[0]
+		default:
+			return errors.New("usage: oberon screens [tv [SCREEN] | same | each | control SCREEN]")
+		}
+		if body = q; method == "GET" {
+			body = nil
+		}
 	case "hold":
 		ttl, err := strconv.Atoi(args[1])
 		if err != nil {
@@ -411,6 +432,10 @@ func runClient(cmd string, args []string) error {
 	switch cmd {
 	case "status":
 		return printStatus(out)
+	case "screens":
+		if method == "GET" {
+			return printScreens(out)
+		}
 	case "style":
 		return printStyle(out)
 	case "pair":
@@ -484,6 +509,39 @@ func printStyle(raw []byte) error {
 	}
 	for _, w := range s.Warnings {
 		fmt.Println("warning:", w)
+	}
+	return nil
+}
+
+func printScreens(raw []byte) error {
+	var s daemon.State
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return err
+	}
+	if s.Screens == nil {
+		fmt.Println("There is one screen, or the config names one (output).")
+		return nil
+	}
+	mode := s.Screens.Mode
+	if mode == "" {
+		mode = "not set, so Oberon leaves the screens alone"
+	}
+	fmt.Println("mode:", mode)
+	for _, o := range s.Screens.List {
+		mark, note := " ", "off"
+		if o.ID == s.Screens.Control {
+			mark = "*"
+		}
+		if o.On {
+			note = "shows " + o.Shows
+			if o.Shows == "" {
+				note = "on"
+			}
+		}
+		if o.ID == s.Screens.TV {
+			note += ", the TV"
+		}
+		fmt.Printf("%s %-10s %s (%s)\n", mark, o.ID, o.Name, note)
 	}
 	return nil
 }

@@ -10,6 +10,7 @@ import { appIcon } from './jobs.js';
 import { initStore, removeApp, storeChanged } from './store.js';
 import { initSystem, systemChanged } from './system.js';
 import { initScripts, scriptsChanged } from './scripts.js';
+import { initScreens, screensChanged } from './screens.js';
 import { closeTerminal, initTerminal, terminalChanged } from './terminal.js';
 import { typing } from './typing.js';
 
@@ -245,6 +246,7 @@ function render() {
   systemChanged(state);
   terminalChanged(state);
   scriptsChanged(state);
+  screensChanged(state);
   $('tv-title').textContent = state.title || 'Oberon';
   const showing = state.apps.find((a) => a.showing);
   let now = showing ? showing.name : state.view === 'home' ? 'Home' : 'Something else';
@@ -645,6 +647,7 @@ initStore({ api, toast, getToken: () => token, openApp: (id) => send({ t: 'open'
 initSystem({ api, toast });
 initTerminal({ buzz, getToken: () => token });
 initScripts({ api, toast, buzz });
+initScreens({ api, toast, buzz });
 
 // ---------- Boot ----------
 

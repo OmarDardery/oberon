@@ -52,7 +52,8 @@ Don't also import Umbriel's own NixOS module; Oberon's includes it. If you alrea
 | `idle.screensaverAfter`, `idle.screenOffAfter` | `300`, `1800` | Seconds of no input; `0` turns one off |
 | `style`, `styles.<name>.*`, `wallpaper.*` | `"noctalia"` | The look; see [Styles](#styles) |
 | `screensaver.app` | built-in clock | An app to show as the screensaver instead |
-| `output` | focused screen | The screen to use, for example `"HDMI-A-1"` |
+| `screens` | `"tv"` on a laptop | What to do with a [second screen](#a-laptop-and-a-tv): `"tv"`, `"same"` or `"each"` |
+| `output` | none | Always use this screen, for example `"HDMI-A-1"`, and leave the others alone. Turns `screens` off |
 | `browser`, `browserPackage` | Chromium | `"firefox"` works too |
 | `umbrielConfig` | `""` | Extra Umbriel settings for the session, such as a keyboard layout |
 | `https.*` | off | HTTPS for the remote; see [below](#installing-the-remote-as-an-app-https) |
@@ -149,6 +150,21 @@ It is a button under **Apps › Scripts** on the phone, which shows whether it w
 
 A script is for bash, unless its first line names another program, such as `#!/usr/bin/env python3`. It runs as the TV's user in their home folder and gets the environment variables for all apps. For a password, use one of those (`environmentFiles`, or **Settings › Environment variables** on the phone), not the script. Who may do what: [Security](how-it-works.md#security).
 
+## A laptop and a TV
+
+Plug a TV into a laptop, and the home screen, the open apps and the sound move there. The laptop's own screen turns off. Unplug it, and everything comes back; nothing is closed. **Settings › Screens** on the phone has two other ways:
+
+| On the phone | `screens` | What you see |
+|---|---|---|
+| TV only | `"tv"` | The laptop's screen is off |
+| Same picture | `"same"` | The TV's picture on both, with [wl-mirror](https://github.com/Ferdi265/wl-mirror) |
+| An app on each | `"each"` | Two apps. Above the arrows on the phone, choose the screen that it controls |
+
+- With an app on each, there is one home screen and one keyboard: **Home** brings the home screen to the screen that you control, and two phones control the same one.
+- If you choose another sound output yourself, it stays until the TV is plugged in or out.
+- With two TVs or monitors, choose on the phone which one is the TV. A computer without a screen of its own keeps its screens as they are until you choose there, or set `screens`.
+- If `output` is set, Oberon stays on that screen, and the phone doesn't show these settings. Remove it to use them.
+
 ## Command line
 
 ```
@@ -159,6 +175,9 @@ oberon combo ctrl+v           press a key combo
 oberon text "hello"           type into the focused app
 oberon screen wake|off        screen power
 oberon screen idle            for an external idle service: off, but not during a hold
+oberon screens                what is on which screen
+oberon screens tv|same|each   what two screens show; `tv HDMI-A-1` also says which is the TV
+oberon screens control eDP-1  the screen that the remote controls, with an app on each
 oberon hold printing 600      keep the screen on for 10 minutes
 oberon screensaver on|off     for an external idle service
 oberon style [NAME|reset]     show or change the style

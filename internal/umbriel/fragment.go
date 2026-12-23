@@ -2,8 +2,10 @@ package umbriel
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/OmarDardery/oberon/internal/config"
@@ -82,6 +84,17 @@ func WriteFragments(c *config.Config) (path string, wrote bool, err error) {
 		wrote, err = writeIfChanged(path, text)
 	}
 	return path, wrote, err
+}
+
+// WritePositions writes a fragment that says how far down each output is.
+func WritePositions(path string, y map[string]int) error {
+	var b strings.Builder
+	b.WriteString("# Written by Oberon, so the pointer stays on one screen.\n")
+	for _, name := range slices.Sorted(maps.Keys(y)) {
+		fmt.Fprintf(&b, "\n[output.%s]\nposition = [0, %d]\n", tomlString(name), y[name])
+	}
+	_, err := writeIfChanged(path, b.String())
+	return err
 }
 
 func writeIfChanged(path, text string) (bool, error) {

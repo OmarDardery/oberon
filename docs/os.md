@@ -121,7 +121,7 @@ Build the ISO yourself with `nix build .#iso`.
 Only a real computer can show:
 
 - graphics on real hardware, above all NVIDIA cards, which use the open driver;
-- Wi-Fi and Bluetooth hardware, sound over HDMI, suspend and the laptop's lid;
+- Wi-Fi and Bluetooth hardware, a TV on a laptop's HDMI port and its sound, suspend and the laptop's lid;
 - starting from a stick on various makers' firmware. Secure Boot isn't supported.
 
 Not there yet: installing next to another system, disk encryption, an ISO for ARM computers, and an installer in other languages than English.

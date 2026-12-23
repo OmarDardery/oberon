@@ -197,7 +197,7 @@
               export OBERON_XKB=${pkgs.xkeyboard_config}/share/X11/xkb
               export OBERON_ZONEINFO=${pkgs.tzdata}/share/zoneinfo
               go test ./internal/remote ./internal/installer -run 'Page|TestLocales' -v | tee log
-              for t in TestPhonePage TestTerminalPage TestScriptsPage TestStorePages TestSystemPages TestInstallerPage TestInstallerPageGitHub TestLocales; do
+              for t in TestPhonePage TestTerminalPage TestScriptsPage TestScreensPage TestStorePages TestSystemPages TestInstallerPage TestInstallerPageGitHub TestLocales; do
                 grep -q -- "--- PASS: $t" log
               done
             '';
@@ -230,6 +230,8 @@
                   '["claude",{"colors":{"accent":"#E0A040"},"roundness":30},{},0]'
                 test "$(magick identify -format '%m %w' "$(jq -r .wallpaper.image $config)")" = "JPEG 2560"
                 test "$(jq -c .scripts $config)" = '{"free-space":{"ask":false,"name":"","text":"df -h /"}}'
+                test "$(grep -c umbriel-screens.toml ${etc."oberon/umbriel.toml".source})" = 1
+                test "$(jq -c '[.output, .screens]' $config)" = '["eDP-1",""]'
                 # Nobody gets a terminal who didn't turn it on.
                 test "$(jq -c .terminal $config)" = null
                 test "${builtins.toJSON (nixos.config.systemd.sockets ? oberon-terminal)}" = false
