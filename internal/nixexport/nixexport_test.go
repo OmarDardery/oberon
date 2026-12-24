@@ -14,7 +14,8 @@ import (
 var full = TV{
 	Apps: []App{{ID: "vlc", Package: "vlc"}, {ID: "kate", Package: "kdePackages.kate"}, {ID: "0ad", Package: "_0ad"}, {ID: "spotify", Package: "spotify", Unfree: true},
 		{ID: "mine", Package: "my\n} own", Unknown: true}},
-	Sites: []Site{{ID: "web-news", Name: "News \"now\" ${x}\n", URL: "https://news.example/?a=1", Icon: "globe", Order: 1000}},
+	Sites:   []Site{{ID: "web-news", Name: "News \"now\" ${x}\n", URL: "https://news.example/?a=1", Icon: "globe", Order: 1000}},
+	Scripts: []Script{{ID: "sync", Name: "Sync", Text: "#!/bin/sh\necho \"${HOME}\" ''${x}\n\t$1\n", Ask: true}},
 	Style: []style.Setting{{Key: "style", Value: "claude"}, {Key: "styles.claude.colors.accent", Value: "#E0A040"}, {Key: "styles.claude.roundness", Value: 30, InConfig: true},
 		{Key: "wallpaper.image", Value: style.File{}}},
 	Picture: "tv-wallpaper.jpg",
@@ -48,6 +49,9 @@ func TestFile(t *testing.T) {
 
   # Websites
   programs.oberon.apps.web-news = { name = "News \"now\" \${x}\n"; url = "https://news.example/?a=1"; icon = "globe"; order = 1000; startOnBoot = false; };
+
+  # Scripts with a button on the remote
+  programs.oberon.scripts.sync = { name = "Sync"; ask = true; text = "#!/bin/sh\necho \"\${HOME}\" ''\${x}\n\t$1\n"; };
 
   # The look
   programs.oberon.style = "claude";
@@ -98,6 +102,25 @@ func TestFileKeepsWhatIsThere(t *testing.T) {
 	}
 	if _, err := full.File("{ programs.oberon.enable = true; }"); err == nil {
 		t.Error("a file without an end of its own: accepted")
+	}
+}
+
+func TestSecretScript(t *testing.T) {
+	for _, s := range []string{
+		"export API_KEY=abc123", "PASSWORD='x y'", "mosquitto_pub -u omar --password hunter2", `curl -H "Authorization: Bearer abc.def" https://x.example`,
+		"curl -u omar:hunter2 https://x.example", "git pull https://omar:hunter2@github.com/x", "echo ghp_abcdefghijklmnop1234 | gh auth login", "TOKEN = 'x'", "-----BEGIN OPENSSH PRIVATE KEY-----",
+	} {
+		if !SecretScript("#!/bin/sh\n" + s + "\n") {
+			t.Errorf("not seen: %s", s)
+		}
+	}
+	for _, s := range []string{
+		"rsync -a ~/Pictures/ nas:photos/", "export API_KEY=$NAS_KEY", `TOKEN="$(cat ~/.token)"`, `curl -H "Authorization: Bearer $TOKEN" https://x.example:8443/a@b`,
+		"echo The password is wrong", `curl -u "$NAME:$PASS" https://x.example`, "mount --password-file ~/.pw", "systemctl --user restart x.service", "ssh -p 22 omar@nas uptime", `if [ -z "$TOKEN" ]; then exit 1; fi`,
+	} {
+		if SecretScript(s) {
+			t.Errorf("seen: %s", s)
+		}
 	}
 }
 

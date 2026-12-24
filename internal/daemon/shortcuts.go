@@ -68,7 +68,7 @@ func readShortcuts(cfg *config.Config) ([]shortcut, error) {
 	return list, nil
 }
 
-// settle forgets the websites and style settings that the config has taken
+// settle forgets the websites, scripts and style settings that the config has taken
 // over, for example after an export. Until then they are only hidden, because
 // a new config that doesn't work is undone.
 func (d *Daemon) settle() {
@@ -77,6 +77,9 @@ func (d *Daemon) settle() {
 	}
 	if err := d.look.Settle(); err != nil {
 		d.log.Warn("save the style", "err", err)
+	}
+	if err := d.scripts.Settle(); err != nil {
+		d.log.Warn("save the scripts", "err", err)
 	}
 	d.listMu.Lock()
 	defer d.listMu.Unlock()

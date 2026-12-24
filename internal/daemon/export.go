@@ -68,6 +68,20 @@ func (d *Daemon) ExportConfig(ctx context.Context, pin string) (ConfigExport, er
 			note("The app %s isn’t in Oberon’s list, so the files only name it in a comment.", p.Name)
 		}
 	}
+	for _, s := range d.scripts.Added() {
+		if nixexport.SecretScript(s.Text) {
+			note("The script %s stays on this TV, because it seems to have a password or a key in it. A backup carries it to another TV.", s.Name)
+			continue
+		}
+		tv.Scripts = append(tv.Scripts, nixexport.Script{ID: s.ID, Name: s.Name, Text: s.Text, Ask: s.Ask})
+	}
+	if len(tv.Scripts) > 0 {
+		names := []string{}
+		for _, s := range tv.Scripts {
+			names = append(names, s.Name)
+		}
+		note("These scripts are in the files; read them before you make the repository public: %s", strings.Join(names, ", "))
+	}
 	if len(tv.Sites) > 0 {
 		addresses := []string{}
 		for _, s := range tv.Sites {

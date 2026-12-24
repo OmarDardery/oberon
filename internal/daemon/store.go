@@ -213,6 +213,9 @@ func (d *Daemon) Reload(ctx context.Context, next *config.Config) error {
 	if err != nil {
 		return err
 	}
+	if err := d.scripts.Use(next.Scripts); err != nil {
+		d.log.Error("read the scripts", "err", err)
+	}
 	for _, w := range next.Warnings {
 		d.log.Warn(w)
 	}

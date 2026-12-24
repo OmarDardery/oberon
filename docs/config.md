@@ -31,6 +31,7 @@ The TV builds the same setup from the files. The apps and websites are in the co
 |---|---|---|
 | Environment variables | They may be secret | **Settings › Backup** on the phone |
 | A website whose address has a password or a key in it | Anyone who reads the file could use it | **Settings › Backup** on the phone |
+| A script that seems to have a password or a key in it | The same | **Settings › Backup** on the phone |
 | The PIN, the admin password | They are secret | You choose them when you install |
 | Wi-Fi, paired phones, the sign-in to GitHub | They belong to one TV | Set them up there |
 | Disks and how the computer starts (`machine.nix`) | They belong to one computer | The installer writes them |
@@ -123,6 +124,12 @@ programs.oberon.apps.youtube = { name = "YouTube"; url = "https://www.youtube.co
 ```
 
 The icons are listed [here](nixos.md#options). Websites open at the start, so they are there at once; `startOnBoot = false;` saves the memory. `order = 5;` moves a tile: the lowest number comes first.
+
+**A script with a button** on the phone, as [here](nixos.md#script-buttons):
+
+```nix
+programs.oberon.scripts.free-space = { name = "Free space"; text = "df -h /"; };
+```
 
 **The look:**
 

@@ -17,6 +17,7 @@ import (
 
 	"github.com/OmarDardery/oberon/internal/desktop"
 	"github.com/OmarDardery/oberon/internal/profile"
+	"github.com/OmarDardery/oberon/internal/scripts"
 	"github.com/OmarDardery/oberon/internal/style"
 	"github.com/OmarDardery/oberon/internal/wl"
 )
@@ -77,6 +78,9 @@ type Config struct {
 	Store Store `json:"store"`
 	// Terminal is the shell on the phone.
 	Terminal Terminal `json:"terminal"`
+	// Scripts have a button on the remote. They are keyed by ID. After a
+	// Reload, the daemon passes the new ones on.
+	Scripts map[string]scripts.Script `json:"scripts"`
 	// Build names the programs this config belongs to. When it changes, the
 	// daemon has to start again to use the config, see Reload.
 	Build string `json:"build"`
@@ -357,6 +361,18 @@ func (c *Config) fill() error {
 		}
 		c.Apps[id] = a
 	}
+	for id, s := range c.Scripts {
+		if s.Name == "" {
+			s.Name = id
+		}
+		if !idPattern.MatchString(id) {
+			errs = append(errs, fmt.Errorf("script %q: ID must be lowercase letters, digits and dashes, up to 32", id))
+		}
+		if err := s.Check(); err != nil {
+			errs = append(errs, fmt.Errorf("script %q: %w", id, err))
+		}
+		c.Scripts[id] = s
+	}
 	if c.Idle.ScreensaverAfter < 0 || c.Idle.ScreenOffAfter < 0 {
 		errs = append(errs, errors.New("idle timers can't be negative"))
 	}
@@ -496,11 +512,12 @@ func (c *Config) HasSite(url string) bool {
 	return sameSite(c.Apps, url)
 }
 
-// rest is everything but the apps, for comparing.
+// rest is everything but the apps and the scripts, for comparing.
 func (c *Config) rest() string {
 	data, _ := json.Marshal(struct {
 		*Config
-		Apps any `json:"apps"`
+		Apps    any `json:"apps"`
+		Scripts any `json:"scripts"`
 	}{Config: c})
 	return string(data)
 }

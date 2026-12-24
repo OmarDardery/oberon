@@ -11,6 +11,7 @@ import (
 	"github.com/OmarDardery/oberon/internal/config"
 	"github.com/OmarDardery/oberon/internal/env"
 	"github.com/OmarDardery/oberon/internal/profile"
+	"github.com/OmarDardery/oberon/internal/scripts"
 	"github.com/OmarDardery/oberon/internal/store"
 )
 
@@ -29,7 +30,7 @@ func (d *Daemon) Backup(ctx context.Context, pin, password string) ([]byte, stri
 	}
 	host, _ := os.Hostname()
 	now := time.Now()
-	b := backup.Backup{Made: now, Host: host, Vars: vars}
+	b := backup.Backup{Made: now, Host: host, Vars: vars, Scripts: d.scripts.Added()}
 	b.Style, b.Wallpaper = d.look.Export()
 	for _, a := range d.cfg.Sorted() {
 		switch {
@@ -60,6 +61,8 @@ type Restoring struct {
 	Apps []RestoreApp `json:"apps"`
 	// Sites are the websites that this TV doesn't have yet.
 	Sites []string `json:"sites"`
+	// Scripts are the ones that this TV doesn't have like that yet.
+	Scripts []RestoreScript `json:"scripts"`
 	// Style means that it replaces the style and the wallpaper.
 	Style bool `json:"style"`
 }
@@ -68,6 +71,14 @@ type Restoring struct {
 type RestoreVar struct {
 	env.Var
 	Replaces bool `json:"replaces,omitempty"`
+}
+
+// RestoreScript is a script of a backup.
+type RestoreScript struct {
+	Name     string `json:"name"`
+	Replaces bool   `json:"replaces,omitempty"`
+	// Config means that the config has another one of that name, which stays.
+	Config bool `json:"config,omitempty"`
 }
 
 // RestoreApp is an app of a backup.
@@ -90,7 +101,7 @@ func (d *Daemon) Restore(ctx context.Context, pin, password string, file []byte,
 	if err != nil {
 		return out, errorf(ErrInvalid, "%s", err)
 	}
-	out = Restoring{Made: b.Made, Host: b.Host, Repo: b.Repo, Vars: []RestoreVar{}, Apps: []RestoreApp{}, Sites: []string{}, Style: b.Style != nil}
+	out = Restoring{Made: b.Made, Host: b.Host, Repo: b.Repo, Vars: []RestoreVar{}, Apps: []RestoreApp{}, Sites: []string{}, Scripts: []RestoreScript{}, Style: b.Style != nil}
 	mine, err := d.vars.All()
 	if err != nil {
 		return out, err
@@ -127,6 +138,20 @@ func (d *Daemon) Restore(ctx context.Context, pin, password string, file []byte,
 			out.Sites = append(out.Sites, s.Name)
 		}
 	}
+	var added []scripts.Script
+	for _, s := range b.Scripts {
+		if err := s.Check(); err != nil {
+			return out, errorf(ErrInvalid, "the script %s in the file: %s", s.Name, err)
+		}
+		same, id, fixed := d.scripts.Taken(s)
+		if same {
+			continue
+		}
+		out.Scripts = append(out.Scripts, RestoreScript{Name: s.Name, Replaces: id != "" && !fixed, Config: fixed})
+		if s.ID = id; !fixed {
+			added = append(added, s)
+		}
+	}
 	if b.Style != nil {
 		if err := d.look.Import(b.Style, b.Wallpaper, true); err != nil {
 			return out, errorf(ErrInvalid, "the style in the file: %s", err)
@@ -148,6 +173,11 @@ func (d *Daemon) Restore(ctx context.Context, pin, password string, file []byte,
 	for _, s := range sites {
 		if _, err := d.AddShortcut(s.Name, s.URL, s.Icon); err != nil {
 			return out, err
+		}
+	}
+	for _, s := range added {
+		if err := d.scripts.Set(s); err != nil {
+			return out, scriptError(err)
 		}
 	}
 	if b.Style != nil {

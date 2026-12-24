@@ -69,7 +69,7 @@ All of it can also be in a repository, with the apps and websites from the scree
 
 **Settings › Environment variables** on the remote sets variables for all apps or one, such as an API key. They stay on the TV, in a file that only its user can read, and an app gets them when it starts. Others can be in the config, with `programs.oberon.env`, `programs.oberon.apps.<id>.env`, and `environmentFiles` for files with secrets.
 
-**Settings › Backup** exports one file with what you added on the TV: variables, apps, websites, the style and its wallpaper. A new TV imports it, after showing what is in it and what it replaces. It is locked with a password in the format of [age](https://age-encryption.org), so `age -d` opens it too. **Nobody can recover a lost password.** Not in it: the Nix config, the PIN, the admin password, the Wi-Fi, paired phones and the sign-in to GitHub.
+**Settings › Backup** exports one file with what you added on the TV: variables, apps, websites, scripts, the style and its wallpaper. A new TV imports it, after showing what is in it and what it replaces. It is locked with a password in the format of [age](https://age-encryption.org), so `age -d` opens it too. **Nobody can recover a lost password.** Not in it: the Nix config, the PIN, the admin password, the Wi-Fi, paired phones and the sign-in to GitHub.
 
 ## On a NixOS machine you already have
 
@@ -92,7 +92,7 @@ Rebuild, then set the PIN with `sudo oberon store set-pin`. For updates the serv
 
 An installed app runs as the `tv` user and can do what that user can. So installing is more than pressing buttons on a remote, and it is held to more:
 
-- **Everything that changes the system, a variable, a backup or an export takes the PIN**, from the phone and from the TV itself. A paired phone alone isn't enough, so pairing a guest's phone doesn't let the guest install things. Five wrong PINs lock it for ten minutes, five more for twenty, and so on up to a day, until the right one is typed. A restart doesn't reset that.
+- **Everything that changes the system, a variable, a script, a backup or an export takes the PIN**, from the phone and from the TV itself. A paired phone alone isn't enough, so pairing a guest's phone doesn't let the guest install things. Five wrong PINs lock it for ten minutes, five more for twenty, and so on up to a day, until the right one is typed. A restart doesn't reset that.
 - **The part with root rights is a small service of its own.** It accepts a short list of requests: install or remove an app, update, go back, connect a repository, restart and turn off. The last two need no PIN, and turning off works only from the TV itself. An app is named by its entry in Oberon's list, and a repository by its name on GitHub; it takes no other address, no file and no Nix code.
 - **Connecting a repository hands the system to whoever can push to it.** That is what it is for, so the remote shows the repository and its newest commit and says so before it asks for the PIN.
 - **Only root and the TV's own user can reach it**, over a local socket. Websites can't: the remote refuses requests for other host names and without a paired token.

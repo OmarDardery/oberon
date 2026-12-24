@@ -23,6 +23,7 @@ import (
 	"github.com/OmarDardery/oberon/internal/apps"
 	"github.com/OmarDardery/oberon/internal/config"
 	"github.com/OmarDardery/oberon/internal/env"
+	"github.com/OmarDardery/oberon/internal/scripts"
 	"github.com/OmarDardery/oberon/internal/style"
 	"github.com/OmarDardery/oberon/internal/umbriel"
 	"github.com/OmarDardery/oberon/internal/wl"
@@ -55,8 +56,9 @@ type Daemon struct {
 	apps *apps.Manager
 	look *style.Manager
 	// store is nil when installing apps is turned off.
-	store *storeSide
-	vars  *env.Added
+	store   *storeSide
+	vars    *env.Added
+	scripts *scripts.Manager
 	// settled is false until what the config has taken over is forgotten here.
 	settled atomic.Bool
 	// listMu keeps one change of the websites at a time, list and file.
@@ -155,6 +157,13 @@ func New(cfg *config.Config, log *slog.Logger, umb Compositor) *Daemon {
 	d.apps = apps.New(cfg, log, d.changed)
 	d.vars = &env.Added{Path: filepath.Join(cfg.StateDir, "env.json")}
 	d.apps.Env = d.envOf
+	d.scripts = &scripts.Manager{
+		Dir: cfg.StateDir, Log: log, Changed: d.changed,
+		Env: func() map[string]string { return d.envOf(config.App{}) },
+	}
+	if err := d.scripts.Use(cfg.Scripts); err != nil {
+		log.Error("read the scripts", "err", err)
+	}
 	d.store = newStoreSide(cfg)
 	for _, w := range cfg.Warnings {
 		log.Warn(w)
@@ -265,6 +274,7 @@ func (d *Daemon) Run(ctx context.Context, homeURL string) error {
 	case err = <-lost:
 		cancel()
 	}
+	d.scripts.StopAll()
 	d.apps.StopAll()
 	return err
 }
@@ -1351,7 +1361,8 @@ type State struct {
 	// Store is there when apps can be installed.
 	Store *StoreState `json:"store,omitempty"`
 	// Terminal is there when a phone can open a shell.
-	Terminal *TerminalState `json:"terminal,omitempty"`
+	Terminal *TerminalState  `json:"terminal,omitempty"`
+	Scripts  []scripts.State `json:"scripts,omitempty"`
 }
 
 // TerminalState names who may log in.
@@ -1371,6 +1382,7 @@ func (d *Daemon) Snapshot(withCode bool) State {
 	in, _ := d.in()
 	loaded := d.HomeToken() != ""
 	look := d.look.State()
+	buttons := d.scripts.States()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	view := d.viewLocked()
@@ -1388,6 +1400,7 @@ func (d *Daemon) Snapshot(withCode bool) State {
 		Connected:   d.workspaces != nil,
 		HomeLoaded:  loaded,
 		Store:       d.storeStateLocked(),
+		Scripts:     buttons,
 	}
 	if d.cfg.Terminal.Socket != "" {
 		s.Terminal = &TerminalState{Users: d.cfg.Terminal.Users}

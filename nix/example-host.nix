@@ -36,6 +36,7 @@
     };
     screensaver.app = "clock";
     # A look with a change, and a picture next to the config.
+    scripts.free-space.text = "df -h /";
     style = "claude";
     styles.claude = {
       colors.accent = "#E0A040";

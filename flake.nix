@@ -197,7 +197,7 @@
               export OBERON_XKB=${pkgs.xkeyboard_config}/share/X11/xkb
               export OBERON_ZONEINFO=${pkgs.tzdata}/share/zoneinfo
               go test ./internal/remote ./internal/installer -run 'Page|TestLocales' -v | tee log
-              for t in TestPhonePage TestTerminalPage TestStorePages TestSystemPages TestInstallerPage TestInstallerPageGitHub TestLocales; do
+              for t in TestPhonePage TestTerminalPage TestScriptsPage TestStorePages TestSystemPages TestInstallerPage TestInstallerPageGitHub TestLocales; do
                 grep -q -- "--- PASS: $t" log
               done
             '';
@@ -229,6 +229,10 @@
                 test "$(jq -c '[.style, .styles.claude, .styles.vercel.colors, .wallpaper.dim]' $config)" = \
                   '["claude",{"colors":{"accent":"#E0A040"},"roundness":30},{},0]'
                 test "$(magick identify -format '%m %w' "$(jq -r .wallpaper.image $config)")" = "JPEG 2560"
+                test "$(jq -c .scripts $config)" = '{"free-space":{"ask":false,"name":"","text":"df -h /"}}'
+                # Nobody gets a terminal who didn't turn it on.
+                test "$(jq -c .terminal $config)" = null
+                test "${builtins.toJSON (nixos.config.systemd.sockets ? oberon-terminal)}" = false
                 mkdir -p $TMPDIR/xdg/umbriel
                 cp ${etc."oberon/umbriel.toml".source} $TMPDIR/xdg/umbriel/config.toml
                 cp ${etc."oberon/umbriel-apps.toml".source} $TMPDIR/xdg/umbriel/umbriel-apps.toml

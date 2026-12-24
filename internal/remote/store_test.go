@@ -19,6 +19,7 @@ import (
 	"github.com/OmarDardery/oberon/internal/config"
 	"github.com/OmarDardery/oberon/internal/daemon"
 	"github.com/OmarDardery/oberon/internal/github"
+	"github.com/OmarDardery/oberon/internal/scripts"
 	"github.com/OmarDardery/oberon/internal/source"
 	"github.com/OmarDardery/oberon/internal/store"
 )
@@ -270,6 +271,11 @@ func TestExportAPI(t *testing.T) {
 	if _, err := e.d.AddShortcut("Camera", "http://me:s3cret@cam.lan", ""); err != nil {
 		t.Fatal(err)
 	}
+	for name, text := range map[string]string{"Free space": "df -h /", "Lamp": "curl -u me:s3cret http://lamp.lan"} {
+		if err := e.d.SetScript(t.Context(), scripts.Script{Name: name, Text: text}, "1234"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	e.d.SetVar(t.Context(), "", "API_KEY", "s3cret", "1234")
 	if st, _ := e.do("POST", "/api/export", tok, map[string]any{"pin": "0000"}); st != 403 {
 		t.Error("wrong PIN:", st)
@@ -299,11 +305,12 @@ func TestExportAPI(t *testing.T) {
 	flake := e.d.Config().Store.Flake
 	os.WriteFile(flake+"/flake.nix", []byte("{\n  outputs = _: { };\n}\n"), 0o644)
 	x, files := export()
-	if x.Whole || len(files) != 1 || !strings.Contains(files["tv.nix"], "apps.vlc.package = pkgs.vlc;") || !strings.Contains(files["tv.nix"], `url = "https://news.example";`) {
+	if x.Whole || len(files) != 1 || !strings.Contains(files["tv.nix"], "apps.vlc.package = pkgs.vlc;") || !strings.Contains(files["tv.nix"], `url = "https://news.example";`) ||
+		!strings.Contains(files["tv.nix"], `scripts.free-space = { name = "Free space"; text = "df -h /\n"; };`) {
 		t.Errorf("%+v %v", x, files)
 	}
 	notes := strings.Join(x.Notes, " ")
-	if strings.Contains(jsonString(files), "s3cret") || !strings.Contains(notes, "API_KEY") || !strings.Contains(notes, "Camera") {
+	if strings.Contains(jsonString(files), "s3cret") || !strings.Contains(notes, "API_KEY") || !strings.Contains(notes, "Camera") || !strings.Contains(notes, "Lamp stays") {
 		t.Error("the secrets:", x.Notes, files)
 	}
 
@@ -392,6 +399,14 @@ func TestSystemPages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, name := range []string{"Same", "Changed", "Gone"} {
+		if err := e.d.SetScript(t.Context(), scripts.Script{Name: name, Text: "echo old"}, "1234"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.mu.Lock()
+	f.got = []string{"pin "} // the variable's
+	f.mu.Unlock()
 	addVLC(t, e, f, redSVG)
 	step("added")
 	expect("exported part", "pin , pin ") // the first is the variable's
@@ -411,6 +426,8 @@ func TestSystemPages(t *testing.T) {
 	if err := e.d.RemoveShortcut(t.Context(), id); err != nil {
 		t.Fatal(err)
 	}
+	e.d.SetScript(t.Context(), scripts.Script{ID: "changed", Name: "Changed", Text: "echo new"}, "1234")
+	e.d.RemoveScript(t.Context(), "gone", "1234")
 	os.Remove(e.d.Config().Store.Profile + "/manifest.json")
 	f.set(func(st *store.Status) { st.Apps = "none" })
 	waitFor(t, func() bool { _, ok := e.d.Config().App("vlc"); return !ok })
@@ -426,6 +443,15 @@ func TestSystemPages(t *testing.T) {
 	if !slices.ContainsFunc(e.d.Config().Sorted(), func(a config.App) bool { return a.URL == "https://news.example" }) {
 		t.Error("the website didn't come back")
 	}
+	if l := e.d.Snapshot(false).Scripts; len(l) != 3 {
+		t.Error("the scripts didn't come back once each:", l)
+	}
+	if s, err := e.d.Script(t.Context(), "changed", "1234"); s.Text != "echo old\n" {
+		t.Error("a script:", s, err)
+	}
+	f.mu.Lock()
+	f.got = nil
+	f.mu.Unlock()
 	hub(can)
 	expect("tv sign in", "signin ")
 	hub(code)
