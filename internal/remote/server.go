@@ -260,6 +260,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/text", s.need(Remote, asks(s.text)))
 	s.mux.HandleFunc("POST /api/pointer", s.need(Remote, asks(s.d.PointerEvent)))
 	s.mux.HandleFunc("POST /api/screen", s.need(Remote, s.screen))
+	s.mux.HandleFunc("POST /api/screens", s.need(Remote, asks(s.d.SetScreens)))
 	s.mux.HandleFunc("POST /api/screen/hold", s.need(Local, s.hold))
 	s.mux.HandleFunc("POST /api/screensaver", s.need(Local, asks(s.screensaver)))
 	s.mux.HandleFunc("POST /api/pair/start", s.pairStart)

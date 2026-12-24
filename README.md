@@ -47,6 +47,7 @@ Something isn't clear, or doesn't work? [More about each step](docs/os.md), or [
 | Get an app | **Get apps** on the TV, or **Apps › Get apps** on the phone |
 | Add a website | **Apps › Add a website** on the phone |
 | Remove something | **✕** next to it under **Apps** on the phone, or **Options** on its tile |
+| Use a laptop with a TV | Plug it in. **Settings › Screens** on the phone also has the same picture on both, or an app on each |
 | Change the look | **Settings › Style** on the phone, or **Style** on the TV |
 | Move to another TV | **Settings › Backup** on the phone makes a file with a password, which the other one reads |
 | Pair another phone | Open the same address on it. Pair only phones you trust: a paired phone can type and click on the TV |

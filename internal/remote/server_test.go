@@ -29,12 +29,16 @@ type fakeUmb struct {
 	mu      sync.Mutex
 	actions []string
 	events  chan umbriel.Event
+	react   func(name string, fields map[string]any) // what an action changes
 }
 
 func (f *fakeUmb) Action(_ context.Context, name string, fields map[string]any) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.actions = append(f.actions, fmt.Sprintf("%s %v", name, fields))
+	if f.react != nil {
+		f.react(name, fields)
+	}
 	return nil
 }
 func (f *fakeUmb) SwitchWorkspace(ctx context.Context, name string) error {

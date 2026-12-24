@@ -20,6 +20,22 @@ pkgs.testers.runNixOSTest {
         qemu.options = [ "-vga none" "-device virtio-gpu-pci,xres=1366,yres=768" ];
       };
       environment.systemPackages = [ pkgs.foot pkgs.btop ];
+      # `udevadm trigger` says that a screen was plugged in or out, as a cable does.
+      services.udev.extraRules = ''
+        ACTION=="change", SUBSYSTEM=="drm", KERNEL=="card[0-9]", ENV{HOTPLUG}="1"
+      '';
+      services.pipewire.extraConfig.pipewire."90-test"."context.objects" =
+        map
+          (name: {
+            factory = "adapter";
+            args = {
+              "factory.name" = "support.null-audio-sink";
+              "node.name" = name;
+              "media.class" = "Audio/Sink";
+              "audio.position" = "FL,FR";
+            };
+          })
+          [ "test.speakers" "test.hdmi-stereo" ];
       services.nginx = {
         enable = true;
         # A page with a text field, which tells the log what is in it.
@@ -60,6 +76,7 @@ pkgs.testers.runNixOSTest {
     };
 
   testScript = ''
+    import json
     import shlex
     from urllib.parse import quote
 
@@ -135,6 +152,89 @@ pkgs.testers.runNixOSTest {
         machine.succeed(tv("oberon open site"), timeout=120)
         status_has("on=true", 60)
         status_has("^showing: +site$", 60)
+
+    def umbriel(cmd):
+        return tv(f"sh -c 'UMBRIEL_SOCKET=$(ls $XDG_RUNTIME_DIR/umbriel-*.sock | head -n1) umbriel {cmd}'")
+
+    def ask(what):
+        # A slow Umbriel drops a request now and then.
+        return json.loads(machine.wait_until_succeeds(umbriel(f"{what} --json"), timeout=60))
+
+    def screens_are(want):
+        # What each screen that is on shows, and * where the focus is.
+        for _ in range(60):
+            on = [o["name"] for o in ask("outputs") if o["enabled"]]
+            shown = [w for w in ask("workspaces") if w["active"] and w["output"] in on]
+            got = " ".join(sorted(w["output"] + ":" + w["name"] + "*" * w["focused"] for w in shown))
+            if got == want:
+                return
+            machine.sleep(1)
+        print(machine.execute(tv("oberon screens"))[1])
+        raise Exception(f"the screens are {got!r}, not {want!r}")
+
+    def cable(state):
+        machine.succeed(f"echo {state} > /sys/class/drm/card0-Virtual-1/status")
+        machine.succeed("udevadm trigger -c change /sys/class/drm/card0")
+
+    def sound_is_on(name):
+        machine.wait_until_succeeds(tv("wpctl inspect @DEFAULT_AUDIO_SINK@") + f" | grep -F '{name}'", timeout=60)
+
+    def windows():
+        return sorted(w["id"] for w in ask("windows") if w["app_id"] != "at.yrlf.wl_mirror")
+
+    def mirrors():
+        return [w["output"] for w in ask("windows") if w["app_id"] == "at.yrlf.wl_mirror" and w["fullscreen"]]
+
+    with subtest("A TV is plugged into a laptop, and pulled out"):
+        before = windows()
+        speakers = [o["id"] for o in json.loads(machine.succeed(tv("pw-dump"))) if o.get("info", {}).get("props", {}).get("node.name") == "test.speakers"]
+        machine.succeed(tv(f"wpctl set-default {speakers[0]}"))
+        sound_is_on("test.speakers")
+        machine.succeed(umbriel("output-create eDP-1 1280x720"))
+        screens_are("Virtual-1:app-site*")
+        sound_is_on("test.hdmi-stereo")
+        cable("off")
+        screens_are("eDP-1:app-site*")
+        sound_is_on("test.speakers")
+        status_has("^showing: +site$", 60)
+        cable("on")
+        screens_are("Virtual-1:app-site*")
+        sound_is_on("test.hdmi-stereo")
+        assert windows() == before, "a window was closed or opened"
+
+    with subtest("Both screens have the same picture"):
+        machine.succeed(tv("oberon screens same"))
+        machine.wait_until_succeeds("pgrep -a wl-mirror", timeout=60)
+        for _ in range(60):
+            if mirrors():
+                break
+            machine.sleep(1)
+        assert mirrors() == ["eDP-1"], mirrors()
+        machine.succeed(tv("oberon screens") + " | grep -E '^[*] Virtual-1 .*shows site, the TV'")
+
+    with subtest("Each screen has its own app"):
+        machine.succeed(tv("oberon screens each"))
+        machine.wait_until_fails("pgrep -a wl-mirror", timeout=30)
+        screens_are("Virtual-1:app-site* eDP-1:home")
+        machine.succeed(tv("oberon screens control eDP-1"))
+        screens_are("Virtual-1:app-site eDP-1:home*")
+        machine.succeed(tv("oberon open system"), timeout=120)
+        screens_are("Virtual-1:app-site eDP-1:app-system*")
+        # The pointer stays on the screen that is controlled.
+        machine.succeed(tv("oberon screens control Virtual-1"))
+        for move in ['{"t":"move","dx":2000,"dy":2000}'] * 6 + ['{"t":"click"}']:
+            machine.succeed(tv(f"curl -fsS --unix-socket /run/user/$(id -u tv)/oberon.sock http://tv/api/pointer -d '{move}'"))
+        machine.sleep(3)
+        screens_are("Virtual-1:app-site* eDP-1:app-system")
+        cable("off")
+        screens_are("eDP-1:app-site*")
+        cable("on")
+        screens_are("Virtual-1:app-site* eDP-1:home")
+        machine.succeed(tv("oberon screens tv"))
+        screens_are("Virtual-1:app-site*")
+        machine.succeed(umbriel("output-destroy eDP-1"))
+        sound_is_on("test.speakers")
+        machine.fail("journalctl -b | grep 'arrange the screens'")
 
     # Twice: greetd logs in differently after the first session and after the
     # later ones.

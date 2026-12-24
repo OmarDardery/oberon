@@ -27,6 +27,14 @@ type Config struct {
 	// Output is the connector the TV screen is on, for example "eDP-1".
 	// Empty means whichever output Umbriel puts the workspaces on.
 	Output string `json:"output"`
+	// Screens is what to do with a second screen, one of ScreenModes, until
+	// somebody chooses on the remote. Empty is ScreensTV for a computer with a
+	// screen of its own, and otherwise leaves the screens alone. Output turns
+	// all of this off.
+	Screens string `json:"screens"`
+	// MirrorCommand shows one screen's picture on another, called with
+	// "--fullscreen-output ON OF". Defaults to wl-mirror.
+	MirrorCommand []string `json:"mirrorCommand"`
 	// Listen is the HTTP address for the phone remote, for example
 	// "127.0.0.1:8095" or "0.0.0.0:8095".
 	Listen string `json:"listen"`
@@ -93,6 +101,16 @@ type Config struct {
 
 	mu sync.RWMutex
 }
+
+// What two screens can show.
+const (
+	ScreensTV   = "tv"   // only the TV is on
+	ScreensSame = "same" // the TV's picture is on both
+	ScreensEach = "each" // each has its own app
+)
+
+// ScreenModes are the values of Config.Screens.
+var ScreenModes = []string{ScreensTV, ScreensSame, ScreensEach}
 
 // Store config: how the daemon reaches the service that installs apps.
 type Store struct {
@@ -333,10 +351,16 @@ func (c *Config) fill() error {
 	if c.Volume.Mute == nil {
 		c.Volume.Mute = []string{"wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"}
 	}
+	if c.MirrorCommand == nil {
+		c.MirrorCommand = []string{"wl-mirror"}
+	}
 	if c.Apps == nil {
 		c.Apps = map[string]App{}
 	}
 	var errs []error
+	if c.Screens != "" && !slices.Contains(ScreenModes, c.Screens) {
+		errs = append(errs, fmt.Errorf("screens: %q must be tv, same or each", c.Screens))
+	}
 	for id, a := range c.Apps {
 		a.ID = id
 		if !idPattern.MatchString(id) {
@@ -582,6 +606,11 @@ func (c *Config) RemoveShortcut(id string) error {
 // when FragmentPath is "-".
 func (c *Config) ShortcutFragmentPath() string {
 	return filepath.Join(c.StateDir, "umbriel-shortcuts.toml")
+}
+
+// ScreensFragmentPath is where the places of the screens go for Umbriel.
+func (c *Config) ScreensFragmentPath() string {
+	return filepath.Join(c.StateDir, "umbriel-screens.toml")
 }
 
 // ShortcutsPath is where website shortcuts added from the remote are saved.
