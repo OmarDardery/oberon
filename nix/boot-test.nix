@@ -3,6 +3,9 @@
 # crashes the compositor, which must bring everything back.
 { pkgs, module }:
 
+let
+  phone = pkgs.writers.writePython3 "phone" { libraries = [ pkgs.python3Packages.websockets ]; doCheck = false; } ./phone-terminal.py;
+in
 pkgs.testers.runNixOSTest {
   name = "oberon-boot";
 
@@ -30,8 +33,17 @@ pkgs.testers.runNixOSTest {
           locations."/typed".return = "204";
         };
       };
+      users.users.admin = {
+        isNormalUser = true;
+        extraGroups = [ "wheel" ];
+        password = "pa ss@1";
+      };
       programs.oberon = {
         enable = true;
+        terminal = {
+          enable = true;
+          users = [ "admin" ];
+        };
         apps = {
           site = {
             name = "Website";
@@ -98,6 +110,16 @@ pkgs.testers.runNixOSTest {
             raise
         machine.succeed(tv("oberon home"))
         status_has("^showing: +home$", 60)
+
+    with subtest("A paired phone gets a shell with a password, and it ends with the page"):
+        code = machine.succeed(tv("oberon pair") + " | grep -oE '[0-9]{6}' | head -n1").strip()
+        print(machine.succeed(f"${phone} {code} 'pa ss@1'", timeout=120))
+        # Also what ignored that the terminal is gone, and what sudo started.
+        machine.wait_until_fails("pgrep -af 'sleep 432[123]'", timeout=30)
+        machine.wait_until_fails("systemctl list-units --no-legend 'oberon-terminal@*' | grep .", timeout=30)
+        machine.fail("runuser -u nobody -- ${pkgs.netcat}/bin/nc -zU /run/oberon-terminal/terminal.sock")
+        machine.succeed("journalctl -b -u 'oberon-terminal@*' | grep 'a shell is open'")
+        machine.fail("journalctl -b | grep -F 'pa ss@1'")
 
     with subtest("The style changes, and the wallpaper is read"):
         machine.succeed(tv("oberon style") + " | grep -F '* noctalia'")

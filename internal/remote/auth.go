@@ -283,6 +283,17 @@ func (t *Tokens) RevokeID(id string) (int, error) {
 // IDFor returns the ID of a token's device.
 func (t *Tokens) IDFor(token string) string { return TokenEntry{Hash: hash(token)}.ID() }
 
+// Name returns what a token's device is called.
+func (t *Tokens) Name(token string) string {
+	id := t.IDFor(token)
+	for _, e := range t.List() {
+		if e.ID() == id {
+			return e.Name
+		}
+	}
+	return ""
+}
+
 // PairingActive reports whether a code is waiting to be entered.
 func (t *Tokens) PairingActive() bool {
 	t.mu.Lock()

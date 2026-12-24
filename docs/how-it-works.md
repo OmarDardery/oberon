@@ -25,6 +25,17 @@
 
 **Installing apps and following a repository** (`store.enable`, off by default) takes a PIN, and goes through a small root service that accepts only names from Oberon's app list and of repositories on GitHub. [What it accepts and why](os.md#who-may-install-and-why).
 
+**The terminal** (`terminal.enable`, off by default) gives a phone a shell on the machine.
+
+- A paired phone isn't enough. It takes the password of one of the users in `terminal.users`, every time. The remote doesn't keep it.
+- Five wrong passwords lock the terminal for ten minutes, five more for twenty, and so on up to a day, for every phone and until the right one is typed. A restart doesn't reset that.
+- Root can't log in, and neither can the `tv` user or a user without a password. For root there is `sudo`, which asks again.
+- Nothing of it runs as root. systemd starts a small service for each terminal, as a user without rights; it types the password into the system's own `su`. When the page goes away, systemd ends everything that was started there, also programs that ignore that the terminal is gone.
+- Forgetting a phone closes its terminal at once. The log (`journalctl -u 'oberon-terminal@*'`) has every login and every refusal with the phone's name.
+- Over plain HTTP, somebody on your Wi-Fi who can read other people's traffic can read the password, and with an administrator's password they control the machine. The page says so before you type. With `https` they can't.
+
+A program that opens its terminal by name, such as `screen`, can't in there, as after any `su`.
+
 **On the machine.** The home screen browser gets a one-time token on its command line, which other local users could read, and swaps it at once for a session token that only works from this machine. The local socket is owner-only. Virtual input cannot approve Umbriel's permission prompts, by Umbriel's own design.
 
 A paired phone can also type and press keys in the browser. So that this doesn't reach the TV's files, the NixOS module turns off Chromium's developer tools, its file dialogs and `file://` addresses (`programs.oberon.restrictBrowser`). This doesn't cover Firefox.
@@ -36,13 +47,13 @@ A paired phone can also type and press keys in the browser. So that this doesn't
   - `virtual-input`: a headless wlroots compositor (sway) with `wev` receives "Hi é", Ctrl+V, Enter, pointer motion, a click and a scroll from Oberon, and its idle notifications fire and end on a key press. Then every ASCII character, other languages and Ctrl+A go into a text field in a real Chromium;
   - `module-config`: the module's config passes `oberon check`, the session's Umbriel config passes the pinned Umbriel's `umbriel config validate`, and the daemon's PATH finds system packages;
   - `https-config`: the HTTPS option sets up nginx and the certificate, keeps tokens out of the log, and refuses a DNS token in the Nix store;
-  - `pages`: in a headless Chromium, the remote's page at phone size (the website form, typing the way Android keyboards compose words, style and wallpaper), the app store on the phone and on the TV with keys only, and the installer from the first question to the last;
+  - `pages`: in a headless Chromium, the remote's page at phone size (the website form, typing the way Android keyboards compose words, style and wallpaper), the terminal, the app store on the phone and on the TV with keys only, and the installer from the first question to the last;
   - `catalog`: every app in the list is in the pinned nixpkgs;
   - `guide`: every example in [the guide](guide.md) (also in `docs/examples`) is evaluated with the whole system, alone and all together;
   - `guide-services`: the guide's printer, Jellyfin and AdGuard Home start in a virtual machine and answer. There is no printer in it;
   - `github`: a virtual computer is installed from a private repository on a stand-in for GitHub, and syncs with everything that can go wrong. What was added on its screen is exported, and a new computer installed from that is the same;
   - `install-efi`, `install-bios`: a virtual computer is installed from the ISO, starts, gets an app from the TV, is edited by hand and rebuilt; see [here](os.md#what-is-tested-and-what-isnt);
-  - `boot`: a virtual machine boots into the TV. The login works, the home page loads, tiles open, text from the remote arrives in a website, a dark screen wakes, a chosen style survives restarts, and everything comes back after Umbriel is killed;
+  - `boot`: a virtual machine boots into the TV. The login works, the home page loads, tiles open, text from the remote arrives in a website, a phone gets a shell with the right password only and it ends with the page, a dark screen wakes, a chosen style survives restarts, and everything comes back after Umbriel is killed;
   - `example-host`: a whole NixOS system with Oberon builds.
 - Not covered by tests: real graphics hardware, sound, and the remote on a real phone.
 

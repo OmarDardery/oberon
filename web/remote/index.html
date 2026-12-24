@@ -12,6 +12,7 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="/fonts/fonts.css">
 <link rel="stylesheet" href="/theme.css">
+<link rel="stylesheet" href="xterm/xterm.css">
 <link rel="stylesheet" href="style.css">
 <script type="module" src="app.js"></script>
 </head>
@@ -118,6 +119,7 @@
     <label class="row-set">Touchpad speed <input id="speed" type="range" min="0.5" max="4" step="0.25" value="1.75"></label>
     <label class="row-set"><span>Natural scrolling<br><span class="muted small">Content follows your fingers</span></span><input id="natural" type="checkbox" checked></label>
     <label class="row-set"><span>Vibrate on press</span><input id="haptics" type="checkbox" checked></label>
+    <button id="term-open" class="btn wide row-link" hidden><span>Terminal</span><span class="val"></span><span aria-hidden="true">›</span></button>
     <button id="install" class="btn wide" hidden>Install the remote as an app</button>
     <p id="install-hint" class="muted small"></p>
     <div id="system" class="system" hidden>
@@ -211,6 +213,40 @@
       <button class="btn wide">Look inside</button>
     </form>
     <div id="import-what" class="stack"></div>
+  </div>
+
+  <!-- Terminal: terminal.js -->
+  <div id="term" class="sheet full" hidden>
+    <div class="sheet-head">
+      <span>Terminal</span>
+      <button class="icon-btn" id="term-close" aria-label="Close the terminal">✕</button>
+    </div>
+    <form id="term-login" class="stack">
+      <p class="muted small">Log in with a user’s password on the TV’s computer. Closing this page ends the shell and what runs in it.</p>
+      <p class="warn plain-http" hidden>This page isn’t encrypted on your network. Someone else on it could read the password and everything in the terminal, and then use this computer as you. Do this only at home, or turn on programs.oberon.https.</p>
+      <select id="term-user" aria-label="User" autocomplete="username"></select>
+      <input id="term-pass" type="password" autocomplete="current-password" placeholder="Password" aria-label="Password">
+      <p id="term-msg" class="msg" role="alert"></p>
+      <button class="btn wide primary" id="term-go">Log in</button>
+    </form>
+    <div id="term-shell" hidden>
+      <div id="term-screen"></div>
+      <div id="term-keys" class="chips scroll" role="group" aria-label="Keys">
+        <button class="btn" data-k="esc">Esc</button>
+        <button class="btn" data-k="tab">Tab</button>
+        <button class="btn" data-mod="ctrl" aria-pressed="false">Ctrl</button>
+        <button class="btn" data-mod="alt" aria-pressed="false">Alt</button>
+        <button class="btn" data-k="left" aria-label="Left">←</button>
+        <button class="btn" data-k="up" aria-label="Up">↑</button>
+        <button class="btn" data-k="down" aria-label="Down">↓</button>
+        <button class="btn" data-k="right" aria-label="Right">→</button>
+        <button class="btn">/</button>
+        <button class="btn">-</button>
+        <button class="btn">|</button>
+        <button class="btn">~</button>
+      </div>
+      <textarea id="term-in" rows="1" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Type here"></textarea>
+    </div>
   </div>
 
   <!-- Keyboard sheet -->

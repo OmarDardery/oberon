@@ -1350,6 +1350,13 @@ type State struct {
 	RemoteURLs []string    `json:"remoteURLs,omitempty"`
 	// Store is there when apps can be installed.
 	Store *StoreState `json:"store,omitempty"`
+	// Terminal is there when a phone can open a shell.
+	Terminal *TerminalState `json:"terminal,omitempty"`
+}
+
+// TerminalState names who may log in.
+type TerminalState struct {
+	Users []string `json:"users"`
 }
 
 // PairingState is shown on the home screen. Code is only sent to the home
@@ -1381,6 +1388,9 @@ func (d *Daemon) Snapshot(withCode bool) State {
 		Connected:   d.workspaces != nil,
 		HomeLoaded:  loaded,
 		Store:       d.storeStateLocked(),
+	}
+	if d.cfg.Terminal.Socket != "" {
+		s.Terminal = &TerminalState{Users: d.cfg.Terminal.Users}
 	}
 	now := time.Now()
 	for r, t := range d.holds {

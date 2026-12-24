@@ -202,6 +202,28 @@ in
       };
     };
 
+    terminal = {
+      enable = lib.mkEnableOption ''
+        a terminal in the phone remote, for `terminal.users`. It asks for the
+        user's password on this machine; a paired phone alone isn't enough
+      '';
+      users = mkOption {
+        type = types.listOf types.str;
+        default = [ ];
+        example = [ "admin" ];
+        description = ''
+          Who may log in there. Each needs a password. Root can't; use sudo.
+          Over plain HTTP the password crosses your network unencrypted, so
+          consider `https`.
+        '';
+      };
+      socket = mkOption {
+        type = types.str;
+        default = "/run/oberon-terminal/terminal.sock";
+        internal = true;
+      };
+    };
+
     restrictBrowser = mkOption {
       type = types.bool;
       default = true;
@@ -415,6 +437,62 @@ in
         OnActiveSec = cfg.store.syncEvery;
         OnUnitActiveSec = cfg.store.syncEvery;
       };
+    };
+  })
+
+  (mkIf cfg.terminal.enable {
+    assertions = [
+      { assertion = cfg.terminal.users != [ ]; message = "programs.oberon.terminal.users must name somebody."; }
+      {
+        assertion = !lib.elem "root" cfg.terminal.users && !(cfg.createUser && lib.elem cfg.user cfg.terminal.users);
+        message = "programs.oberon.terminal.users can't have root or the TV's own user in it.";
+      }
+    ];
+
+    # It types passwords into su, and has no rights itself.
+    users.users.oberon-terminal = {
+      isSystemUser = true;
+      group = "oberon-terminal";
+    };
+    users.groups.oberon-terminal = { };
+
+    systemd.sockets.oberon-terminal = {
+      description = "Logins from the Oberon phone remote";
+      wantedBy = [ "sockets.target" ];
+      listenStreams = [ cfg.terminal.socket ];
+      socketConfig = {
+        Accept = true; # a service for each terminal
+        MaxConnections = 4;
+        SocketUser = cfg.user;
+        SocketMode = "0600";
+      };
+    };
+    systemd.services."oberon-terminal@" = {
+      description = "A terminal on a phone";
+      # It may be the one that runs the rebuild.
+      restartIfChanged = false;
+      stopIfChanged = false;
+      serviceConfig = {
+        ExecStart = lib.escapeShellArgs [
+          (lib.getExe cfg.package) "terminal-service"
+          "--users" (lib.concatStringsSep "," cfg.terminal.users)
+          "--su" "${config.security.wrapperDir}/su"
+        ];
+        User = "oberon-terminal";
+        StandardInput = "socket";
+        StandardOutput = "journal";
+        StandardError = "journal";
+        StateDirectory = "oberon-terminal";
+        StateDirectoryMode = "0700";
+        # When it ends, so does everything that was started in the terminal,
+        # also what ignores that the terminal is gone.
+        KillMode = "control-group";
+        SendSIGHUP = true;
+        TimeoutStopSec = 5;
+        # A program that takes too much memory doesn't end the terminal.
+        OOMPolicy = "continue";
+      };
+      unitConfig.CollectMode = "inactive-or-failed";
     };
   })
 

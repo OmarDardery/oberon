@@ -197,7 +197,7 @@
               export OBERON_XKB=${pkgs.xkeyboard_config}/share/X11/xkb
               export OBERON_ZONEINFO=${pkgs.tzdata}/share/zoneinfo
               go test ./internal/remote ./internal/installer -run 'Page|TestLocales' -v | tee log
-              for t in TestPhonePage TestStorePages TestSystemPages TestInstallerPage TestInstallerPageGitHub TestLocales; do
+              for t in TestPhonePage TestTerminalPage TestStorePages TestSystemPages TestInstallerPage TestInstallerPageGitHub TestLocales; do
                 grep -q -- "--- PASS: $t" log
               done
             '';
