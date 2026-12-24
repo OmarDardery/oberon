@@ -28,8 +28,18 @@ await sleep(300);
 await until(`document.getElementById('conn')?.classList.contains('ok')`);
 if (await js(`!!window.Terminal`)) throw new Error('xterm.js is loaded before anybody needs it');
 
+// The list of phones comes late, as on slow Wi-Fi. It must not move the
+// buttons above it from under a finger.
+await js(`{ const get = window.fetch; window.fetch = async (url, o) => {
+  if (String(url).includes('/api/devices')) await new Promise((r) => setTimeout(r, 300));
+  return get(url, o);
+}; }`);
 await click('#settings-open');
 await until(shown('term-open'));
+const top = () => js(`document.getElementById('term-open').getBoundingClientRect().top`);
+const first = await top();
+await until(`document.querySelector('#devices li')`);
+if ((await top()) !== first) throw new Error(`the button moved from ${first} to ${await top()}`);
 await tap('#term-open');
 await until(shown('term-login'));
 await until(`document.querySelector('#term-login .plain-http').offsetParent`);

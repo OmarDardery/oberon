@@ -573,10 +573,12 @@ for (const name of ['natural', 'haptics']) {
     saveSettings();
   };
 }
-$('settings-open').onclick = () => {
+$('settings-open').onclick = async () => {
+  // The list of phones pushes the buttons up, away from under a finger, so it
+  // comes first. Without an answer, the settings open anyway.
+  await Promise.race([loadDevices(), new Promise((r) => setTimeout(r, 1000))]);
   $('about').textContent = `Connected to ${location.host}${window.isSecureContext ? ' over HTTPS' : ''}.`;
   $('settings').hidden = false;
-  loadDevices();
 };
 
 // Paired phones, with a button to forget any of them.
